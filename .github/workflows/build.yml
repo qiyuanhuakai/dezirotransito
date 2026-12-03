@@ -70,6 +70,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          cd release
+          mkdir packages
+          find release -type f -exec cp --target-directory=packages -- {} +
+          cd packages
           sha256sum * > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --generate-notes --title "dezirotransito $GITHUB_REF_NAME" ./*
