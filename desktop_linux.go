@@ -4,6 +4,7 @@ import (
 	"image"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/ebitengine/purego"
 )
@@ -58,12 +59,17 @@ func edgeAvailable() bool {
 
 func keyboardPanel() bool { return waylandSession() && waylandLayer(true) }
 
+// The availability probe can register Wayland listeners. GTK may dispatch
+// them as a surface is mapped, so retain the library for the GTK lifetime.
+var openLayerShell = sync.OnceValues(func() (uintptr, error) {
+	return purego.Dlopen("libgtk-layer-shell.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
+})
+
 func waylandLayer(requireKeyboardMode bool) bool {
-	lib, err := purego.Dlopen("libgtk-layer-shell.so.0", purego.RTLD_NOW|purego.RTLD_LOCAL)
+	lib, err := openLayerShell()
 	if err != nil {
 		return false
 	}
-	defer purego.Dlclose(lib)
 	if requireKeyboardMode {
 		if _, err := purego.Dlsym(lib, "gtk_layer_set_keyboard_mode"); err != nil {
 			return false
