@@ -1,0 +1,150 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+type preferences struct {
+	Material        string `json:"material"`
+	Mode            string `json:"mode"`
+	Shortcut        string `json:"shortcut"`
+	Edge            string `json:"edge"`
+	Shake           bool   `json:"shake"`
+	Pinned          bool   `json:"pinned"`
+	Batches         bool   `json:"batches"`
+	HideAfterDrag   bool   `json:"hideAfterDrag"`
+	RemoveAfterDrag bool   `json:"removeAfterDrag"`
+	Engine          string `json:"engine"`
+	Conflict        string `json:"conflict"`
+}
+
+type shelfEntry struct {
+	Path  string `json:"path"`
+	Batch uint64 `json:"batch"`
+}
+
+type shelfState struct {
+	Entries     []shelfEntry `json:"entries"`
+	LastBatch   uint64       `json:"lastBatch"`
+	Preferences preferences  `json:"preferences"`
+	Transfer    *transferJob `json:"transfer,omitempty"`
+}
+
+type undoEntry struct {
+	Entry shelfEntry
+	Index int
+}
+
+func loadShelf(path string) (shelfState, error) {
+	state := shelfState{Preferences: preferences{
+		Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
+		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "native", Conflict: "rename",
+	}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return state, err
+	}
+	loaded := state
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		return state, err
+	}
+	seen := make(map[string]bool, len(loaded.Entries))
+	loaded.Entries = slices.DeleteFunc(loaded.Entries, func(entry shelfEntry) bool {
+		key := pathKey(entry.Path)
+		duplicate := seen[key]
+		seen[key] = true
+		return duplicate || !filepath.IsAbs(entry.Path)
+	})
+	return loaded, nil
+}
+
+func saveShelf(path string, state shelfState) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".shelf-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	writeErr := json.NewEncoder(temp).Encode(state)
+	syncErr := temp.Sync()
+	closeErr := temp.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
+}
+
+func pathKey(path string) string {
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(path)
+	}
+	return path
+}
+
+func (s *shelfState) add(paths []string) (added int, matched map[string]bool) {
+	seen := make(map[string]bool, len(s.Entries))
+	for _, entry := range s.Entries {
+		seen[pathKey(entry.Path)] = true
+		s.LastBatch = max(s.LastBatch, entry.Batch)
+	}
+	batch := s.LastBatch + 1
+	matched = make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		path = filepath.Clean(path)
+		key := pathKey(path)
+		matched[key] = true
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		s.Entries = append(s.Entries, shelfEntry{Path: path, Batch: batch})
+		added++
+	}
+	if added > 0 {
+		s.LastBatch = batch
+	}
+	return added, matched
+}
+
+func (s *shelfState) remove(paths map[string]bool) []undoEntry {
+	var removed []undoEntry
+	kept := make([]shelfEntry, 0, len(s.Entries))
+	for index, entry := range s.Entries {
+		if paths == nil || paths[pathKey(entry.Path)] {
+			removed = append(removed, undoEntry{Entry: entry, Index: index})
+		} else {
+			kept = append(kept, entry)
+		}
+	}
+	s.Entries = kept
+	return removed
+}
+
+func (s *shelfState) undo(entries []undoEntry) {
+	seen := make(map[string]bool, len(s.Entries))
+	for _, entry := range s.Entries {
+		seen[pathKey(entry.Path)] = true
+	}
+	for _, removed := range entries {
+		if key := pathKey(removed.Entry.Path); !seen[key] {
+			s.Entries = slices.Insert(s.Entries, min(removed.Index, len(s.Entries)), removed.Entry)
+			seen[key] = true
+		}
+	}
+}
