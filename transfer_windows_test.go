@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestWindowsCopyPreservesExistingFileAndOnlyCopiesChosenPaths(t *testing.T) {
@@ -72,5 +73,43 @@ func checkFile(t *testing.T, path, want string) {
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != want {
 		t.Fatalf("%s: got %q, want %q, err=%v", path, got, want, err)
+	}
+}
+
+func TestWindowsEnginesSupplyByteTelemetry(t *testing.T) {
+	for _, engine := range []string{"native", "robocopy"} {
+		t.Run(engine, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "payload.bin")
+			f, err := os.Create(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			block := make([]byte, 1<<20)
+			for i := range block {
+				block[i] = byte(i * 17)
+			}
+			for range 48 {
+				if _, err := f.Write(block); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			m := &copyMeter{}
+			ctx := context.WithValue(t.Context(), progressKey{}, m)
+			job := newTransferJob([]string{src}, t.TempDir(), engine, "rename")
+			job.run(ctx, func(j *transferJob) { job = *j })
+			const expected = 48 << 20
+			if !job.Measured || job.BytesDone != expected || job.BytesTotal != expected || job.Items[0].Status != "copied" || m.written < expected {
+				t.Fatalf("job=%+v, engine reported %d bytes", job, m.written)
+			}
+			m.last = time.Now().Add(-time.Second)
+			m.lastBytes = 0
+			p := m.sample(time.Now())
+			if p.Speed <= 0 {
+				t.Fatal("missing throughput")
+			}
+		})
 	}
 }

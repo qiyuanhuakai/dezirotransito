@@ -12,6 +12,7 @@ import (
 )
 
 type preferences struct {
+	Layout          string `json:"layout,omitempty"`
 	Material        string `json:"material"`
 	Mode            string `json:"mode"`
 	Shortcut        string `json:"shortcut"`

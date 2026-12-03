@@ -5,6 +5,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/egoist/mygo"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -69,4 +70,55 @@ func setExplorer(enabled bool) error {
 	}
 	defer command.Close()
 	return command.SetStringValue("", explorerCommand())
+}
+
+var (
+	monitorForWindow = user32.NewProc("MonitorFromWindow")
+	getMonitorInfo   = user32.NewProc("GetMonitorInfoW")
+	dpiForWindow     = user32.NewProc("GetDpiForWindow")
+	positionWindow   = user32.NewProc("SetWindowPos")
+	setWindowRegion  = user32.NewProc("SetWindowRgn")
+	gdi              = syscall.NewLazyDLL("gdi32.dll")
+	roundRegion      = gdi.NewProc("CreateRoundRectRgn")
+	deleteGDI        = gdi.NewProc("DeleteObject")
+)
+
+// Windows can clamp a mapped top-level HWND to its system tracking size,
+// even when the frameless surface requested a six-DIP input area.
+func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string) {
+	hwnd := window.NativeHandle()
+	if hwnd == 0 {
+		return
+	}
+	type rect struct{ left, top, right, bottom int32 }
+	var info struct {
+		size          uint32
+		monitor, work rect
+		flags         uint32
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	monitor, _, _ := monitorForWindow.Call(hwnd, 2)
+	ok, _, _ := getMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return
+	}
+	dpi, _, _ := dpiForWindow.Call(hwnd)
+	if dpi == 0 {
+		dpi = 96
+	}
+	pixels := func(dip int) int { return (dip*int(dpi) + 48) / 96 }
+	work := mygo.Rectangle{X: int(info.work.left), Y: int(info.work.top), Width: int(info.work.right - info.work.left), Height: int(info.work.bottom - info.work.top)}
+	frame := dockRect(work, side, pixels(b.Width), pixels(b.Height))
+	const noZOrder = 0x0004
+	const noActivate = 0x0010
+	const noSendChanging = 0x0400
+	positionWindow.Call(hwnd, 0, uintptr(frame.X), uintptr(frame.Y), uintptr(frame.Width), uintptr(frame.Height), noZOrder|noActivate|noSendChanging)
+	diameter := uintptr(min(frame.Width, frame.Height))
+	region, _, _ := roundRegion.Call(0, 0, uintptr(frame.Width+1), uintptr(frame.Height+1), diameter, diameter)
+	if region != 0 {
+		// SetWindowRgn transfers ownership to the window on success.
+		if ok, _, _ := setWindowRegion.Call(hwnd, region, 1); ok == 0 {
+			deleteGDI.Call(region)
+		}
+	}
 }

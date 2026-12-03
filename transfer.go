@@ -13,6 +13,9 @@ import (
 )
 
 type transferJob struct {
+	BytesTotal  int64          `json:"bytesTotal,omitempty"`
+	BytesDone   int64          `json:"bytesDone,omitempty"`
+	Measured    bool           `json:"measured,omitempty"`
 	Destination string         `json:"destination"`
 	Engine      string         `json:"engine"`
 	Conflict    string         `json:"conflict"`
@@ -61,6 +64,11 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 			lastUpdate = time.Now()
 		}
 	}
+	meter := meterFrom(ctx)
+	var sizes []int64
+	if meter != nil {
+		sizes = meter.prepare(ctx, j.Items)
+	}
 	for index := range j.Items {
 		item := &j.Items[index]
 		if item.Status == "copied" || item.Status == "skipped" {
@@ -71,6 +79,9 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 		}
 		item.Status, item.Detail = "copying", ""
 		report()
+		if meter != nil {
+			meter.begin(sizes[index])
+		}
 		dest, skipped, err := copyEntry(ctx, item.Source, j.Destination, j.Engine, j.Conflict)
 		item.Destination = dest
 		switch {
@@ -82,6 +93,11 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 			item.Status, item.Detail = "skipped", "目标已有同名项目"
 		default:
 			item.Status = "copied"
+		}
+		if meter != nil {
+			meter.finish(item.Status)
+			p := meter.sample(time.Now())
+			j.BytesTotal, j.BytesDone, j.Measured = p.Total, p.Done, true
 		}
 		report()
 	}

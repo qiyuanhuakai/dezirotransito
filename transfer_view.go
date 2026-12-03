@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
@@ -16,9 +17,11 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 			if !running {
 				kit.SettingsSectionCard(c, "复制任务", nil, func() {
 					a.drawDestination(c, kit)
+					kit.SettingsLabel(c, "复制引擎")
 					kit.SettingsChoices(c, "复制引擎", p.Engine, []uikit.SelectOption{
 						{Value: "native", Label: "CopyFile2"}, {Value: "robocopy", Label: "Robocopy"},
 					}, true, false, func(value string) { p.Engine = value; a.save() })
+					kit.SettingsLabel(c, "遇到同名项目")
 					kit.SettingsChoices(c, "遇到同名项目", p.Conflict, []uikit.SelectOption{
 						{Value: "rename", Label: "保留两者"}, {Value: "skip", Label: "跳过"},
 					}, true, false, func(value string) { p.Conflict = value; a.save() })
@@ -70,6 +73,34 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 	}
 	kit.SettingsSectionCard(c, title, nil, func() {
 		done, skipped, attention := job.counts()
+		progress := byteProgress{Total: job.BytesTotal, Done: job.BytesDone, Ready: job.Measured}
+		if running && a.meter != nil {
+			progress = a.meter.sample(time.Now())
+		}
+		if running || progress.Ready {
+			fraction := float64(-1)
+			label := "正在统计文件大小…"
+			if progress.Ready {
+				fraction = 0
+				if progress.Total > 0 {
+					fraction = min(1, float64(progress.Done)/float64(progress.Total))
+				} else if !running && attention == 0 {
+					fraction = 1
+				}
+				label = fmt.Sprintf("%.0f%%  ·  %s / %s", fraction*100, byteLabel(float64(progress.Done)), byteLabel(float64(progress.Total)))
+			}
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, label).Grow(1).FontSize(12).FontWeight(600)
+				if running && progress.Ready {
+					speed := byteLabel(progress.Speed) + "/s"
+					if job.Engine == "robocopy" {
+						speed = "≈ " + speed
+					}
+					ui.Text(c, speed).FontSize(12).TextColor(c.Theme().Accent)
+				}
+			})
+			ui.Progress(c, fraction).FillWidth().Height(6).Label("复制进度")
+		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			summary := fmt.Sprintf("完成 %d · 跳过 %d · 待处理 %d", done, skipped, attention)
 			ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(12).TextColor(c.Theme().TextMuted)

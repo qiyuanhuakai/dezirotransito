@@ -22,12 +22,12 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 const (
 	appName                 = "dezirotransito"
-	shelfWidth, shelfHeight = 430, 478
-	edgeWidth, edgeHeight   = 28, 92
+	shelfWidth, shelfHeight = 356, 304
+	edgeLip, orbSize        = 6, 36
 )
 
 var fileDrop = transfer.DropOptions{
@@ -36,6 +36,11 @@ var fileDrop = transfer.DropOptions{
 }
 
 type application struct {
+	edgeWindows                           map[string]*mygo.Window
+	edgeKind                              string
+	expandedShelf                         mygo.Rectangle
+	statusTimer                           *time.Timer
+	statusGeneration                      uint64
 	state                                 shelfState
 	statePath                             string
 	window, edge                          *mygo.Window
@@ -44,7 +49,17 @@ type application struct {
 	view                                  string
 	status, saveIssue                     string
 	shortcut, shortcutKeys, shortcutIssue string
-	shortcutDraft                         string
+	recording                             bool
+	settingsTab                           string
+	shelfSize                             mygo.Rectangle
+	orbExpanded, orbPointed               bool
+	openBatches                           map[uint64]bool
+	orbGeneration                         uint64
+	orbTimer                              *time.Timer
+	grid                                  ui.GridState
+	rack                                  ui.ListState
+	writer                                *stateWriter
+	meter                                 *copyMeter
 	canEdge, canShake                     bool
 	shakeIssue                            string
 	shakeOn                               atomic.Bool
@@ -66,7 +81,7 @@ type application struct {
 	edgeGeneration        uint64
 
 	metadata  map[string]fileMetadata
-	probes    chan string
+	probes    chan *fileProbe
 	nextProbe time.Time
 
 	destination     string
@@ -106,7 +121,7 @@ func main() {
 	a := &application{
 		statePath: filepath.Join(directory, appName, "shelf.json"),
 		shutdown:  make(chan struct{}), metadata: make(map[string]fileMetadata),
-		probes: make(chan string, 64), row: -1, anchor: -1,
+		probes: make(chan *fileProbe, 64), row: -1, anchor: -1,
 	}
 	a.state, err = loadShelf(a.statePath)
 	if err != nil {
@@ -116,9 +131,18 @@ func main() {
 			a.statePath = ""
 		}
 	}
-	a.list.Key = func(i int) any { return pathKey(a.state.Entries[i].Path) }
 	a.list.KeepOffset = true
-	a.list.Label = func(i int) string { return filepath.Base(a.state.Entries[i].Path) }
+	a.writer = newStateWriter(a.statePath, func(err error) {
+		mygo.RunOnMain(func() {
+			a.saveIssue = ""
+			if err != nil {
+				a.saveIssue = "无法保存文件架：" + err.Error()
+			}
+			if a.window != nil {
+				a.window.Invalidate()
+			}
+		})
+	})
 	a.icon, _ = ui.DecodeBitmap(iconPNG)
 
 	mygo.App.WhenReady(func() { a.start(os.Args[1:]) })
@@ -139,7 +163,7 @@ func main() {
 			e.PreventDefault()
 		}
 	})
-	mygo.App.OnQuit(func() { close(a.shutdown) })
+	mygo.App.OnQuit(func() { close(a.shutdown); a.writer.close() })
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
@@ -152,13 +176,14 @@ func (a *application) start(args []string) {
 	}
 	a.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: appName, Width: shelfWidth, Height: shelfHeight, Hidden: true,
-		Frameless: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true,
+		Frameless: true, MinWidth: 64, MinHeight: 56, AlwaysOnTop: true, SkipTaskbar: true,
 		CornerRadius: 17, Vibrancy: material, BackgroundColor: "#00000000",
 		Panel:   keyboardPanel(),
 		Content: ui.View(a.draw),
 	})
 	a.window.OnClose(func(e *mygo.CloseEvent) { e.PreventDefault(); a.hide() })
 	a.window.OnFocus(func() { a.passive = "" })
+	a.window.OnBlur(func() { a.recording = false })
 	_ = a.window.SetIcon(iconPNG)
 	if runtime.GOOS == "darwin" {
 		_ = mygo.App.Dock.SetIcon(iconPNG)
@@ -174,19 +199,25 @@ func (a *application) start(args []string) {
 	} else {
 		release()
 	}
-	for range 3 {
+	for range 2 {
 		go a.probeFiles()
 	}
 	go a.refreshProbes()
 
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "打开文件架", Click: func(*mygo.MenuItem, *mygo.Window) { a.view = ""; a.show("") }},
+		{Label: "打开文件架", Click: func(*mygo.MenuItem, *mygo.Window) { a.closeDetail(); a.show("") }},
 		{Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings(); a.show("") }},
 		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
 	var err error
 	a.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: iconPNG, ToolTip: appName, Menu: menu})
-	if err != nil {
+	if err == nil {
+		if runtime.GOOS == "darwin" {
+			a.tray.SetMenu(nil)
+			a.tray.OnRightClick(func() { menu.Popup(nil) })
+		}
+		a.tray.OnClick(a.toggleShelf)
+	} else {
 		a.status = "当前桌面未显示托盘入口"
 		// Keep a taskbar entry when the desktop offers no tray.
 		a.window.SetSkipTaskbar(false)
@@ -217,7 +248,8 @@ func (a *application) handleArgs(args []string, cwd string) {
 			a.note("系统剪贴板中没有可粘贴的文件")
 			return
 		}
-		a.transferPaths, a.destination, a.view = paths, directory, "transfer"
+		a.transferPaths, a.destination = paths, directory
+		a.openDetail("transfer")
 		a.show("")
 		return
 	}
@@ -239,6 +271,7 @@ func (a *application) handleArgs(args []string, cwd string) {
 func (a *application) bindShortcut(next string) bool {
 	next = strings.TrimSpace(next)
 	if next == a.shortcut && a.shortcut != "" {
+		a.shortcutIssue = ""
 		return true
 	}
 	a.shortcutIssue, a.shortcutKeys = "", ""
@@ -253,7 +286,13 @@ func (a *application) bindShortcut(next string) bool {
 				a.window.Invalidate()
 			},
 		}, func() {
-			a.view = ""
+			if a.recording {
+				a.recording = false
+				a.shortcutIssue = ""
+				a.window.Invalidate()
+				return
+			}
+			a.closeDetail()
 			if a.pointerHeld.Load() {
 				a.show("shortcut")
 			} else {
@@ -274,9 +313,43 @@ func (a *application) bindShortcut(next string) bool {
 }
 
 func (a *application) openSettings() {
-	a.shortcutDraft = a.state.Preferences.Shortcut
-	a.view = "settings"
-	a.window.Invalidate()
+	a.openDetail("settings")
+}
+
+func (a *application) openDetail(view string) {
+	if a.window != nil {
+		w, h := a.window.Size()
+		if a.view == "" {
+			a.shelfSize = mygo.Rectangle{Width: w, Height: h}
+		}
+		a.window.SetMinimumSize(360, 300)
+		a.window.SetSize(max(w, 480), max(h, 510))
+	}
+	a.view = view
+	a.recording = false
+	if a.window != nil {
+		a.window.Invalidate()
+	}
+}
+
+func (a *application) closeDetail() {
+	if a.view != "" && a.window != nil {
+		a.window.SetMinimumSize(64, 56)
+		if a.shelfSize.Width > 0 {
+			a.window.SetSize(a.shelfSize.Width, a.shelfSize.Height)
+		}
+	}
+	a.view = ""
+	a.recording = false
+}
+
+func (a *application) toggleShelf() {
+	if a.window.IsVisible() {
+		a.hide()
+		return
+	}
+	a.closeDetail()
+	a.show("")
 }
 
 func (a *application) watchPointer(read func() (image.Point, bool), release func()) {
@@ -378,36 +451,59 @@ func (a *application) position(x, y int, work mygo.Rectangle) {
 
 func (a *application) placeEdge() {
 	if !a.canEdge || a.state.Preferences.Edge == "off" {
+		a.edgeKind = ""
+		a.orbPointed, a.orbExpanded, a.edgeHover = false, false, false
+		a.orbGeneration++
 		if a.edge != nil {
 			a.edge.Hide()
 		}
 		return
 	}
 	work := mygo.Screen.PrimaryDisplay().WorkArea
-	if work.Width <= edgeHeight || work.Height <= edgeHeight {
+	if work.Width < orbSize || work.Height < orbSize {
 		return
 	}
-	w, h, x, y := edgeWidth, edgeHeight, work.X, work.Y+(work.Height-edgeHeight)/2
-	switch a.state.Preferences.Edge {
-	case "right":
-		x = work.X + work.Width - w
-	case "top", "bottom":
-		w, h, x, y = edgeHeight, edgeWidth, work.X+(work.Width-edgeHeight)/2, work.Y
-		if a.state.Preferences.Edge == "bottom" {
-			y = work.Y + work.Height - h
+	b := edgeBounds(work, a.state.Preferences.Edge, a.orbExpanded)
+	kind := "vertical"
+	if b.Width > b.Height {
+		kind = "horizontal"
+	}
+	if a.orbExpanded {
+		kind = "orb"
+	}
+	// A mapped GTK window may retain its natural size after shrinking.
+	// Keep separate fixed-size surfaces so both the visible edge and its
+	// input region stay identical on all four sides.
+	if a.edgeWindows == nil {
+		a.edgeWindows = make(map[string]*mygo.Window)
+	}
+	previous := a.edge
+	a.edgeKind = kind
+	next := a.edgeWindows[kind]
+	if next == nil {
+		title := appName + " · 边缘入口"
+		if kind == "orb" {
+			title = appName + " · 悬浮球"
 		}
-	}
-	if a.edge == nil {
-		a.edge = mygo.NewWindow(mygo.WindowOptions{
-			Title: appName + " · 边缘入口", Width: w, Height: h, X: x, Y: y,
-			Hidden: true, Frameless: true, DisableResize: true, AlwaysOnTop: true,
-			SkipTaskbar: true, CornerRadius: 9, Panel: runtime.GOOS == "darwin",
-			Content: ui.View(a.drawEdge),
+		next = mygo.NewWindow(mygo.WindowOptions{
+			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
+			Frameless: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true,
+			Transparent: true, BackgroundColor: "#00000000", MinWidth: b.Width, MinHeight: b.Height,
+			MaxWidth: b.Width, MaxHeight: b.Height, Panel: runtime.GOOS == "darwin",
+			Content: ui.View(func(c *ui.Context) { a.drawEdge(c, kind) }),
 		})
+		a.edgeWindows[kind] = next
 	}
-	a.edge.SetBounds(mygo.Rectangle{X: x, Y: y, Width: w, Height: h})
-	a.edge.ShowInactive()
-	a.edge.Invalidate()
+	a.edge = next
+	next.SetBounds(b)
+	if !next.IsVisible() {
+		next.ShowInactive()
+	}
+	fitNativeEdge(next, b, a.state.Preferences.Edge)
+	if previous != nil && previous != next {
+		previous.Hide()
+	}
+	next.Invalidate()
 }
 
 func (a *application) armPassive() {
@@ -434,22 +530,39 @@ func (a *application) hide() {
 		a.note("请先启用快捷键或边缘入口")
 		return
 	}
-	a.passive, a.view = "", ""
+	a.closeDetail()
+	a.passive = ""
 	a.shelfHover = false
 	a.window.Hide()
 }
 
 func (a *application) save() {
-	if a.statePath == "" {
-		return
-	}
-	if err := saveShelf(a.statePath, a.state); err != nil {
-		a.saveIssue = "无法保存暂存架：" + err.Error()
+	if a.writer != nil {
+		a.writer.save(a.state)
 	}
 }
 
 func (a *application) note(text string) {
 	a.status = text
+	a.statusGeneration++
+	if a.statusTimer != nil {
+		a.statusTimer.Stop()
+	}
+	if text != "" && a.window != nil {
+		delay := 4 * time.Second
+		if len(a.undo) > 0 {
+			delay = time.Until(a.undoUntil)
+		}
+		generation := a.statusGeneration
+		a.statusTimer = time.AfterFunc(delay, func() {
+			mygo.RunOnMain(func() {
+				if a.statusGeneration == generation {
+					a.status = ""
+					a.window.Invalidate()
+				}
+			})
+		})
+	}
 	if a.window != nil {
 		a.window.Invalidate()
 	}
@@ -468,7 +581,9 @@ func (a *application) add(paths []string) {
 	a.row = slices.IndexFunc(a.state.Entries, func(entry shelfEntry) bool { return matched[pathKey(entry.Path)] })
 	a.anchor = a.row
 	a.list.ScrollTo(a.row, ui.Center)
-	a.passive, a.view = "", ""
+	a.grid.ScrollTo(a.row, ui.Center)
+	a.closeDetail()
+	a.passive = ""
 	if count > 0 {
 		a.save()
 	}
@@ -487,7 +602,7 @@ func (a *application) remove(paths map[string]bool) {
 	for _, entry := range removed {
 		key := pathKey(entry.Entry.Path)
 		a.selected.Remove(key)
-		delete(a.metadata, key)
+		a.forgetMetadata(key)
 	}
 	a.row, a.anchor = -1, -1
 	a.undo, a.undoUntil = removed, time.Now().Add(20*time.Second)
@@ -496,7 +611,9 @@ func (a *application) remove(paths map[string]bool) {
 		mygo.RunOnMain(func() {
 			if a.undoUntil == expires {
 				a.undo = nil
-				a.window.Invalidate()
+				if a.window != nil {
+					a.window.Invalidate()
+				}
 			}
 		})
 	})
@@ -641,7 +758,7 @@ func (a *application) setDestination(paths []string) {
 }
 
 func (a *application) prepareTransfer(paths []string) {
-	a.view = "transfer"
+	a.openDetail("transfer")
 	if a.cancel == nil {
 		a.transferPaths = paths
 	}
@@ -663,7 +780,26 @@ func (a *application) startTransfer(retry bool) {
 		job = newTransferJob(a.transferPaths, a.destination, p.Engine, p.Conflict)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	meter := &copyMeter{}
+	ctx = context.WithValue(ctx, progressKey{}, meter)
+	a.meter = meter
 	a.cancel = cancel
+	go func() {
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				mygo.RunOnMain(func() {
+					if a.meter == meter && a.window.IsVisible() {
+						a.window.Invalidate()
+					}
+				})
+			}
+		}
+	}()
 	a.state.Transfer = job.snapshot()
 	a.save()
 	a.note("")
@@ -678,6 +814,7 @@ func (a *application) startTransfer(retry bool) {
 		})
 		mygo.RunOnMain(func() {
 			a.cancel = nil
+			a.meter = nil
 			a.transferPaths = nil
 			done, skipped, remaining := a.state.Transfer.counts()
 			a.note(fmt.Sprintf("复制完成 %d · 跳过 %d · 待处理 %d", done, skipped, remaining))
