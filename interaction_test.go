@@ -79,6 +79,10 @@ func TestCompactCountAndRestoredLayout(t *testing.T) {
 	if !v.HasText("1") || v.HasText("example.txt") {
 		t.Fatal(v.Texts())
 	}
+	v.SetSize(258, shelfHeight)
+	if !v.HasText("1") || !v.HasText("example.txt") || v.HasText("DT") || v.HasText("展开文件架") {
+		t.Fatal("expected a count-only header above the file list", v.Texts())
+	}
 	v.SetSize(shelfWidth, shelfHeight)
 	if !v.HasText("example.txt") {
 		t.Fatal(v.Texts())

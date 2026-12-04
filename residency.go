@@ -101,13 +101,16 @@ func (a *application) scheduleIdle() {
 			a.lastShelfSize = mygo.Rectangle{Width: width, Height: height}
 			a.window = nil
 			w.Destroy()
+			a.forgetEntryCallbacks()
+			releaseGoMemory()
 		}
-		releaseGoMemory()
 	}
 	schedule(first, func() {
-		for key := range a.metadata {
-			a.forgetMetadata(key)
-		}
+		a.stopFileProbes()
+		released := len(a.metadata) > 0 || len(a.state.tagLabels) > 0
+		a.metadata = nil
+		a.thumbnails = thumbnailCache{}
+		a.state.tagLabels = nil
 		for kind, w := range a.edgeWindows {
 			if w != a.edge || !w.IsVisible() {
 				delete(a.edgeWindows, kind)
@@ -115,15 +118,17 @@ func (a *application) scheduleIdle() {
 					a.edge = nil
 				}
 				w.Destroy()
+				released = true
 			}
 		}
-		switch {
-		case !release:
-			releaseGoMemory()
-		case first == delay:
+		if release && first == delay {
 			destroyShelf()
-		default:
+			return
+		}
+		if released {
 			releaseGoMemory()
+		}
+		if release {
 			schedule(time.Until(deadline), destroyShelf)
 		}
 	})

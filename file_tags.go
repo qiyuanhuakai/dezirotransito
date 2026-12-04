@@ -39,6 +39,7 @@ func (s *shelfState) saveTag(previous, name string, paths []string) error {
 	if existing := s.tagIndex(name); existing >= 0 && existing != index {
 		return errors.New("该标签名称已存在")
 	}
+	s.tagLabels = nil
 	if index < 0 {
 		s.Tags = append(s.Tags, fileTag{Name: name, Paths: mergeTagPaths(nil, paths)})
 		return nil
@@ -69,6 +70,7 @@ func mergeTagPaths(existing, added []string) []string {
 func (s *shelfState) normalizeTags() {
 	tags := s.Tags
 	s.Tags = nil
+	s.tagLabels = nil
 	for _, tag := range tags {
 		if index := s.tagIndex(tag.Name); index >= 0 {
 			s.Tags[index].Paths = mergeTagPaths(s.Tags[index].Paths, tag.Paths)
@@ -79,13 +81,27 @@ func (s *shelfState) normalizeTags() {
 }
 
 func (s *shelfState) tagsForPath(key string) string {
+	if len(s.Tags) == 0 {
+		return ""
+	}
+	if label, ok := s.tagLabels[key]; ok {
+		return label
+	}
 	var names []string
 	for _, tag := range s.Tags {
 		if slices.ContainsFunc(tag.Paths, func(path string) bool { return pathKey(path) == key }) {
 			names = append(names, "#"+tag.Name)
 		}
 	}
-	return strings.Join(names, " ")
+	label := strings.Join(names, " ")
+	const maxTagLabels = 256
+	if s.tagLabels == nil {
+		s.tagLabels = make(map[string]string)
+	} else if len(s.tagLabels) >= maxTagLabels {
+		clear(s.tagLabels)
+	}
+	s.tagLabels[key] = label
+	return label
 }
 
 func (s *shelfState) relocateTaggedPath(oldKey, newPath string) {
@@ -94,6 +110,7 @@ func (s *shelfState) relocateTaggedPath(oldKey, newPath string) {
 		if index := slices.IndexFunc(paths, func(path string) bool { return pathKey(path) == oldKey }); index >= 0 {
 			paths[index] = newPath
 			s.Tags[i].Paths = mergeTagPaths(paths, nil)
+			s.tagLabels = nil
 		}
 	}
 }

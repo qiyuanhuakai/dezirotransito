@@ -17,7 +17,14 @@ var layouts = []struct {
 	{"list", "内容", 0, 0}, {"compact-list", "列表", 0, 0}, {"large", "大图标", 68, 104}, {"medium", "中图标", 46, 84}, {"small", "小图标", 30, 68}, {"rack", "文件架", 0, 0},
 }
 
+func (a *application) forgetEntryCallbacks() {
+	a.list.Key, a.list.Label = nil, nil
+	a.grid.Key, a.grid.Label = nil, nil
+	a.rack.Key = nil
+}
+
 func (a *application) drawEntries(c *ui.Context, kit uikit.Kit) {
+	a.forgetEntryCallbacks()
 	// Virtual rows may be built after a menu action. Keep keys, lengths
 	// and display data tied to the same frame's slice.
 	entries := a.state.Entries
@@ -218,8 +225,10 @@ func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {
 		ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(4).Children(func() {
 			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label("文件数量").Tooltip("拖动窗口 · 双击展开")
 			title.Children(func() {
-				ui.Icon(c, inboxIcon).Size(19, 19).TextColor(c.Theme().Accent).PassThrough()
-				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(18).FontWeight(650).PassThrough()
+				if a.icon != nil {
+					ui.Image(c, a.icon).Size(19, 19).Shrink(0).PassThrough()
+				}
+				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(compactCountSize).FontWeight(compactCountWeight).PassThrough()
 			})
 			if title.WindowDoubleClicked() {
 				a.expandShelf()

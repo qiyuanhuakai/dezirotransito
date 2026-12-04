@@ -30,6 +30,7 @@ func newStateWriter(path string, notify func(error)) *stateWriter {
 	return w
 }
 func (w *stateWriter) save(state shelfState) {
+	state.tagLabels = nil
 	state.Entries = slices.Clone(state.Entries)
 	state.Tags = slices.Clone(state.Tags)
 	for i := range state.Tags {

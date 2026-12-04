@@ -8,6 +8,43 @@ import (
 	"time"
 )
 
+func TestClearingShelfReleasesItsEntryCapacity(t *testing.T) {
+	dir := t.TempDir()
+	var s shelfState
+	s.add([]string{filepath.Join(dir, "first"), filepath.Join(dir, "second")})
+	removed := s.remove(nil)
+	if len(removed) != 2 || cap(s.Entries) != 0 {
+		t.Fatalf("cleared %d entries, kept capacity %d", len(removed), cap(s.Entries))
+	}
+	s.undo(removed)
+	if len(s.Entries) != 2 {
+		t.Fatal("cleared entries cannot be restored")
+	}
+}
+
+func TestUndoRemovalsKeepsThePositionOfFilesAddedAgain(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first")
+	moved := filepath.Join(dir, "moved")
+	middle := filepath.Join(dir, "middle")
+	last := filepath.Join(dir, "last")
+	extra := filepath.Join(dir, "extra")
+	var s shelfState
+	s.add([]string{first, moved, middle, last})
+	removed := s.remove(map[string]bool{pathKey(first): true, pathKey(moved): true, pathKey(last): true})
+	s.add([]string{extra, moved})
+	s.undo(removed)
+	want := []string{first, middle, extra, last, moved}
+	if len(s.Entries) != len(want) {
+		t.Fatalf("restored %d entries, want %d", len(s.Entries), len(want))
+	}
+	for i, path := range want {
+		if s.Entries[i].Path != path {
+			t.Fatalf("entry %d is %q, want %q", i, s.Entries[i].Path, path)
+		}
+	}
+}
+
 func TestShelfRestoresReferencesAndOnlyUndoRemovedItems(t *testing.T) {
 	root := t.TempDir()
 	one, two, three := filepath.Join(root, "a", "note.txt"), filepath.Join(root, "b", "note.txt"), filepath.Join(root, "image.png")

@@ -105,6 +105,7 @@ func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
 func (a *application) deleteTag(name string) {
 	if current := a.state.tagIndex(name); current >= 0 {
 		a.state.Tags = slices.Delete(a.state.Tags, current, current+1)
+		a.state.tagLabels = nil
 		a.selectTag("")
 		a.save()
 		a.note("已删除标签")
@@ -181,6 +182,7 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 			if index := a.state.tagIndex(name); index >= 0 {
 				tag := &a.state.Tags[index]
 				tag.Paths = slices.DeleteFunc(slices.Clone(tag.Paths), func(path string) bool { return pathKey(path) == key })
+				a.state.tagLabels = nil
 				a.tagSelected.Remove(key)
 				a.tagAnchor = -1
 				a.save()

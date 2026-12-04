@@ -42,6 +42,31 @@ func TestTagReferencesSurviveRemovalAndReload(t *testing.T) {
 	}
 }
 
+func TestTagLabelsFollowRenameAndRelocation(t *testing.T) {
+	root := t.TempDir()
+	path, moved := filepath.Join(root, "file"), filepath.Join(root, "moved")
+	var s shelfState
+	if err := s.saveTag("", "First", []string{path}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.tagsForPath(pathKey(path)); got != "#First" {
+		t.Fatal(got)
+	}
+	if got := s.tagsForPath(pathKey(moved)); got != "" {
+		t.Fatal(got)
+	}
+	if err := s.saveTag("First", "Renamed", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.tagsForPath(pathKey(path)); got != "#Renamed" {
+		t.Fatal(got)
+	}
+	s.relocateTaggedPath(pathKey(path), moved)
+	if s.tagsForPath(pathKey(path)) != "" || s.tagsForPath(pathKey(moved)) != "#Renamed" {
+		t.Fatal("relocation left stale tag labels")
+	}
+}
+
 func TestIdleSecondsMigrationAndDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shelf.json")
 	initial, err := loadShelf(path)

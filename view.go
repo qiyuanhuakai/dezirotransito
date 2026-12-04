@@ -38,13 +38,15 @@ func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
 }
 
 const (
-	shelfPadding    = 10
-	headerActionGap = 3
-	headerBrandGap  = 7
-	headerIconSize  = 24
-	headerTitleSize = 16
-	headerCountSize = 11
-	headerCountPad  = 6
+	shelfPadding       = 10
+	headerActionGap    = 3
+	headerBrandGap     = 7
+	headerIconSize     = 24
+	headerTitleSize    = 16
+	headerCountSize    = 11
+	headerCountPad     = 6
+	compactCountSize   = 18
+	compactCountWeight = 650
 )
 
 func compactShelf(w, h float32) bool {
@@ -52,6 +54,10 @@ func compactShelf(w, h float32) bool {
 }
 
 func (a *application) draw(c *ui.Context) {
+	a.metadataFrame++
+	if len(a.state.Entries) == 0 {
+		a.forgetEntryCallbacks()
+	}
 	kit, background := a.appearance(c)
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
 		if a.recording {
@@ -76,10 +82,11 @@ func (a *application) draw(c *ui.Context) {
 		}
 		var shelfTitle string
 		if a.view == "" {
+			var fits bool
 			if !compactShelf(w, h) {
-				shelfTitle = a.shelfHeaderTitle(c)
+				shelfTitle, fits = a.shelfHeaderTitle(c)
 			}
-			if shelfTitle == "" {
+			if !fits {
 				a.drawMini(c, kit)
 				return
 			}
@@ -115,22 +122,23 @@ func button(c *ui.Context, kit uikit.Kit, label string, fn func()) ui.Element {
 	return kit.Button(c, uikit.ButtonOptions{Label: label}).OnClick(fn)
 }
 
-func (a *application) shelfHeaderTitle(c *ui.Context) string {
+func (a *application) shelfHeaderTitle(c *ui.Context) (title string, fits bool) {
 	width, _ := c.Size()
-	countWidth, _ := c.MeasureText(0, ui.Span{Text: fmt.Sprint(len(a.state.Entries)), Size: headerCountSize, Weight: 600})
-	brandWidth := countWidth + 2*headerCountPad + headerBrandGap
-	if a.icon != nil {
-		brandWidth += headerIconSize + headerBrandGap
-	}
 	// Five full-width deziro-ui buttons share the row with the brand.
-	available := width - 2*shelfPadding - 5*(32+headerActionGap) - brandWidth
-	for _, title := range [...]string{"DeziroTransito", "DT"} {
-		titleWidth, _ := c.MeasureText(0, ui.Span{Text: title, Size: headerTitleSize, Weight: 650})
-		if titleWidth+2 <= available {
-			return title
+	available := width - 2*shelfPadding - 5*(32+headerActionGap)
+	if a.icon != nil {
+		available -= headerIconSize + headerBrandGap
+	}
+	count := fmt.Sprint(len(a.state.Entries))
+	badgeWidth, _ := c.MeasureText(0, ui.Span{Text: count, Size: headerCountSize, Weight: 600})
+	for _, candidate := range [...]string{"DeziroTransito", "DT"} {
+		titleWidth, _ := c.MeasureText(0, ui.Span{Text: candidate, Size: headerTitleSize, Weight: 650})
+		if titleWidth+badgeWidth+2*headerCountPad+headerBrandGap+2 <= available {
+			return candidate, true
 		}
 	}
-	return ""
+	countWidth, _ := c.MeasureText(0, ui.Span{Text: count, Size: compactCountSize, Weight: compactCountWeight})
+	return "", countWidth+2 <= available
 }
 
 func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string) {
@@ -152,10 +160,17 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string) {
 			if a.icon != nil {
 				ui.Image(c, a.icon).Size(headerIconSize, headerIconSize).Shrink(0).PassThrough()
 			}
-			ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(headerTitleSize).FontWeight(650).PassThrough()
+			if title != "" {
+				ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(headerTitleSize).FontWeight(650).PassThrough()
+			}
 			if a.view == "" {
-				ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).FontSize(headerCountSize).FontWeight(600).
-					Padding(2, headerCountPad).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted).PassThrough()
+				count := ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).PassThrough()
+				if title == "" {
+					count.FontSize(compactCountSize).FontWeight(compactCountWeight)
+				} else {
+					count.FontSize(headerCountSize).FontWeight(600).
+						Padding(2, headerCountPad).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted)
+				}
 			}
 		})
 		if a.view == "" {

@@ -85,6 +85,12 @@ jobs:
             archive=$(jq -r .url "$manifest")
             test -s "${archive##*/}"
           done
+          # GitHub replaces tildes in asset names. Match those names in the checksum file.
+          for archive in *~*.deb; do
+            if [[ -f "$archive" ]]; then
+              mv -- "$archive" "${archive//\~/.}"
+            fi
+          done
           sha256sum * > SHA256SUMS.txt
           awk -v heading="## ${GITHUB_REF_NAME#v}" '/^## / { selected = ($0 == heading) } selected { print }' "$GITHUB_WORKSPACE/CHANGELOG.md" > "$RUNNER_TEMP/release-notes.md"
           test -s "$RUNNER_TEMP/release-notes.md"

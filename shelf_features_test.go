@@ -2,11 +2,14 @@ package main
 
 import (
 	"archive/zip"
+	"image"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -204,6 +207,54 @@ func TestSystemFooterKeepsVersionAndActionsOnOneRow(t *testing.T) {
 	}
 }
 
+func TestIdleRendererToggleDoesNotAnimateNeighboringSwitches(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the neighboring memory switches are Windows-only")
+	}
+	for _, material := range []string{"macos", "liquid-glass"} {
+		t.Run(material, func(t *testing.T) {
+			const width = 396
+			a := testApp(t)
+			p := &a.state.Preferences
+			p.Material = material
+			p.TrimWindowsWorkingSet = true
+			a.settingsTab = "system"
+			a.openSettings()
+			v := ui.NewTester(a.draw, width, 780)
+			for _, on := range []bool{true, false} {
+				release, ok := v.Find("空闲后销毁文件架渲染器")
+				if !ok {
+					t.Fatal("missing idle renderer switch")
+				}
+				v.ClickAt(width-48, release.Y+release.H/2)
+				_, hasSeconds := v.Find("空闲等待时间（秒）")
+				if p.ReleaseRenderer != on || hasSeconds != on || !p.TrimWindowsWorkingSet || p.WindowsSoftwareRenderer {
+					t.Fatalf("expected release and wait field %t, got release=%t, wait field=%t, trim=%t, software renderer=%t", on, p.ReleaseRenderer, hasSeconds, p.TrimWindowsWorkingSet, p.WindowsSoftwareRenderer)
+				}
+				first := v.Image()
+				pixels := image.NewRGBA(first.Bounds())
+				copy(pixels.Pix, first.Pix)
+				v.Advance(time.Second)
+				settled := v.Image()
+				for _, label := range []string{"隐藏后裁切工作集", "使用软件渲染"} {
+					row, ok := v.Find(label)
+					if !ok {
+						t.Fatalf("missing switch %q", label)
+					}
+					center := int(row.Y + row.H/2)
+					for y := center - 10; y < center+10; y++ {
+						for x := width - 110; x < width-18; x++ {
+							if pixels.RGBAAt(x, y) != settled.RGBAAt(x, y) {
+								t.Fatalf("%q animated when idle renderer release changed to %t", label, on)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 	for _, material := range []string{"macos", "liquid-glass"} {
 		a := testApp(t)
@@ -215,7 +266,7 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 		}{
 			{420, "DeziroTransito"},
 			{shelfWidth, "DT"},
-			{258, ""},
+			{258, "0"},
 			{miniWidth, ""},
 			{shelfWidth, "DT"},
 		} {
@@ -233,6 +284,9 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 				continue
 			}
 			title, ok := v.Find(test.title)
+			if test.title == "0" && (v.HasText("DT") || v.HasText("DeziroTransito")) {
+				t.Fatalf("%s at %d: expected the file count without title text, got %v", material, test.width, v.Texts())
+			}
 			if !ok || title.X < shelfPadding+headerIconSize || v.HasText("展开文件架") {
 				t.Fatalf("%s at %d: expected %q with app icon, got %+v (%v)", material, test.width, test.title, title, v.Texts())
 			}

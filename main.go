@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.0-rc5"
+var version = "0.3.0-rc6"
 
 const (
 	appName                 = "dezirotransito"
@@ -109,9 +109,13 @@ type application struct {
 	edgeTimer             *time.Timer
 	edgeGeneration        uint64
 
-	metadata  map[string]fileMetadata
-	probes    chan *fileProbe
-	nextProbe time.Time
+	metadata      map[string]fileMetadata
+	thumbnails    thumbnailCache
+	probes        chan *fileProbe
+	probeContext  context.Context
+	probeCancel   context.CancelFunc
+	probeDeadline time.Time
+	metadataFrame uint64
 
 	destination     string
 	transferPaths   []string
@@ -155,8 +159,8 @@ func main() {
 	}
 	a := &application{
 		statePath: filepath.Join(directory, appName, "shelf.json"),
-		shutdown:  make(chan struct{}), metadata: make(map[string]fileMetadata),
-		probes: make(chan *fileProbe, 64), row: -1, anchor: -1,
+		shutdown:  make(chan struct{}),
+		probes:    make(chan *fileProbe, 64), row: -1, anchor: -1,
 	}
 	a.state, err = loadShelf(a.statePath)
 	if err != nil {
@@ -599,9 +603,6 @@ func (a *application) show(why string) {
 		a.window.Show()
 		a.window.Focus()
 	}
-	if !visible {
-		a.scheduleProbeRefresh()
-	}
 	a.invalidateShelf()
 }
 
@@ -742,10 +743,7 @@ func (a *application) hide() {
 	a.shelfHover = false
 	if a.window != nil {
 		a.window.Hide()
-		if a.probeTimer != nil {
-			a.probeTimer.Stop()
-			a.probeTimer = nil
-		}
+		a.stopFileProbes()
 		a.scheduleIdle()
 	}
 }

@@ -63,6 +63,7 @@ type shelfState struct {
 	Preferences preferences  `json:"preferences"`
 	Tags        []fileTag    `json:"tags,omitempty"`
 	Transfer    *transferJob `json:"transfer,omitempty"`
+	tagLabels   map[string]string
 }
 
 type undoEntry struct {
@@ -168,8 +169,15 @@ func (s *shelfState) add(paths []string) (added int, matched map[string]bool) {
 }
 
 func (s *shelfState) remove(paths map[string]bool) []undoEntry {
-	var removed []undoEntry
-	kept := make([]shelfEntry, 0, len(s.Entries))
+	count := len(s.Entries)
+	if paths != nil {
+		count = min(count, len(paths))
+	}
+	if count == 0 {
+		return nil
+	}
+	removed := make([]undoEntry, 0, count)
+	kept := make([]shelfEntry, 0, len(s.Entries)-count)
 	for index, entry := range s.Entries {
 		if paths == nil || paths[pathKey(entry.Path)] {
 			removed = append(removed, undoEntry{Entry: entry, Index: index})
@@ -177,19 +185,35 @@ func (s *shelfState) remove(paths map[string]bool) []undoEntry {
 			kept = append(kept, entry)
 		}
 	}
-	s.Entries = kept
+	if len(removed) > 0 {
+		s.Entries = kept
+	}
 	return removed
 }
 
 func (s *shelfState) undo(entries []undoEntry) {
-	seen := make(map[string]bool, len(s.Entries))
+	if len(entries) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(s.Entries)+len(entries))
 	for _, entry := range s.Entries {
 		seen[pathKey(entry.Path)] = true
 	}
+
+	// remove records original positions in ascending order. Merge in one
+	// pass so each kept entry is copied at most once.
+	restored := make([]shelfEntry, 0, len(s.Entries)+len(entries))
+	next := 0
 	for _, removed := range entries {
-		if key := pathKey(removed.Entry.Path); !seen[key] {
-			s.Entries = slices.Insert(s.Entries, min(removed.Index, len(s.Entries)), removed.Entry)
-			seen[key] = true
+		key := pathKey(removed.Entry.Path)
+		if seen[key] {
+			continue
 		}
+		end := next + min(removed.Index-len(restored), len(s.Entries)-next)
+		restored = append(restored, s.Entries[next:end]...)
+		restored = append(restored, removed.Entry)
+		seen[key] = true
+		next = end
 	}
+	s.Entries = append(restored, s.Entries[next:]...)
 }

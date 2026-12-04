@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"context"
 	"image"
 	_ "image/gif"
@@ -24,14 +25,65 @@ type fileMetadata struct {
 	modified           time.Time
 	bytes              int64
 	checked            time.Time
+	hasThumbnail       bool
+	lastThumbnailFrame uint64
 	thumbnail          *ui.Bitmap
 }
 
 type fileProbe struct {
-	path     string
-	previous fileMetadata
-	ctx      context.Context
-	cancel   context.CancelFunc
+	path, key       string
+	previous        fileMetadata
+	reloadThumbnail bool
+	ctx             context.Context
+	cancel          context.CancelFunc
+}
+
+const thumbnailBudget = 8 << 20
+
+// Bound the retained pixel data without discarding file status for evicted images.
+type thumbnailCache struct {
+	byPath map[string]*list.Element
+	lru    list.List
+	bytes  int
+}
+
+type cachedThumbnail struct {
+	key    string
+	bitmap *ui.Bitmap
+	bytes  int
+}
+
+func (c *thumbnailCache) get(key string) *ui.Bitmap {
+	if e := c.byPath[key]; e != nil {
+		c.lru.MoveToFront(e)
+		return e.Value.(cachedThumbnail).bitmap
+	}
+	return nil
+}
+
+func (c *thumbnailCache) put(key string, bitmap *ui.Bitmap) {
+	c.remove(key)
+	w, h := bitmap.Size()
+	size := w * h * 4
+	if size > thumbnailBudget {
+		return
+	}
+	if c.byPath == nil {
+		c.byPath = make(map[string]*list.Element)
+	}
+	for c.bytes+size > thumbnailBudget {
+		c.remove(c.lru.Back().Value.(cachedThumbnail).key)
+	}
+	c.byPath[key] = c.lru.PushFront(cachedThumbnail{key, bitmap, size})
+	c.bytes += size
+}
+
+func (c *thumbnailCache) remove(key string) {
+	if e := c.byPath[key]; e != nil {
+		c.bytes -= e.Value.(cachedThumbnail).bytes
+		c.lru.Remove(e)
+		delete(c.byPath, key)
+	}
 }
 
 type probeReader struct {
@@ -57,8 +109,9 @@ func readMetadata(probe *fileProbe) fileMetadata {
 	m.directory = info.IsDir()
 	m.modified, m.bytes = info.ModTime(), info.Size()
 	old := probe.previous
-	if !old.missing && !old.checked.IsZero() && old.modified.Equal(m.modified) && old.bytes == m.bytes && old.directory == m.directory {
-		m.thumbnail = old.thumbnail
+	if !probe.reloadThumbnail && !old.missing && !old.checked.IsZero() &&
+		old.modified.Equal(m.modified) && old.bytes == m.bytes && old.directory == m.directory {
+		m.hasThumbnail = old.hasThumbnail
 		return m
 	}
 	if !info.Mode().IsRegular() || info.Size() > 40<<20 {
@@ -91,6 +144,7 @@ func readMetadata(probe *fileProbe) fileMetadata {
 	target := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(bounds.Dx())/scale)), max(1, int(float64(bounds.Dy())/scale))))
 	xdraw.ApproxBiLinear.Scale(target, target.Bounds(), src, bounds, xdraw.Over, nil)
 	m.thumbnail = ui.NewBitmap(target)
+	m.hasThumbnail = m.thumbnail != nil
 	return m
 }
 
@@ -108,56 +162,124 @@ func (a *application) probeFiles() {
 				continue
 			}
 			mygo.RunOnMain(func() {
-				key := pathKey(probe.path)
-				if old, exists := a.metadata[key]; exists && old.request == probe {
-					if metadata.missing {
-						metadata.directory = old.directory
-					}
-					a.metadata[key] = metadata
-					a.invalidateShelf()
+				defer probe.cancel()
+				if probe.ctx.Err() != nil || a.metadata[probe.key].request != probe {
+					return
 				}
+				a.applyFileMetadata(probe.key, metadata)
+				a.invalidateShelf()
 			})
 		}
 	}
 }
 
-func (a *application) scheduleProbeRefresh() {
+func (a *application) applyFileMetadata(key string, m fileMetadata) {
+	old := a.metadata[key]
+	m.lastThumbnailFrame = old.lastThumbnailFrame
+	if m.missing {
+		m.directory = old.directory
+	}
+	if m.thumbnail != nil {
+		a.thumbnails.put(key, m.thumbnail)
+		m.thumbnail = nil
+	} else if !m.hasThumbnail {
+		a.thumbnails.remove(key)
+	}
+	a.metadata[key] = m
+}
+
+func (a *application) scheduleProbeRefresh(deadline time.Time) {
+	if a.window == nil || a.probeTimer != nil && !deadline.Before(a.probeDeadline) {
+		return
+	}
 	if a.probeTimer != nil {
 		a.probeTimer.Stop()
 	}
-	a.probeTimer = time.AfterFunc(5*time.Second, func() {
+	a.probeDeadline = deadline
+	a.probeTimer = time.AfterFunc(time.Until(deadline), func() {
 		mygo.RunOnMain(func() {
-			if a.shelfVisible() {
-				a.nextProbe = time.Now()
-				if a.view == "tags" || (a.view == "" && len(a.state.Entries) > 0) {
-					a.invalidateShelf()
-				}
-				a.scheduleProbeRefresh()
+			if !a.probeDeadline.Equal(deadline) {
+				return
+			}
+			a.probeTimer, a.probeDeadline = nil, time.Time{}
+			if a.shelfVisible() && (a.view == "" || a.view == "tags") {
+				a.invalidateShelf()
 			}
 		})
 	})
 }
 
+func (a *application) stopFileProbes() {
+	if a.probeTimer != nil {
+		a.probeTimer.Stop()
+		a.probeTimer, a.probeDeadline = nil, time.Time{}
+	}
+	if a.probeCancel != nil {
+		a.probeCancel()
+		a.probeContext, a.probeCancel = nil, nil
+		a.metadataFrame++
+	}
+}
+
 func (a *application) metadataFor(path string) fileMetadata {
 	key := pathKey(path)
 	m := a.metadata[key]
-	if m.request == nil && (m.checked.IsZero() || m.checked.Before(a.nextProbe.Add(-25*time.Second))) {
-		ctx, cancel := context.WithCancel(context.Background())
-		probe := &fileProbe{path: path, previous: m, ctx: ctx, cancel: cancel}
-		select {
-		case a.probes <- probe:
-			m.request = probe
-			a.metadata[key] = m
-		default:
-			cancel()
-		}
+	thumbnail := a.thumbnails.get(key)
+	reloadThumbnail := false
+	if m.hasThumbnail {
+		// Reload when a row comes back into view. A very large viewport may
+		// exceed the budget, so rows that stay visible must not fight over it.
+		reloadThumbnail = thumbnail == nil &&
+			(m.lastThumbnailFrame == 0 || a.metadataFrame-m.lastThumbnailFrame > 1)
+		m.lastThumbnailFrame = a.metadataFrame
+		a.metadata[key] = m
 	}
+	if a.probes != nil {
+		a.probeMetadata(path, key, m, reloadThumbnail)
+	}
+	m.thumbnail = thumbnail
 	return m
+}
+
+func (a *application) probeMetadata(path, key string, m fileMetadata, reloadThumbnail bool) {
+	if m.request != nil {
+		if m.request.ctx.Err() == nil {
+			return
+		}
+		m.request = nil
+		a.metadata[key] = m
+	}
+	if a.probeContext == nil {
+		if a.window != nil && !a.shelfVisible() {
+			return
+		}
+		a.probeContext, a.probeCancel = context.WithCancel(context.Background())
+	}
+	// A visible row schedules its own next check. One timer services the
+	// earliest deadline, so an empty shelf needs no polling or redraws.
+	deadline := m.checked.Add(30 * time.Second)
+	if !reloadThumbnail && time.Until(deadline) > 0 {
+		a.scheduleProbeRefresh(deadline)
+		return
+	}
+	ctx, cancel := context.WithCancel(a.probeContext)
+	probe := &fileProbe{path: path, key: key, previous: m, reloadThumbnail: reloadThumbnail, ctx: ctx, cancel: cancel}
+	select {
+	case a.probes <- probe:
+		if a.metadata == nil {
+			a.metadata = make(map[string]fileMetadata)
+		}
+		m.request = probe
+		a.metadata[key] = m
+	default:
+		cancel()
+	}
 }
 
 func (a *application) forgetMetadata(key string) {
 	if req := a.metadata[key].request; req != nil {
 		req.cancel()
 	}
+	a.thumbnails.remove(key)
 	delete(a.metadata, key)
 }

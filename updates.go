@@ -136,11 +136,12 @@ var restartIcon = fileGlyph("M12 3 V11 M6 6 A8 8 0 1 0 18 6")
 func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
 	settingsCard(c, kit, "后台内存", nil, func() {
-		if kit.SettingsToggleField(c, &p.ReleaseRenderer, "空闲后销毁文件架渲染器", "", "托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。", false) {
+		// Preserve each switch's animation state as the idle delay field appears.
+		if kit.SettingsToggleField(c.Key("idle-renderer-release"), &p.ReleaseRenderer, "空闲后销毁文件架渲染器", "", "托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。", false) {
 			a.save()
 		}
 		if p.ReleaseRenderer {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c.Key("idle-seconds")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				field, finished := kit.SettingsNumberField(c, &a.idleSecondsDraft, "空闲等待时间（秒）", false)
 				field.Width(104)
 				ui.Text(c, "秒").TextColor(c.Theme().TextMuted)
@@ -150,10 +151,10 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			})
 		}
 		if runtime.GOOS == "windows" {
-			if kit.SettingsToggleField(c, &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "窗口隐藏 5 秒后执行一次。再次访问被裁切的页时会产生缺页。", false) {
+			if kit.SettingsToggleField(c.Key("working-set-trim"), &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "窗口隐藏 5 秒后执行一次。再次访问被裁切的页时会产生缺页。", false) {
 				a.save()
 			}
-			if kit.SettingsToggleField(c, &p.WindowsSoftwareRenderer, "使用软件渲染", "", "减少 GPU 渲染相关内存。重新启动应用后生效。", false) {
+			if kit.SettingsToggleField(c.Key("software-renderer"), &p.WindowsSoftwareRenderer, "使用软件渲染", "", "减少 GPU 渲染相关内存。重新启动应用后生效。", false) {
 				a.save()
 			}
 		}
