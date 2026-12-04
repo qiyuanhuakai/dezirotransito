@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -20,35 +21,71 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 	if a.settingsTab == "" {
 		a.settingsTab = "entry"
 	}
-	kit.SettingsChoices(c, "设置分类", a.settingsTab, tabs, true, false, func(value string) { a.recording = false; a.settingsTab = value })
+	ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Margin(0, 0, 3, 0).Children(func() {
+		kit.SettingsChoices(c, "设置分类", a.settingsTab, tabs, true, false, func(value string) { a.recording = false; a.settingsTab = value })
+	})
 	ui.Scroll(c.Key(a.settingsTab)).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(4, 4, 8, 0).Gap(12).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Padding(4, 4, 10, 4).Gap(14).Children(func() {
 			switch a.settingsTab {
 			case "look":
-				kit.SettingsSectionCard(c, "外观", nil, func() {
-					kit.SettingsLabel(c, "界面材质")
-					kit.SettingsChoices(c, "界面材质", p.Material, []uikit.SelectOption{
-						{Value: "macos", Label: "平白"}, {Value: "liquid-glass", Label: "液态玻璃"},
-					}, true, false, func(value string) { p.Material = value; a.applyMaterial(); a.save() })
+				settingsCard(c, kit, "外观", nil, func() {
+					settingsGroup(c, func() {
+						kit.SettingsLabel(c, "界面材质")
+						kit.SettingsChoices(c, "界面材质", p.Material, []uikit.SelectOption{
+							{Value: "macos", Label: "平白"}, {Value: "liquid-glass", Label: "液态玻璃"},
+						}, true, false, func(value string) { p.Material = value; a.applyMaterial(); a.save() })
+					})
 					if p.Material == "liquid-glass" {
-						rangePercent(c, kit, "玻璃底色不透明度", &p.SurfaceOpacity, a.save)
+						settingsGroup(c, func() { rangePercent(c, kit, "玻璃底色不透明度", &p.SurfaceOpacity, a.save) })
+						if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+							if kit.SettingsToggleField(c, &p.FrostedGlass, "磨砂背景", "", "启用系统模糊效果。关闭后可透过玻璃看到桌面细节。", false) {
+								a.applyMaterial()
+								a.save()
+							}
+						}
 					}
-					kit.SettingsLabel(c, "明暗模式")
-					kit.SettingsChoices(c, "明暗模式", p.Mode, []uikit.SelectOption{
-						{Value: "system", Label: "跟随系统"}, {Value: "light", Label: "浅色"}, {Value: "dark", Label: "深色"},
-					}, true, false, func(value string) { p.Mode = value; a.syncAppearanceMode(); a.save() })
+					settingsGroup(c, func() {
+						kit.SettingsLabel(c, "明暗模式")
+						kit.SettingsChoices(c, "明暗模式", p.Mode, []uikit.SelectOption{
+							{Value: "system", Label: "跟随系统"}, {Value: "light", Label: "浅色"}, {Value: "dark", Label: "深色"},
+						}, true, false, func(value string) { p.Mode = value; a.syncAppearanceMode(); a.save() })
+					})
+				})
+				settingsCard(c, kit, "字体", nil, func() {
+					settingsGroup(c, func() {
+						kit.SettingsLabel(c, "界面字体")
+						if _, changed := kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
+							Label: "选择界面字体", Placeholder: "搜索本机字体", NoMatches: "没有匹配的字体", Value: &p.InterfaceFont, Choices: interfaceFontChoices(),
+						}); changed {
+							a.save()
+							if a.edge != nil {
+								a.edge.Invalidate()
+							}
+						}
+					})
 				})
 			case "system":
 				a.drawSystemSettings(c, kit)
 			case "entry":
-				kit.SettingsSectionCard(c, "唤出文件架", nil, func() {
+				settingsCard(c, kit, "唤出文件架", nil, func() {
 					if kit.SettingsToggleField(c, &p.Shake, "摇晃唤出", "", a.shakeIssue, !a.canShake) {
-						a.shakeOn.Store(p.Shake)
+						a.syncShake()
 						a.save()
 					}
 					a.drawHotkey(c, kit)
 				})
-				kit.SettingsSectionCard(c, "贴边接收", nil, func() {
+				if p.Shake && a.canShake {
+					settingsCard(c, kit, "摇晃参数", &a.shakeExpanded, func() {
+						cfg := &p.ShakeGesture
+						changed := func() { a.syncShake(); a.save() }
+						gestureSlider(c, kit, "单程最小距离", "px", &cfg.Leg, 12, 100, 1, changed)
+						gestureSlider(c, kit, "最少折返次数", "次", &cfg.Turns, 2, 6, 1, changed)
+						gestureSlider(c, kit, "识别时限", "ms", &cfg.WindowMS, 250, 1800, 10, changed)
+						gestureSlider(c, kit, "触发后冷却", "ms", &cfg.CooldownMS, 0, 3000, 50, changed)
+						button(c, kit, "恢复默认参数", func() { *cfg = defaultShakeGesture(); changed() }).AlignSelf(ui.Start)
+					})
+				}
+				settingsCard(c, kit, "贴边接收", nil, func() {
 					a.edgePreview(c)
 					hint := "选择浮球停靠的屏幕边缘。鼠标停留会展开浮球，拖入文件可直接暂存。"
 					if !a.canEdge {
@@ -66,8 +103,9 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 						rangePercent(c, kit, label, &p.EdgeOffset, func() { a.placeEdge(); a.save() })
 					}
 				})
+
 			case "shelf":
-				kit.SettingsSectionCard(c, "启动与收起", nil, func() {
+				settingsCard(c, kit, "启动与收起", nil, func() {
 					if kit.SettingsToggleField(c, &a.login, "登录时启动", "", "", false) {
 						if err := mygo.App.SetOpenAtLogin(a.login); err != nil {
 							a.login = mygo.App.OpenAtLogin()
@@ -75,7 +113,7 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 						}
 					}
 				})
-				kit.SettingsSectionCard(c, "文件架", nil, func() {
+				settingsCard(c, kit, "文件架", nil, func() {
 					if kit.SettingsToggleField(c, &p.CollectCopies, "复制文件时自动收纳", "", "仅收纳新复制的本地文件和文件夹。", false) {
 						a.syncClipboard()
 						a.save()
@@ -91,7 +129,7 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					}
 				})
 			case "copy":
-				kit.SettingsSectionCard(c, "增强复制", nil, func() {
+				settingsCard(c, kit, "增强复制", nil, func() {
 					if kit.SettingsToggleField(c, &a.explorer, "资源管理器增强粘贴命令", "", "在文件夹空白处打开右键菜单。", false) {
 						if err := setExplorer(a.explorer); err != nil {
 							a.explorer = explorerEnabled()
@@ -219,3 +257,34 @@ func rangePercent(c *ui.Context, kit uikit.Kit, label string, value *float64, ch
 	kit.SettingsLabel(c, fmt.Sprintf("%s · %.0f%%", label, *value))
 	kit.Slider(c, value, 0, 100, label).FillWidth().Step(1).OnChange(changed)
 }
+
+const settingsCardWidth = 412
+
+func settingsCard(c *ui.Context, kit uikit.Kit, title string, open *bool, content func()) {
+	kit.SettingsSectionCard(c, title, open, func() {
+		ui.Column(c).FillWidth().Gap(14).Padding(3, 0, 4, 0).Children(content)
+	})
+}
+
+func settingsGroup(c *ui.Context, content func()) {
+	ui.Column(c).FillWidth().Gap(6).Children(content)
+}
+
+func gestureSlider(c *ui.Context, kit uikit.Kit, label, unit string, target *int, low, high, step float64, changed func()) {
+	settingsGroup(c, func() {
+		kit.SettingsLabel(c, fmt.Sprintf("%s · %d %s", label, *target, unit))
+		value := float64(*target)
+		if kit.Slider(c, &value, low, high, label).FillWidth().Step(step).Changed() {
+			*target = int(value)
+			changed()
+		}
+	})
+}
+
+var interfaceFontChoices = sync.OnceValue(func() []uikit.SelectOption {
+	choices := []uikit.SelectOption{{Value: "", Label: "跟随主题"}}
+	for _, f := range ui.FontFamilies() {
+		choices = append(choices, uikit.SelectOption{Value: f.Name, Label: f.Name, FontFamily: f.Name})
+	}
+	return choices
+})

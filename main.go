@@ -22,11 +22,11 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.2.1"
+var version = "0.2.2"
 
 const (
 	appName                 = "dezirotransito"
-	shelfWidth, shelfHeight = 356, 304
+	shelfWidth, shelfHeight = 316, 296
 	edgeLip, orbSize        = 6, 36
 )
 
@@ -68,6 +68,8 @@ type application struct {
 	meter                                 *copyMeter
 	canEdge, canShake                     bool
 	shakeIssue                            string
+	shakeExpanded                         bool
+	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
 	pointerHeld                           atomic.Bool
 	shutdown                              chan struct{}
@@ -214,7 +216,7 @@ func (a *application) applyMaterial() {
 		return
 	}
 	material := mygo.VibrancyNone
-	if a.state.Preferences.Material == "liquid-glass" {
+	if a.state.Preferences.Material == "liquid-glass" && a.state.Preferences.FrostedGlass {
 		material = mygo.VibrancyAcrylic
 		if runtime.GOOS == "darwin" {
 			material = mygo.VibrancyGlassClear
@@ -255,7 +257,7 @@ func (a *application) start(args []string) {
 	read, release, issue := openPointer()
 	a.canShake, a.shakeIssue = read != nil, issue
 	if a.canShake {
-		a.shakeOn.Store(a.state.Preferences.Shake)
+		a.syncShake()
 		go a.watchPointer(read, release)
 	} else {
 		release()
@@ -390,7 +392,13 @@ func (a *application) openDetail(view string) {
 			a.shelfSize = mygo.Rectangle{Width: w, Height: h}
 		}
 		a.window.SetMinimumSize(360, 300)
-		a.window.SetSize(max(w, 480), max(h, 510))
+		if a.view == "" {
+			width := 396
+			if view == "transfer" {
+				width = 420
+			}
+			a.window.SetSize(width, max(480, min(h, 620)))
+		}
 	}
 	a.view = view
 	a.recording = false
@@ -419,9 +427,16 @@ func (a *application) toggleShelf() {
 	a.show("")
 }
 
+func (a *application) syncShake() {
+	cfg := a.state.Preferences.ShakeGesture.normalized()
+	a.shakeConfig.Store(&cfg)
+	a.shakeOn.Store(a.state.Preferences.Shake)
+}
+
 func (a *application) watchPointer(read func() (image.Point, bool), release func()) {
 	defer release()
 	var detector shakeDetector
+	var previous *shakeGesture
 	timer := time.NewTimer(45 * time.Millisecond)
 	defer timer.Stop()
 	for {
@@ -436,7 +451,12 @@ func (a *application) watchPointer(read func() (image.Point, bool), release func
 				if held {
 					delay = 14 * time.Millisecond
 				}
-				if detector.sample(p, held, now) {
+				cfg := a.shakeConfig.Load()
+				if cfg != previous {
+					detector = shakeDetector{}
+					previous = cfg
+				}
+				if cfg != nil && detector.sample(p, held, now, *cfg) {
 					mygo.RunOnMain(func() {
 						if !a.shelfVisible() {
 							a.view = ""

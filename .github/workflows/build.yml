@@ -86,4 +86,6 @@ jobs:
             test -s "${archive##*/}"
           done
           sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --notes-file "$GITHUB_WORKSPACE/CHANGELOG.md" --title "dezirotransito $GITHUB_REF_NAME" ./*
+          awk -v heading="## ${GITHUB_REF_NAME#v}" '/^## / { selected = ($0 == heading) } selected { print }' "$GITHUB_WORKSPACE/CHANGELOG.md" > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --notes-file "$RUNNER_TEMP/release-notes.md" --title "dezirotransito $GITHUB_REF_NAME" ./*

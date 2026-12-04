@@ -102,7 +102,7 @@ func (a *application) installUpdate() {
 
 func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
-	kit.SettingsSectionCard(c, "后台内存", nil, func() {
+	settingsCard(c, kit, "后台内存", nil, func() {
 		if kit.SettingsToggleField(c, &p.ReleaseRenderer, "空闲后销毁文件架渲染器", "", "托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。", false) {
 			a.save()
 		}
@@ -111,7 +111,7 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			kit.SettingsChoices(c, "等待时间", strconv.Itoa(p.IdleMinutes), choices, true, false, func(v string) { p.IdleMinutes, _ = strconv.Atoi(v); a.save() })
 		}
 	})
-	kit.SettingsSectionCard(c, "应用更新", nil, func() {
+	settingsCard(c, kit, "应用更新", nil, func() {
 		if kit.SettingsToggleField(c, &p.AutoCheck, "自动检查更新", "", "启动后和每 12 小时检查一次。", false) {
 			a.save()
 			if p.AutoCheck {

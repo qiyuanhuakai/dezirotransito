@@ -233,3 +233,117 @@ func TestMaterialClearAndFileType(t *testing.T) {
 		}
 	}
 }
+
+func TestGlassPopoverHasIndependentBackground(t *testing.T) {
+	for _, mode := range []string{"light", "dark"} {
+		for _, menu := range []struct{ button, item string }{{"排列方式", "大图标"}, {"文件架操作", "添加文件夹"}} {
+			a := testApp(t)
+			a.state.Preferences.Material = "liquid-glass"
+			a.state.Preferences.Mode = mode
+			a.state.Preferences.SurfaceOpacity = 0
+			v := ui.NewTester(a.draw, 316, 296)
+			if v.Image().RGBAAt(2, 2).A != 0 {
+				t.Fatal("unexpected shell tint")
+			}
+			if err := v.Click(menu.button); err != nil {
+				t.Fatal(err)
+			}
+			v.Advance(time.Second)
+			r, ok := v.Find(menu.item)
+			if !ok {
+				t.Fatal(menu, v.Texts())
+			}
+			pixel := v.Image().RGBAAt(int(r.X+3), int(r.Y+r.H/2))
+			if pixel.A < 245 {
+				t.Fatalf("%s %s menu background: %v", mode, menu.button, pixel)
+			}
+		}
+	}
+}
+
+func TestSettingsWidthsAndGesturePreferences(t *testing.T) {
+	a := testApp(t)
+	a.view = "settings"
+	a.settingsTab = "look"
+	v := ui.NewTester(a.draw, 900, 750)
+	r, ok := v.Find("设置分类")
+	if !ok || r.W > settingsCardWidth || r.X < 200 || r.X+r.W > 700 {
+		t.Fatal("settings navigation", r)
+	}
+	r, ok = v.Find("界面材质")
+	if !ok || r.X < 200 || r.X+r.W > 700 {
+		t.Fatal("settings card", r)
+	}
+	if _, ok := v.Find("选择界面字体"); !ok {
+		t.Fatal(v.Texts())
+	}
+	v.SetSize(360, 630)
+	if r, ok = v.Find("设置分类"); !ok || r.X < 0 || r.X+r.W > 360.5 {
+		t.Fatal("narrow navigation", r)
+	}
+
+	a.settingsTab = "entry"
+	a.shakeExpanded = true
+	v.SetSize(430, 1200)
+	v.Frame()
+	r, ok = v.Find("最少折返次数")
+	if !ok {
+		t.Fatal(v.Texts())
+	}
+	v.ClickAt(r.X+r.W*.78, r.Y+r.H/2)
+	v.Frame()
+	cfg := a.shakeConfig.Load()
+	if cfg == nil || cfg.Turns < 4 || *cfg != a.state.Preferences.ShakeGesture {
+		t.Fatalf("gesture not applied: %+v", cfg)
+	}
+	if err := v.Click("恢复默认参数"); err != nil {
+		t.Fatal(err)
+	}
+	if *a.shakeConfig.Load() != defaultShakeGesture() {
+		t.Fatal(a.shakeConfig.Load())
+	}
+}
+
+func TestChooseAndRestoreInstalledFont(t *testing.T) {
+	choices := interfaceFontChoices()
+	if len(choices) < 2 {
+		t.Skip("no fonts installed")
+	}
+	font := choices[1].Value
+	a := testApp(t)
+	a.view = "settings"
+	a.settingsTab = "look"
+	v := ui.NewTester(a.draw, 396, 730)
+	if err := v.Click("选择界面字体"); err != nil {
+		t.Fatal(err)
+	}
+	v.Type(font)
+	if err := v.Click(font); err != nil {
+		t.Fatal(err, v.Texts())
+	}
+	if a.state.Preferences.InterfaceFont != font {
+		t.Fatal("font not selected")
+	}
+	var family string
+	ui.NewTester(func(c *ui.Context) { a.appearance(c); family = c.Theme().Font }, 300, 200)
+	if family != font {
+		t.Fatalf("selected %q, rendered with %q", font, family)
+	}
+	path := filepath.Join(t.TempDir(), "shelf.json")
+	if err := saveShelf(path, a.state); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadShelf(path)
+	if err != nil || state.Preferences.InterfaceFont != font {
+		t.Fatal(err, state.Preferences.InterfaceFont)
+	}
+	if err := v.Click("选择界面字体"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Click("跟随主题"); err != nil {
+		t.Fatal(err)
+	}
+	if a.state.Preferences.InterfaceFont != "" {
+		t.Fatal("did not restore theme font")
+	}
+}

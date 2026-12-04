@@ -198,27 +198,36 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	})
 }
 
-const miniWidth, miniHeight = 228, 96
+const miniWidth, miniHeight = 224, 84
 
-func (a *application) drawMini(c *ui.Context, kit uikit.Kit, bg ui.Color) {
-	box := ui.Column(c).Fill().Padding(6).Gap(3).Background(bg).Label("迷你文件架")
+func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {
+	box := ui.Column(c).Fill().Padding(6).Gap(3).Justify(ui.Center).Label("迷你文件架")
 	if a.receiveShelf(box) {
 		box.Border(1, c.Theme().Accent)
 	}
 	box.Children(func() {
-		ui.Row(c).FillWidth().Grow(1).AlignItems(ui.Center).Gap(4).Children(func() {
-			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label("文件数量").Tooltip("双击展开")
+		ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(4).Children(func() {
+			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label("文件数量").Tooltip("拖动窗口 · 双击展开")
 			title.Children(func() {
 				ui.Icon(c, inboxIcon).Size(19, 19).TextColor(c.Theme().Accent).PassThrough()
 				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(18).FontWeight(650).PassThrough()
 			})
-			if title.DoubleClicked() {
+			if title.WindowDoubleClicked() {
 				a.expandShelf()
 			}
 			kit.IconButton(c, "list", "展开文件架", false, false).OnClick(a.expandShelf)
 			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
 			kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
 		})
+		if _, h := c.Size(); h >= 120 {
+			zone := ui.Row(c).FillWidth().Grow(1).Center().DragWindow().Radius(8).Border(1, c.Theme().Border)
+			zone.Children(func() {
+				ui.Text(c, "拖入文件或文件夹").FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
+			})
+			if zone.WindowDoubleClicked() {
+				a.expandShelf()
+			}
+		}
 		a.drawActions(c, kit, true)
 	})
 	c.OnWindowShortcut(ui.Cmd, ui.KeyV, a.clipboardPaste)

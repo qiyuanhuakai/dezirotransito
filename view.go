@@ -22,18 +22,12 @@ func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
 		}
 	}
 	preset := presets.Select(p.Material, mode)
-	kit := preset.Kit()
+	kit := preset.Kit().WithInterfaceFont(p.InterfaceFont)
 	if p.Material == "liquid-glass" {
 		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
 	}
 	kit.Apply(c)
 	if p.Material == "liquid-glass" {
-		palette := *c.Theme()
-		palette.Background = ui.Color{}
-		c.SetTheme(&palette)
-		if runtime.GOOS == "windows" && c.Vibrancy() {
-			return kit, preset.SystemBackdropBackground(int(p.SurfaceOpacity))
-		}
 		return kit, preset.WindowBackground(int(p.SurfaceOpacity))
 	}
 	return kit, preset.WindowBackground(100)
@@ -50,30 +44,39 @@ func (a *application) draw(c *ui.Context) {
 			a.hide()
 		}
 	})
-	w, h := c.Size()
-	if a.view == "" && (w < 256 || h < 156) {
-		a.drawMini(c, kit, background)
-		return
+	palette := *c.Theme()
+	if a.state.Preferences.Material == "liquid-glass" {
+		clear := palette
+		clear.Background = ui.Color{}
+		c.SetTheme(&clear)
 	}
-	ui.Column(c).Fill().Background(background).Padding(10).Gap(6).Children(func() {
-		a.drawHeader(c, kit)
-		switch a.view {
-		case "settings":
-			a.drawSettings(c, kit)
-		case "transfer":
-			a.drawTransfer(c, kit)
-		default:
-			a.drawShelf(c, kit)
+	// Menus inherit the content palette, independently of the compositor clear.
+	ui.Themed(c, &palette).Fill().Background(background).Children(func() {
+		w, h := c.Size()
+		if a.view == "" && (h < 148 || w < 258 && h < 202) {
+			a.drawMini(c, kit)
+			return
 		}
-		status := a.status
-		if a.saveIssue != "" {
-			status = a.saveIssue
-		}
-		if status != "" {
-			ui.Row(c).FillWidth().Height(20).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, status).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(status)
-			})
-		}
+		ui.Column(c).Fill().Padding(10).Gap(6).Children(func() {
+			a.drawHeader(c, kit)
+			switch a.view {
+			case "settings":
+				a.drawSettings(c, kit)
+			case "transfer":
+				a.drawTransfer(c, kit)
+			default:
+				a.drawShelf(c, kit)
+			}
+			status := a.status
+			if a.saveIssue != "" {
+				status = a.saveIssue
+			}
+			if status != "" {
+				ui.Row(c).FillWidth().Height(20).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, status).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(status)
+				})
+			}
+		})
 	})
 }
 
@@ -94,7 +97,7 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 			case "transfer":
 				title = "增强复制"
 			}
-			if a.icon != nil {
+			if w, _ := c.Size(); a.icon != nil && w >= 278 {
 				ui.Image(c, a.icon).Size(24, 24).PassThrough()
 			}
 			ui.Text(c, title).FontSize(16).FontWeight(650).PassThrough()
@@ -200,7 +203,10 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, mini bool) {
 				a.prepareTransfer(a.paths(keys, true))
 			})
 		}
-		ui.Box(c).Grow(1)
+		space := ui.Box(c).Grow(1).Height(30)
+		if mini {
+			space.DragWindow()
+		}
 		count := len(a.state.Entries)
 		if len(a.undo) > 0 {
 			glyphButton(c, undoIcon, "撤销", false, false).OnClick(a.restore)
@@ -261,7 +267,11 @@ func (a *application) drawEmpty(c *ui.Context, over bool) {
 		if runtime.GOOS == "darwin" {
 			shortcut = "⌘V"
 		}
-		ui.Text(c, "切换窗口后再拖出 · "+shortcut+" 粘贴").FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
+		hint := "切换窗口后再拖出 · " + shortcut + " 粘贴"
+		if w, _ := c.Size(); w < 290 {
+			hint = shortcut + " 粘贴文件"
+		}
+		ui.Text(c, hint).FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
 	})
 }
 

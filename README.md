@@ -8,7 +8,7 @@ dezirotransito 是 Windows、macOS 和 Linux 上的原生文件中转站。拖�
 
 ## 文件架
 
-- 按住主鼠标键来回摇晃，在光标附近唤出。也可以把文件拖到贴边浮球，或按默认的 `Ctrl+Shift+Space`（macOS 为 `⌘⇧Space`）。
+- 按住主鼠标键来回摇晃，在光标附近唤出。「设置 → 唤出 → 摇晃参数」可调节单程距离、折返次数、识别时限和触发后冷却。也可以把文件拖到贴边浮球，或按默认的 `Ctrl+Shift+Space`（macOS 为 `⌘⇧Space`）。
 - 单击选择，按 Ctrl／⌘ 添加选择，按 Shift 选择范围。拖动文件行可带走该行或当前选中的项目，也可以按住「拖出全部」。设置中可开启批次标题，直接拖动标题可带走该批。
 - `Ctrl/⌘+A` 全选，`Ctrl/⌘+V` 粘贴文件，`Ctrl/⌘+C` 复制文件，`Ctrl/⌘+Shift+C` 复制路径。Delete 或 Backspace 移除所选，`Ctrl/⌘+Z` 撤销，Esc 收起。上下方向键和 Shift 支持键盘选择。
 - 文件架显示来源目录、图片缩略图和失效引用。右键可打开所在位置、复制路径或重新定位。重复拖入同一路径时会选中已有项目。
@@ -17,7 +17,7 @@ dezirotransito 是 Windows、macOS 和 Linux 上的原生文件中转站。拖�
 - 文件行右侧可打开所在位置、移出文件；图标视图右上角也可移除。贴边浮球闲置时只露出窄边，停留时展开。设置里的滑杆可以沿当前边缘调整位置，示意图同步显示。
 - 左击托盘可切换显示或隐藏，右击打开菜单。Linux 托盘激活手势由桌面面板决定。重复启动会唤出已有实例。登录启动可在设置中开启。
 
-界面采用 MyGo Native 和 deziro-ui，提供平白（FlatWhite）、液态玻璃两种材质，均可选择浅色、深色或跟随系统。平白使用预设的不透明底色。液态玻璃可在设置中调整底色不透明度；桌面支持时叠加原生模糊。 [MyGo](https://github.com/egoist/mygo) · [deziro-ui](https://github.com/qiyuanhuakai/deziro-ui)
+界面采用 MyGo Native 和 deziro-ui，提供平白（FlatWhite）、液态玻璃两种材质，均可选择浅色、深色或跟随系统。平白使用预设的不透明底色。液态玻璃可在设置中调整底色不透明度，Windows 和 macOS 可另行开启磨砂背景。弹出菜单保留独立底色。「外观 → 字体」可搜索本机字体，选择「跟随主题」恢复默认。 [MyGo](https://github.com/egoist/mygo) · [deziro-ui](https://github.com/qiyuanhuakai/deziro-ui)
 
 ## 自动收纳、后台与更新
 

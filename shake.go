@@ -6,7 +6,23 @@ import (
 	"time"
 )
 
-const shakeWindow = 640 * time.Millisecond
+// Distances are sampled pointer coordinates. A reversal must complete a leg
+// and move back far enough to filter out pointer jitter.
+type shakeGesture struct {
+	Leg        int `json:"leg"`
+	Turns      int `json:"turns"`
+	WindowMS   int `json:"windowMs"`
+	CooldownMS int `json:"cooldownMs"`
+}
+
+func defaultShakeGesture() shakeGesture { return shakeGesture{30, 3, 640, 1150} }
+func (p shakeGesture) normalized() shakeGesture {
+	p.Leg = max(12, min(100, p.Leg))
+	p.Turns = max(2, min(6, p.Turns))
+	p.WindowMS = max(250, min(1800, p.WindowMS))
+	p.CooldownMS = max(0, min(3000, p.CooldownMS))
+	return p
+}
 
 type shakeDetector struct {
 	started                time.Time
@@ -16,19 +32,19 @@ type shakeDetector struct {
 	distance               int
 }
 
-func (d *shakeDetector) sample(p image.Point, held bool, now time.Time) bool {
-	if !held || now.Sub(d.lastTrigger) < 1150*time.Millisecond {
+func (d *shakeDetector) sample(p image.Point, held bool, now time.Time, cfg shakeGesture) bool {
+	if !held || now.Sub(d.lastTrigger) < time.Duration(cfg.CooldownMS)*time.Millisecond {
 		d.started = time.Time{}
 		return false
 	}
-	if d.started.IsZero() || now.Sub(d.started) > shakeWindow {
+	if d.started.IsZero() || now.Sub(d.started) > time.Duration(cfg.WindowMS)*time.Millisecond {
 		*d = shakeDetector{started: now, lastTrigger: d.lastTrigger, first: p, leg: p, extreme: p}
 		return false
 	}
 	if d.direction == 0 {
 		delta := p.Sub(d.first)
 		dx, dy := abs(delta.X), abs(delta.Y)
-		if max(dx, dy) < 24 {
+		if max(dx, dy) < cfg.Leg*4/5 {
 			return false
 		}
 		if dy > dx {
@@ -47,7 +63,7 @@ func (d *shakeDetector) sample(p image.Point, held bool, now time.Time) bool {
 		return false
 	}
 	leg := abs(d.coordinate(d.extreme) - d.coordinate(d.leg))
-	if delta > -24 || leg < 30 {
+	if delta > -cfg.Leg*4/5 || leg < cfg.Leg {
 		return false
 	}
 	d.turns++
@@ -55,7 +71,7 @@ func (d *shakeDetector) sample(p image.Point, held bool, now time.Time) bool {
 	d.leg, d.extreme = d.extreme, p
 	d.direction = -d.direction
 	net := p.Sub(d.first)
-	if d.turns >= 3 && d.distance >= 140 && math.Hypot(float64(net.X), float64(net.Y)) <= float64(d.distance)/2 {
+	if d.turns >= cfg.Turns && d.distance >= cfg.Leg*cfg.Turns*14/9 && math.Hypot(float64(net.X), float64(net.Y)) <= float64(d.distance)/2 {
 		d.lastTrigger, d.started = now, time.Time{}
 		return true
 	}
