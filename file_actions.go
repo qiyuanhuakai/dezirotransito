@@ -39,17 +39,23 @@ func (a *application) openFile(path string) {
 	}
 }
 
-func (a *application) compressSelected(keys map[string]bool) {
+func (a *application) compressSelected(keys map[string]bool, stash bool) {
 	paths := a.paths(keys, false)
 	if len(paths) == 0 || a.archiveCancel != nil || a.dialogOpen {
 		return
 	}
-	a.dialogOpen = true
-	dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Parent: a.window, Title: "保存 ZIP 压缩包", DefaultPath: "文件架.zip",
-		Filters: []mygo.FileFilter{{Name: "ZIP", Extensions: []string{"zip"}}},
-	})
-	a.dialogOpen = false
+	var dest string
+	var err error
+	if stash {
+		dest, err = a.archiveShelfPath(paths)
+	} else {
+		a.dialogOpen = true
+		dest, err = mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent: a.window, Title: "保存 ZIP 压缩包", DefaultPath: "文件架.zip",
+			Filters: []mygo.FileFilter{{Name: "ZIP", Extensions: []string{"zip"}}},
+		})
+		a.dialogOpen = false
+	}
 	if err != nil {
 		a.note(err.Error())
 		return
@@ -66,10 +72,20 @@ func (a *application) compressSelected(keys map[string]bool) {
 	go func() {
 		defer cancel()
 		err := writeZIP(ctx, dest, paths)
+		if err != nil && stash {
+			_ = os.Remove(filepath.Dir(dest))
+		}
 		mygo.RunOnMain(func() {
 			a.archiveCancel = nil
 			if err != nil {
 				a.note("压缩失败：" + err.Error())
+			} else if stash {
+				if a.view == "" && a.shelfVisible() {
+					a.add([]string{dest})
+				} else {
+					a.collectCopied([]string{dest})
+				}
+				a.note("已压缩并加入文件架")
 			} else {
 				a.note("已保存 " + filepath.Base(dest))
 			}
@@ -78,6 +94,32 @@ func (a *application) compressSelected(keys map[string]bool) {
 			}
 		})
 	}()
+}
+
+// The archive has its own persistent directory so undo and external drag
+// recipients can continue to use the path after the shelf reference is removed.
+func (a *application) archiveShelfPath(paths []string) (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Join(dir, appName, "archives")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	unique, err := os.MkdirTemp(root, "zip-")
+	if err != nil {
+		return "", err
+	}
+	name := "文件架"
+	if len(paths) == 1 {
+		name = filepath.Base(paths[0])
+		if filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\\:") {
+			return filepath.Join(unique, name+".zip"), nil
+		}
+		name = "文件架"
+	}
+	return filepath.Join(unique, name+".zip"), nil
 }
 
 func writeZIP(ctx context.Context, dest string, sources []string) error {

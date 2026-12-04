@@ -1,14 +1,15 @@
 {
   "name": "dezirotransito",
   "identifier": "io.github.qiyuanhuakai.dezirotransito",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publisher": "qiyuanhuakai",
   "copyright": "Copyright © 2026 qiyuanhuakai",
   "license": "GPL-3.0-or-later",
   "icon": "assets/icon.png",
   "out": "dist",
   "resources": [
-    "LICENSE"
+    "LICENSE",
+    "THIRD-PARTY-LICENSES.txt"
   ],
   "linux": {
     "categories": [

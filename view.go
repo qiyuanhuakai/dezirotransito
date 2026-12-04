@@ -145,9 +145,9 @@ func (a *application) drawShelf(c *ui.Context, kit uikit.Kit) {
 	stride := 1
 	w, _ := c.Size()
 	for _, layout := range layouts {
-		if layout.id == a.state.Preferences.Layout && layout.width > 0 {
+		if layout.id == a.state.Preferences.Layout && layout.cell > 0 {
 			gap := c.Theme().Space(2)
-			stride = max(1, int((w-22+gap)/(layout.width+gap)))
+			stride = max(1, int((w-22+gap)/(layout.cell+gap)))
 			break
 		}
 	}
@@ -609,6 +609,9 @@ func (a *application) selectionMenu(m *ui.Menu, keys map[string]bool, toolbar bo
 		a.clipboardCopy(keys, true)
 	}
 	if m.Item("将选中文件压缩为 ZIP…").Disabled(empty || a.archiveCancel != nil).Chosen() {
-		a.compressSelected(keys)
+		a.compressSelected(keys, false)
+	}
+	if m.Item("压缩为 ZIP 并暂存到文件架").Disabled(empty || a.archiveCancel != nil).Chosen() {
+		a.compressSelected(keys, true)
 	}
 }

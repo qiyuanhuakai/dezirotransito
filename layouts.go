@@ -11,10 +11,10 @@ import (
 )
 
 var layouts = []struct {
-	id, label   string
-	icon, width float32
+	id, label  string
+	icon, cell float32
 }{
-	{"list", "列表", 0, 0}, {"large", "大图标", 68, 128}, {"medium", "中图标", 46, 96}, {"small", "小图标", 27, 75}, {"rack", "文件架", 0, 0},
+	{"list", "列表", 0, 0}, {"large", "大图标", 68, 104}, {"medium", "中图标", 46, 84}, {"small", "小图标", 30, 68}, {"rack", "文件架", 0, 0},
 }
 
 func (a *application) drawEntries(c *ui.Context, kit uikit.Kit) {
@@ -31,11 +31,7 @@ func (a *application) drawEntries(c *ui.Context, kit uikit.Kit) {
 	for _, layout := range layouts {
 		if mode == layout.id && layout.icon > 0 {
 			a.grid.Key, a.grid.Label = key, label
-			height := layout.icon + 30
-			if a.state.Preferences.Batches {
-				height += 15
-			}
-			ui.GridView(c.Key(mode), &a.grid, len(entries), layout.width, height, func(i int) { a.drawFile(c, kit, entries, i, layout.icon) }).FillWidth().Grow(1).MinHeight(0)
+			ui.GridView(c.Key(mode), &a.grid, len(entries), layout.cell, layout.cell, func(i int) { a.drawFile(c, kit, entries, i, layout.icon) }).FillWidth().Grow(1).MinHeight(0)
 			return
 		}
 	}

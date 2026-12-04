@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"runtime"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,6 +18,11 @@ type updateState struct {
 	status          string
 	busy, installed bool
 	cancel          context.CancelFunc
+	download        *updateDownload
+}
+
+type updateDownload struct {
+	downloaded, total atomic.Int64
 }
 
 func (a *application) startUpdates() {
@@ -84,11 +92,32 @@ func (a *application) installUpdate() {
 	u.busy, u.status = true, "正在下载并验证 v"+next.Version+"…"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	u.cancel = cancel
+	progress := &updateDownload{}
+	u.download = progress
+	go func() {
+		tick := time.NewTicker(150 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				mygo.RunOnMain(func() {
+					if a.shelfVisible() && a.updateState.download == progress {
+						a.invalidateShelf()
+					}
+				})
+			}
+		}
+	}()
 	go func() {
 		defer cancel()
-		err := next.Install(ctx, nil)
+		err := next.Install(ctx, func(downloaded, total int64) {
+			progress.total.Store(total)
+			progress.downloaded.Store(downloaded)
+		})
 		mygo.RunOnMain(func() {
-			u.busy, u.cancel = false, nil
+			u.busy, u.cancel, u.download = false, nil, nil
 			if err != nil {
 				u.status = "安装失败：" + err.Error()
 			} else {
@@ -110,6 +139,14 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			choices := []uikit.SelectOption{{Value: "1", Label: "1 分钟"}, {Value: "5", Label: "5 分钟"}, {Value: "15", Label: "15 分钟"}, {Value: "30", Label: "30 分钟"}}
 			kit.SettingsChoices(c, "等待时间", strconv.Itoa(p.IdleMinutes), choices, true, false, func(v string) { p.IdleMinutes, _ = strconv.Atoi(v); a.save() })
 		}
+		if runtime.GOOS == "windows" {
+			if kit.SettingsToggleField(c, &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "减少驻留物理内存。再次访问被裁切的页时会产生缺页。", false) {
+				a.save()
+			}
+			if kit.SettingsToggleField(c, &p.WindowsSoftwareRenderer, "使用软件渲染", "", "减少 GPU 渲染相关内存。重新启动应用后生效。", false) {
+				a.save()
+			}
+		}
 	})
 	settingsCard(c, kit, "应用更新", nil, func() {
 		if kit.SettingsToggleField(c, &p.AutoCheck, "自动检查更新", "", "启动后和每 12 小时检查一次。", false) {
@@ -127,14 +164,32 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
 			kit.Button(c, uikit.ButtonOptions{Label: "检查更新", Disabled: u.busy || u.installed}).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				kit.Button(c, uikit.ButtonOptions{Label: "立即重启", Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).OnClick(func() { mygo.App.Relaunch() })
+				kit.Button(c, uikit.ButtonOptions{Label: "立即重启", Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
 				kit.Button(c, uikit.ButtonOptions{Label: "安装更新", Disabled: u.busy}).OnClick(a.installUpdate)
 			}
 			button(c, kit, "发布页", func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
 		})
+		if d := u.download; d != nil {
+			total, received := d.total.Load(), d.downloaded.Load()
+			fraction := float64(-1)
+			if total > 0 {
+				fraction = min(1, float64(received)/float64(total))
+			}
+			ui.Progress(c, fraction).FillWidth()
+			if total > 0 {
+				ui.Text(c, fmt.Sprintf("%.1f / %.1f MiB", float64(received)/(1<<20), float64(total)/(1<<20))).FontSize(11).TextColor(c.Theme().TextMuted)
+			}
+		}
 		if u.status != "" {
 			ui.Text(c, u.status).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
 		}
 	})
+}
+
+func (a *application) restartAfterUpdate() {
+	if !a.updateState.installed || a.cancel != nil || a.archiveCancel != nil || a.dragging || a.dialogOpen {
+		return
+	}
+	mygo.App.Relaunch("--updated")
 }

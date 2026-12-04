@@ -14,6 +14,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
 )
 
 type filePreview struct {
@@ -120,6 +122,25 @@ func readPreview(ctx context.Context, path string) filePreview {
 	}
 	p.detail = fmt.Sprintf("%s · %d 字节", p.detail, info.Size())
 	if !info.Mode().IsRegular() {
+		return p
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".pdf":
+		if info.Size() > maxPreviewPDF {
+			p.text = "PDF 过大，无法预览"
+			return p
+		}
+		img, err := renderPDFPreview(ctx, path)
+		if err != nil {
+			p.text = "无法预览 PDF，请用默认应用打开"
+			return p
+		}
+		p.detail += " · 第 1 页"
+		p.image = ui.NewBitmap(img)
+		return p
+	case ".zip", ".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp", ".epub":
+		p.text = previewArchive(path, ext)
 		return p
 	}
 	f, err := os.Open(path)

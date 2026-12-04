@@ -131,3 +131,10 @@ func setBackdropDark(w *mygo.Window, dark bool) {
 	}
 	_ = windows.DwmSetWindowAttribute(windows.HWND(w.NativeHandle()), windows.DWMWA_USE_IMMERSIVE_DARK_MODE, unsafe.Pointer(&value), 4)
 }
+
+func trimIdleWorkingSet() {
+	proc := windows.NewLazySystemDLL("psapi.dll").NewProc("EmptyWorkingSet")
+	if proc.Find() == nil {
+		proc.Call(uintptr(windows.CurrentProcess()))
+	}
+}

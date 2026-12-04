@@ -1,3 +1,11 @@
+## 0.2.4
+
+- 更新设置显示下载进度和字节数。修复旧进程拦截关闭事件导致的重启失败。
+- 所选文件可以压缩为 ZIP 并直接加入文件架。大、中、小图标改用正方形单元格。
+- 摇晃唤出支持应用白名单和黑名单，可从已打开的窗口选取应用。Windows、macOS 和 Linux X11 提供应用选择。
+- 扩展内置预览，支持 PDF 首页、BMP、TIFF、ZIP 和 EPUB 文件列表，以及常见 Office 和 OpenDocument 文件的内容摘录。
+- Windows 新增可选的后台工作集裁切和软件渲染。[内存测量报告](https://github.com/qiyuanhuakai/dezirotransito/blob/v0.2.4/docs/windows-idle-memory.md)
+
 ## 0.2.3
 
 - 修复「保持展开」关闭时失焦仍不收起的问题。

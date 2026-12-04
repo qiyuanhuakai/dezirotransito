@@ -12,16 +12,21 @@ import (
 )
 
 type preferences struct {
-	InterfaceFont   string       `json:"interfaceFont,omitempty"`
-	FrostedGlass    bool         `json:"frostedGlass,omitempty"`
-	ShakeGesture    shakeGesture `json:"shakeGesture"`
-	SurfaceOpacity  float64      `json:"surfaceOpacity"`
-	EdgeOffset      float64      `json:"edgeOffset"`
-	CollectCopies   bool         `json:"collectCopies"`
-	AutoCheck       bool         `json:"autoCheck"`
-	AutoInstall     bool         `json:"autoInstall"`
-	ReleaseRenderer bool         `json:"releaseRenderer"`
-	IdleMinutes     int          `json:"idleMinutes"`
+	TrimWindowsWorkingSet   bool         `json:"trimWindowsWorkingSet,omitempty"`
+	WindowsSoftwareRenderer bool         `json:"windowsSoftwareRenderer,omitempty"`
+	ShakeAppMode            string       `json:"shakeAppMode,omitempty"`
+	ShakeAllow              []shakeApp   `json:"shakeAllow,omitempty"`
+	ShakeBlock              []shakeApp   `json:"shakeBlock,omitempty"`
+	InterfaceFont           string       `json:"interfaceFont,omitempty"`
+	FrostedGlass            bool         `json:"frostedGlass,omitempty"`
+	ShakeGesture            shakeGesture `json:"shakeGesture"`
+	SurfaceOpacity          float64      `json:"surfaceOpacity"`
+	EdgeOffset              float64      `json:"edgeOffset"`
+	CollectCopies           bool         `json:"collectCopies"`
+	AutoCheck               bool         `json:"autoCheck"`
+	AutoInstall             bool         `json:"autoInstall"`
+	ReleaseRenderer         bool         `json:"releaseRenderer"`
+	IdleMinutes             int          `json:"idleMinutes"`
 
 	Layout          string `json:"layout,omitempty"`
 	Material        string `json:"material"`
@@ -69,6 +74,9 @@ func loadShelf(path string) (shelfState, error) {
 	loaded := state
 	if err := json.Unmarshal(data, &loaded); err != nil {
 		return state, err
+	}
+	if loaded.Preferences.ShakeAppMode != "allow" && loaded.Preferences.ShakeAppMode != "block" {
+		loaded.Preferences.ShakeAppMode = ""
 	}
 	loaded.Preferences.ShakeGesture = loaded.Preferences.ShakeGesture.normalized()
 	loaded.Preferences.EdgeOffset = min(100, max(0, loaded.Preferences.EdgeOffset))

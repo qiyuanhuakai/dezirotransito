@@ -42,7 +42,7 @@ jobs:
         run: |
           $version = (Get-Content mygo.json -Raw | ConvertFrom-Json).version
           foreach ($platform in Get-ChildItem dist -Directory) {
-            $files = @("$($platform.FullName)/dezirotransito.exe", "$($platform.FullName)/LICENSE")
+            $files = @("$($platform.FullName)/dezirotransito.exe", "$($platform.FullName)/LICENSE", "$($platform.FullName)/THIRD-PARTY-LICENSES.txt")
             Compress-Archive -LiteralPath $files -DestinationPath "$($platform.FullName)/dezirotransito-$version-$($platform.Name).zip"
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

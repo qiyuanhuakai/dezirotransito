@@ -77,7 +77,9 @@ func (a *application) scheduleIdle() {
 				w.Destroy()
 			}
 		}
-		go debug.FreeOSMemory()
+		// If the shelf is about to be destroyed, trim the working set only
+		// after its renderer teardown has finished.
+		a.releaseIdleMemory(!a.state.Preferences.ReleaseRenderer)
 		if a.state.Preferences.ReleaseRenderer {
 			schedule(time.Duration(max(1, a.state.Preferences.IdleMinutes))*time.Minute-grace, func() {
 				if a.dragging {
@@ -89,9 +91,23 @@ func (a *application) scheduleIdle() {
 					a.lastShelfSize = mygo.Rectangle{Width: width, Height: height}
 					a.window = nil
 					w.Destroy()
-					go debug.FreeOSMemory()
+					a.releaseIdleMemory(true)
 				}
 			})
 		}
 	})
+}
+
+func (a *application) releaseIdleMemory(final bool) {
+	trim := final && a.state.Preferences.TrimWindowsWorkingSet
+	go func() {
+		debug.FreeOSMemory()
+		if trim {
+			mygo.RunOnMain(func() {
+				if !a.shelfVisible() {
+					trimIdleWorkingSet()
+				}
+			})
+		}
+	}()
 }

@@ -23,7 +23,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.2.3"
+var version = "0.2.4"
 
 const (
 	appName                 = "dezirotransito"
@@ -43,6 +43,7 @@ type application struct {
 	probeTimer    *time.Timer
 	blurTimer     *time.Timer
 	dialogOpen    bool
+	closingApp    bool
 	archiveCancel context.CancelFunc
 	preview       filePreview
 	lastShelfSize mygo.Rectangle
@@ -75,6 +76,9 @@ type application struct {
 	canEdge, canShake                     bool
 	shakeIssue                            string
 	shakeExpanded                         bool
+	shakeAppsExpanded                     bool
+	shakeAppChoice                        string
+	shakeAvailableApps                    []shakeApp
 	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
 	pointerRead                           func() (image.Point, bool)
@@ -117,6 +121,12 @@ func executablePath() (string, error) {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--render-preview-pdf" {
+		if err := writePDFPreview(os.Args[2], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	mygo.App.SetName(appName)
 	mygo.App.SetVersion(version)
 	if runtime.GOOS == "darwin" {
@@ -145,6 +155,9 @@ func main() {
 		if err := os.Rename(a.statePath, a.statePath+".invalid-"+time.Now().Format("20060102T150405.000000000")); err != nil {
 			a.statePath = ""
 		}
+	}
+	if runtime.GOOS == "windows" && a.state.Preferences.WindowsSoftwareRenderer {
+		_ = os.Setenv("MYGO_GPU", "0")
 	}
 	a.list.KeepOffset = true
 	a.writer = newStateWriter(a.statePath, func(err error) {
@@ -182,8 +195,11 @@ func main() {
 			a.status = "正在清理文件任务…"
 			a.pending = true
 			e.PreventDefault()
+			return
 		}
+		a.closingApp = true
 	})
+	mygo.App.OnQuitCanceled(func() { a.closingApp = false })
 	mygo.App.OnQuit(func() {
 		a.stopIdle()
 		if a.updateState.cancel != nil {
@@ -216,7 +232,12 @@ func (a *application) createShelfWindow() {
 		Panel:   keyboardPanel(),
 		Content: ui.View(a.draw),
 	})
-	a.window.OnClose(func(e *mygo.CloseEvent) { e.PreventDefault(); a.hide() })
+	a.window.OnClose(func(e *mygo.CloseEvent) {
+		if !a.closingApp {
+			e.PreventDefault()
+			a.hide()
+		}
+	})
 	a.window.OnFocus(func() {
 		a.passive = ""
 		if a.blurTimer != nil {
@@ -503,7 +524,7 @@ func (a *application) watchPointer(read func() (image.Point, bool), release func
 		}
 		if cfg != nil && detector.sample(p, held, time.Now(), *cfg) {
 			mygo.RunOnMain(func() {
-				if !a.shelfVisible() && a.state.Preferences.Shake {
+				if !a.shelfVisible() && a.state.Preferences.Shake && a.shakeAppAllowed() {
 					a.show("shake")
 				}
 			})

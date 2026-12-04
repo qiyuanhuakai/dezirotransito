@@ -85,6 +85,9 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 						button(c, kit, "恢复默认参数", func() { *cfg = defaultShakeGesture(); changed() }).AlignSelf(ui.Start)
 					})
 				}
+				if p.Shake && a.canShake && shakeAppFilteringAvailable() {
+					a.drawShakeAppFilter(c, kit)
+				}
 				settingsCard(c, kit, "贴边接收", nil, func() {
 					a.edgePreview(c)
 					hint := "选择浮球停靠的屏幕边缘。鼠标停留会展开浮球，拖入文件可直接暂存。"
