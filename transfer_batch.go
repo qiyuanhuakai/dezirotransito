@@ -17,7 +17,7 @@ import (
 
 // One budget for every selected file and every directory walker in the job.
 type transferBatch struct {
-	chunkFiles                        atomic.Int64
+	chunkFiles, zeroTailFiles         atomic.Int64
 	parent                            string
 	smart                             bool
 	primed                            bool
@@ -214,6 +214,9 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 			return dest, "skipped", nil
 		}
 	}
+	if b.smart && !move && !info.IsDir() {
+		return b.copyLoose(ctx, source, name, conflict, info.Size())
+	}
 	b.stageOnce.Do(func() { b.stage, b.stageErr = os.MkdirTemp(b.parent, ".dezirotransito-*") })
 	if b.stageErr != nil {
 		return "", "", b.stageErr
@@ -256,7 +259,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			return err
 		}
 		defer release()
-		return b.copyRegular(ctx, source, dest, root)
+		return b.copyEntry(ctx, source, dest, false, root.Size())
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -284,7 +287,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			if err != nil {
 				return err
 			}
-			err = copyNativeFile(ctx, path, target, true)
+			err = b.copyEntry(ctx, path, target, true, 0)
 			release()
 			if err != nil {
 				return err
@@ -305,7 +308,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 		}
 		workers.Go(func() {
 			defer release()
-			if err := b.copyRegular(ctx, path, target, info); err != nil {
+			if err := b.copyEntry(ctx, path, target, false, info.Size()); err != nil {
 				cancel(err)
 			}
 		})

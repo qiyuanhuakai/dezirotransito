@@ -24,7 +24,7 @@ func TestCopyFile2Comparison(t *testing.T) {
 		name              string
 		files, size, dirs int
 	}{
-		{"selection", 64, 256 << 10, 0}, {"tree", 512, 4096, 16}, {"single64", 1, 64 << 20, 0}, {"single512", 1, 512 << 20, 0}, {"sparse512", 1, 512 << 20, 0},
+		{"selection", 64, 256 << 10, 0}, {"tree", 512, 4096, 16}, {"media", 8, 16 << 20, 0}, {"single64", 1, 64 << 20, 0}, {"single512", 1, 512 << 20, 0}, {"sparse512", 1, 512 << 20, 0}, {"zeroTail512", 1, 512 << 20, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := t.TempDir()
@@ -51,6 +51,13 @@ func TestCopyFile2Comparison(t *testing.T) {
 					if err == nil {
 						_, err = io.Copy(h, f)
 					}
+				} else if tc.name == "zeroTail512" {
+					out := io.MultiWriter(f, h)
+					_, err = io.CopyN(out, rng, 32<<20)
+					zeros := make([]byte, 1<<20)
+					for n := 32 << 20; err == nil && n < tc.size; n += len(zeros) {
+						_, err = out.Write(zeros)
+					}
 				} else {
 					_, err = io.CopyN(io.MultiWriter(f, h), rng, int64(tc.size))
 				}
@@ -65,14 +72,15 @@ func TestCopyFile2Comparison(t *testing.T) {
 			if tc.files > 1 {
 				engines = append(engines, "direct8")
 			}
-			if tc.name == "sparse512" {
+			if tc.name == "sparse512" || tc.name == "zeroTail512" {
 				engines = append(engines, "direct-sparse")
 			}
 			times := map[string][]float64{}
+			durable := map[string][]float64{}
 			if gate := os.Getenv("DEZIRO_COPY_PERF_BASELINE"); gate != "" && (!slices.Contains(engines, gate) || gate == "parallel") {
 				t.Fatalf("unavailable baseline %q", gate)
 			}
-			var chunkFiles int64
+			var chunkFiles, zeroTails int64
 			// A rotation followed by its reverse balances position and carryover.
 			for round := -1; round < 2*len(engines); round++ {
 				order := slices.Clone(engines)
@@ -138,6 +146,7 @@ func TestCopyFile2Comparison(t *testing.T) {
 						job.run(context.WithValue(t.Context(), progressKey{}, &copyMeter{}), func(j *transferJob) { job = *j })
 						if round >= 0 && engine == "parallel" {
 							chunkFiles += job.ChunkFiles
+							zeroTails += job.ZeroTailFiles
 						}
 						if copied, _, _ := job.counts(); copied != len(selected) {
 							t.Fatal(job.Items)
@@ -152,9 +161,21 @@ func TestCopyFile2Comparison(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
+						if err := errors.Join(f.Sync(), f.Close()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if round >= 0 {
+						durable[engine] = append(durable[engine], float64(time.Since(started))/float64(time.Millisecond))
+					}
+					for _, name := range names {
+						f, err := os.OpenFile(filepath.Join(out, name), os.O_RDWR, 0)
+						if err != nil {
+							t.Fatal(err)
+						}
 						h := sha256.New()
 						_, err = io.Copy(h, f)
-						if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+						if err := errors.Join(err, f.Close()); err != nil {
 							t.Fatal(err)
 						}
 						if [32]byte(h.Sum(nil)) != hashes[name] {
@@ -166,9 +187,10 @@ func TestCopyFile2Comparison(t *testing.T) {
 					}
 				}
 			}
-			t.Logf("completed with kernel chunks: %d", chunkFiles)
+			t.Logf("kernel chunks or clones: %d; verified zero tails: %d", chunkFiles, zeroTails)
 			for _, engine := range engines {
 				t.Logf("%s ms %.2f", engine, times[engine])
+				t.Logf("%s including target FlushFileBuffers ms %.2f", engine, durable[engine])
 			}
 			for _, engine := range engines {
 				if engine != "parallel" {

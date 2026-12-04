@@ -1,0 +1,823 @@
+// Windows ABI, built as a freestanding COFF object. System functions are
+// supplied by Go so the same executable can be linked with CGO_ENABLED=0.
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0a00
+#endif
+#include <windows.h>
+#include <winioctl.h>
+#include <winternl.h>
+#include <stddef.h>
+
+typedef NTSTATUS(NTAPI *chunk_fn)(HANDLE, HANDLE, HANDLE, PIO_STATUS_BLOCK, ULONG, PLARGE_INTEGER,
+                                  PLARGE_INTEGER, void *, void *, ULONG);
+typedef NTSTATUS(NTAPI *query_fn)(HANDLE, PIO_STATUS_BLOCK, void *, ULONG, ULONG);
+typedef ULONG(NTAPI *error_fn)(NTSTATUS);
+struct api {
+#define WIN(name) __typeof__(&name) name
+    WIN(GetLastError);
+    WIN(CloseHandle);
+    WIN(GetFileInformationByHandleEx);
+    WIN(SetFileInformationByHandle);
+    WIN(SetFilePointerEx);
+    WIN(SetEndOfFile);
+    WIN(ReadFile);
+    WIN(WriteFile);
+    WIN(VirtualAlloc);
+    WIN(VirtualFree);
+    WIN(DeviceIoControl);
+    WIN(GetVolumeInformationByHandleW);
+    WIN(CreateEventW);
+    WIN(WaitForSingleObject);
+    WIN(CancelIoEx);
+#undef WIN
+    __typeof__(&NtCreateFile) NtCreateFile;
+    NTSTATUS(NTAPI *dos_path)(const WCHAR *, UNICODE_STRING *, WCHAR **, void *);
+    void(NTAPI *free_path)(UNICODE_STRING *);
+    NTSTATUS(NTAPI *query_ea)(HANDLE, PIO_STATUS_BLOCK, void *, ULONG, BOOLEAN, void *, ULONG, ULONG *,
+                              BOOLEAN);
+    NTSTATUS(NTAPI *set_ea)(HANDLE, PIO_STATUS_BLOCK, void *, ULONG);
+    __typeof__(&NtSetInformationFile) set_info;
+    query_fn query_volume;
+    query_fn NtQueryInformationFile;
+    error_fn RtlNtStatusToDosError;
+    chunk_fn NtCopyFileChunk; // optional before Windows 11 22H2
+};
+
+struct progress {
+    LONG cancel, method;
+    LONGLONG done;
+    ULONG retain;
+    HANDLE owned;
+};
+struct transfer {
+    const struct api *a;
+    struct progress *p;
+    HANDLE in, out;
+    BYTE *buffer;
+    BOOL use_chunk;
+};
+enum { buffer_size = 1 << 20, chunk_size = 16 << 20 };
+static BOOL cancelled(struct transfer *t) {
+    return __atomic_load_n(&t->p->cancel, __ATOMIC_ACQUIRE) != 0;
+}
+static void advance(struct transfer *t, LONGLONG bytes) {
+    __atomic_add_fetch(&t->p->done, bytes, __ATOMIC_RELEASE);
+}
+static DWORD buffer(struct transfer *t) {
+    if (!t->buffer)
+        t->buffer = t->a->VirtualAlloc(NULL, buffer_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    return t->buffer ? 0 : ERROR_OUTOFMEMORY;
+}
+static DWORD seek(struct transfer *t, HANDLE h, LONGLONG offset) {
+    LARGE_INTEGER at;
+    at.QuadPart = offset;
+    return t->a->SetFilePointerEx(h, at, NULL, FILE_BEGIN) ? 0 : t->a->GetLastError();
+}
+static BOOL unavailable(DWORD e) {
+    return e == ERROR_INVALID_FUNCTION || e == ERROR_INVALID_PARAMETER || e == ERROR_NOT_SUPPORTED ||
+           e == ERROR_NOT_SAME_DEVICE || e == ERROR_CALL_NOT_IMPLEMENTED;
+}
+// NtCreateFile records source/destination copy intent on supporting kernels.
+// Empty relative names reopen the already locked object for asynchronous I/O.
+static DWORD open_copy(const struct api *a, HANDLE *result, const WCHAR *path, HANDLE object, BOOL dest,
+                       BOOL dir, BOOL async, DWORD attributes) {
+    UNICODE_STRING name = {0};
+    NTSTATUS status;
+    if (path && (status = a->dos_path(path, &name, NULL, NULL)) < 0)
+        return a->RtlNtStatusToDosError(status);
+    OBJECT_ATTRIBUTES args;
+    InitializeObjectAttributes(&args, &name, OBJ_CASE_INSENSITIVE, object, NULL);
+    struct {
+        LONGLONG flags;
+        void *ea;
+        ULONG ea_len;
+        void *oplocks;
+    } extended = {dest ? 2 : 1, NULL, 0, NULL};
+    ULONG options = FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT |
+                    (dir ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE) |
+                    (async ? 0 : FILE_SYNCHRONOUS_IO_NONALERT);
+    IO_STATUS_BLOCK io;
+    ACCESS_MASK access =
+        SYNCHRONIZE | GENERIC_READ | (dest ? GENERIC_WRITE : 0) | (dest == 2 ? DELETE : 0);
+    ULONG share = FILE_SHARE_READ | (dest ? FILE_SHARE_WRITE : 0) | (dest == 1 ? FILE_SHARE_DELETE : 0);
+    ULONG disposition = dest && path ? FILE_CREATE : FILE_OPEN;
+    if (a->NtCopyFileChunk) {
+        status = a->NtCreateFile(result, access, &args, &io, NULL, attributes, share, disposition,
+                                 options | 0x10000000, &extended, sizeof(extended));
+    } else {
+        status = (NTSTATUS)0xc000000d;
+    }
+    if (status < 0 && unavailable(a->RtlNtStatusToDosError(status))) {
+        status = a->NtCreateFile(result, access, &args, &io, NULL, attributes, share, disposition,
+                                 options, NULL, 0);
+    }
+    if (path)
+        a->free_path(&name);
+    return status < 0 ? a->RtlNtStatusToDosError(status) : 0;
+}
+
+static DWORD copy_range(struct transfer *t, LONGLONG offset, LONGLONG count) {
+    DWORD err;
+    while (count && t->use_chunk) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        ULONG n = (ULONG)(count > chunk_size ? chunk_size : count);
+        LARGE_INTEGER at;
+        at.QuadPart = offset;
+        IO_STATUS_BLOCK io;
+        NTSTATUS status = t->a->NtCopyFileChunk(t->in, t->out, NULL, &io, n, &at, &at, NULL, NULL, 0);
+        if (status == 0x103) {
+            if (t->a->WaitForSingleObject(t->out, INFINITE) != WAIT_OBJECT_0)
+                return t->a->GetLastError();
+            status = io.Status;
+        }
+        if (status < 0) {
+            err = t->a->RtlNtStatusToDosError(status);
+            if (!unavailable(err))
+                return err;
+            t->use_chunk = FALSE;
+            break;
+        }
+        if (io.Information != n)
+            return ERROR_HANDLE_EOF;
+        advance(t, n);
+        offset += n;
+        count -= n;
+    }
+    if (!count)
+        return 0;
+    if ((err = buffer(t)) || (err = seek(t, t->in, offset)) || (err = seek(t, t->out, offset)))
+        return err;
+    while (count) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        DWORD want = (DWORD)(count > buffer_size ? buffer_size : count), n;
+        if (!t->a->ReadFile(t->in, t->buffer, want, &n, NULL))
+            return t->a->GetLastError();
+        if (!n)
+            return ERROR_HANDLE_EOF;
+        for (DWORD pos = 0; pos < n;) {
+            DWORD wrote;
+            if (!t->a->WriteFile(t->out, t->buffer + pos, n - pos, &wrote, NULL))
+                return t->a->GetLastError();
+            if (!wrote)
+                return ERROR_WRITE_FAULT;
+            pos += wrote;
+        }
+        advance(t, n);
+        count -= n;
+    }
+    return 0;
+}
+
+struct slot {
+    HANDLE event;
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER at;
+    ULONG length;
+    BOOL pending;
+};
+static DWORD finish(struct transfer *t, struct slot *s) {
+    if (!s->length)
+        return 0;
+    while (s->pending) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        DWORD w = t->a->WaitForSingleObject(s->event, 40);
+        if (w == WAIT_TIMEOUT)
+            continue;
+        if (w != WAIT_OBJECT_0)
+            return t->a->GetLastError();
+        s->pending = FALSE;
+    }
+    if (s->io.Status < 0)
+        return t->a->RtlNtStatusToDosError(s->io.Status);
+    if (s->io.Information != s->length)
+        return ERROR_HANDLE_EOF;
+    advance(t, s->length);
+    s->length = 0;
+    return 0;
+}
+static DWORD pipeline(struct transfer *t, LONGLONG size) {
+    const struct api *a = t->a;
+    HANDLE in, out;
+    if (open_copy(a, &in, NULL, t->in, FALSE, FALSE, TRUE, 0))
+        return ERROR_NOT_SUPPORTED;
+    if (open_copy(a, &out, NULL, t->out, TRUE, FALSE, TRUE, 0)) {
+        a->CloseHandle(in);
+        return ERROR_NOT_SUPPORTED;
+    }
+    const unsigned depth = size < (128LL << 20) ? 16 : 4;
+    const ULONG block = size < (128LL << 20) ? (1u << 20) : (8u << 20);
+    struct slot slots[16];
+    for (unsigned j = 0; j < depth; ++j) {
+        slots[j].event = NULL;
+        slots[j].pending = FALSE;
+        slots[j].length = 0;
+    }
+    DWORD err = 0;
+    for (unsigned i = 0; i < depth; ++i) {
+        slots[i].event = a->CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!slots[i].event) {
+            err = a->GetLastError();
+            goto drain;
+        }
+    }
+    unsigned i = 0;
+    for (LONGLONG at = 0; at < size;) {
+        struct slot *s = &slots[i];
+        if ((err = finish(t, s)))
+            goto drain;
+        if (cancelled(t)) {
+            err = ERROR_OPERATION_ABORTED;
+            goto drain;
+        }
+        s->at.QuadPart = at;
+        s->length = (ULONG)(size - at > block ? block : size - at);
+        NTSTATUS status =
+            a->NtCopyFileChunk(in, out, s->event, &s->io, s->length, &s->at, &s->at, NULL, NULL, 0);
+        if (status < 0) {
+            err = a->RtlNtStatusToDosError(status);
+            goto drain;
+        }
+        s->pending = status == 0x103;
+        at += s->length;
+        i = (i + 1) % depth;
+    }
+    for (unsigned j = 0; j < depth; ++j)
+        if ((err = finish(t, &slots[j])))
+            break;
+drain:
+    if (err) {
+        a->CancelIoEx(in, NULL);
+        a->CancelIoEx(out, NULL);
+    }
+    for (unsigned j = 0; j < depth; ++j) {
+        if (slots[j].pending)
+            a->WaitForSingleObject(slots[j].event, INFINITE);
+        if (slots[j].event)
+            a->CloseHandle(slots[j].event);
+    }
+    a->CloseHandle(out);
+    a->CloseHandle(in);
+    return err;
+}
+
+static DWORD sparse_data(struct transfer *t, LONGLONG size) {
+    FILE_ALLOCATED_RANGE_BUFFER ranges[32], query;
+    LONGLONG cursor = 0;
+    while (cursor < size) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        query.FileOffset.QuadPart = cursor;
+        query.Length.QuadPart = size - cursor;
+        DWORD bytes = 0;
+        BOOL ok = t->a->DeviceIoControl(t->in, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query),
+                                        ranges, sizeof(ranges), &bytes, NULL);
+        if (!ok && t->a->GetLastError() != ERROR_MORE_DATA)
+            return t->a->GetLastError();
+        if ((!ok && !bytes) || bytes % sizeof(*ranges) || bytes > sizeof(ranges))
+            return ERROR_INVALID_DATA;
+        for (DWORD j = 0; j < bytes / sizeof(*ranges); ++j) {
+            LONGLONG at = ranges[j].FileOffset.QuadPart, len = ranges[j].Length.QuadPart;
+            if (at < cursor || at >= size || len <= 0)
+                return ERROR_INVALID_DATA;
+            if (len > size - at)
+                len = size - at;
+            DWORD e = copy_range(t, at, len);
+            if (e)
+                return e;
+            cursor = at + len;
+        }
+        if (ok)
+            break;
+    }
+    return 0;
+}
+
+typedef unsigned char byte_vector __attribute__((ext_vector_type(16)));
+static BOOL all_zero(const BYTE *buf, DWORD n) {
+    byte_vector bits = {0};
+    DWORD i = 0;
+    for (; n - i >= 16; i += 16) {
+        byte_vector v;
+        __builtin_memcpy(&v, buf + i, 16);
+        bits |= v;
+    }
+    if (__builtin_reduce_or(bits))
+        return FALSE;
+    for (; i < n; ++i)
+        if (buf[i])
+            return FALSE;
+    return TRUE;
+}
+static BOOL zero_sample(struct transfer *t, LONGLONG at) {
+    BYTE sample[256];
+    DWORD n;
+    return !seek(t, t->in, at) && t->a->ReadFile(t->in, sample, sizeof(sample), &n, NULL) &&
+           n == sizeof(sample) && all_zero(sample, n);
+}
+// NTFS returns zeros for reads between the valid data length and EOF. Require
+// a filesystem response covering the entire tail before relying on this rule.
+static BOOL beyond_vdl(struct transfer *t, LONGLONG start, LONGLONG length) {
+    WCHAR fs_name[16];
+    if (!t->a->GetVolumeInformationByHandleW(t->out, NULL, 0, NULL, NULL, NULL, fs_name, 16) ||
+        fs_name[0] != 'N' || fs_name[1] != 'T' || fs_name[2] != 'F' || fs_name[3] != 'S' ||
+        fs_name[4] != 0)
+        return FALSE;
+    struct {
+        LONGLONG at, length;
+        ULONG usage, padding;
+    } input = {start, length, 1, 0};
+    struct {
+        ULONG flags, total, count, reserved;
+        LONGLONG at, length;
+        ULONG usage, padding;
+    } output;
+    DWORD n = 0;
+    if (!t->a->DeviceIoControl(t->out, FSCTL_QUERY_FILE_REGIONS, &input, sizeof(input), &output,
+                               sizeof(output), &n, NULL))
+        return FALSE;
+    return n == sizeof(output) && output.total == 1 && output.count == 1 && output.at == start &&
+           output.length == length && output.usage == 0;
+}
+// Samples select candidates only. Every byte omitted from the copy is first
+// read under the source lock. Certify the target region or explicitly zero it.
+static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
+    *prefix = size;
+    if (size < (32LL << 20) || !zero_sample(t, size - 256) || !zero_sample(t, size - size / 8))
+        return 0;
+    struct {
+        ULONG device, flags;
+    } volume;
+    IO_STATUS_BLOCK io;
+    if (t->a->query_volume(t->in, &io, &volume, sizeof(volume), 4) < 0 || (volume.flags & 0x10))
+        return 0;
+    LONGLONG start = size - size / 8;
+    for (LONGLONG candidate = (size / 2) & ~65535LL; candidate;
+         candidate = (candidate / 2) & ~65535LL) {
+        if (!zero_sample(t, candidate))
+            break;
+        start = candidate;
+    }
+    if (start == 65536 && zero_sample(t, 0))
+        start = 0;
+    DWORD err = buffer(t);
+    if (err || (err = seek(t, t->in, start)))
+        return err;
+    LONGLONG end_of_data = start;
+    for (LONGLONG pos = start; pos < size;) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        DWORD n = 0, want = (DWORD)(size - pos > buffer_size ? buffer_size : size - pos);
+        if (!t->a->ReadFile(t->in, t->buffer, want, &n, NULL))
+            return t->a->GetLastError();
+        if (!n)
+            return ERROR_HANDLE_EOF;
+        pos += n;
+        if (!all_zero(t->buffer, n))
+            end_of_data = pos;
+    }
+    if (size - end_of_data >= (8LL << 20)) {
+        FILE_ZERO_DATA_INFORMATION zeros;
+        zeros.FileOffset.QuadPart = end_of_data;
+        zeros.BeyondFinalZero.QuadPart = size;
+        DWORD n;
+        if (beyond_vdl(t, end_of_data, size - end_of_data) ||
+            t->a->DeviceIoControl(t->out, FSCTL_SET_ZERO_DATA, &zeros, sizeof(zeros), NULL, 0, &n,
+                                  NULL))
+            *prefix = end_of_data;
+    }
+    return 0;
+}
+static DWORD data(struct transfer *t, LONGLONG size, BOOL sparse) {
+    LONGLONG before = t->p->done;
+    DWORD n, err;
+    if (sparse && !t->a->DeviceIoControl(t->out, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL)) {
+        err = t->a->GetLastError();
+        if (!unavailable(err))
+            return err;
+        // A filesystem without sparse support receives every logical byte.
+        sparse = FALSE;
+    }
+    if (!size)
+        return 0;
+    if (sparse || size >= (8 << 20)) {
+        if ((err = seek(t, t->out, size)))
+            return err;
+        if (!t->a->SetEndOfFile(t->out))
+            return t->a->GetLastError();
+    }
+    if (sparse) {
+        err = sparse_data(t, size);
+        if (!unavailable(err) || t->p->done != before)
+            return err;
+        return copy_range(t, 0, size);
+    }
+    if (size >= (8 << 20)) {
+        // A 64-KiB-aligned prefix covers conventional ReFS allocation units.
+        LONGLONG aligned = size & ~(LONGLONG)65535;
+        struct {
+            HANDLE FileHandle;
+            LARGE_INTEGER SourceFileOffset, TargetFileOffset, ByteCount;
+        } x;
+        x.FileHandle = t->in;
+        x.SourceFileOffset.QuadPart = x.TargetFileOffset.QuadPart = 0;
+        LONGLONG cloned = 0;
+        while (cloned < aligned) {
+            if (cancelled(t))
+                return ERROR_OPERATION_ABORTED;
+            x.SourceFileOffset.QuadPart = x.TargetFileOffset.QuadPart = cloned;
+            x.ByteCount.QuadPart = aligned - cloned > 1LL << 30 ? 1LL << 30 : aligned - cloned;
+            if (!t->a->DeviceIoControl(
+                    t->out, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA),
+                    &x, sizeof(x), NULL, 0, &n, NULL))
+                break;
+            cloned += x.ByteCount.QuadPart;
+            advance(t, x.ByteCount.QuadPart);
+        }
+        if (cloned) {
+            t->p->method = 2;
+            return copy_range(t, cloned, size - cloned);
+        }
+    }
+    LONGLONG prefix;
+    if ((err = zero_tail(t, size, &prefix)))
+        return err;
+    if (prefix >= (8 << 20) && t->use_chunk) {
+        err = pipeline(t, prefix);
+        if (!err)
+            t->p->method = 1;
+        else if (!unavailable(err) || t->p->done != before)
+            return err;
+        else
+            err = copy_range(t, 0, prefix);
+    } else
+        err = copy_range(t, 0, prefix);
+    if (!err && prefix < size)
+        t->p->method = 3;
+    return err;
+}
+
+static DWORD volume_feature(struct transfer *t, DWORD feature, DWORD original) {
+    DWORD flags;
+    if (!t->a->GetVolumeInformationByHandleW(t->in, NULL, 0, NULL, NULL, &flags, NULL, 0))
+        return t->a->GetLastError();
+    return flags & feature ? original : 0;
+}
+static DWORD copy_ea(struct transfer *t, ULONG total) {
+    // The filesystem's query size is a hint; request a complete list in one call.
+    ULONG cap = total < 4096 ? 4096 : total;
+    IO_STATUS_BLOCK io;
+    while (cap <= 16u << 20) {
+        BYTE *buf = t->a->VirtualAlloc(NULL, cap, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!buf)
+            return ERROR_OUTOFMEMORY;
+        NTSTATUS st = t->a->query_ea(t->in, &io, buf, cap, FALSE, NULL, 0, NULL, TRUE);
+        if (!st && io.Information > 0 && io.Information <= cap) {
+            ULONG bytes = (ULONG)io.Information;
+            st = t->a->set_ea(t->out, &io, buf, bytes);
+        }
+        t->a->VirtualFree(buf, 0, MEM_RELEASE);
+        if ((ULONG)st != 0x80000005 && (ULONG)st != 0xc0000023)
+            return st ? t->a->RtlNtStatusToDosError(st) : 0;
+        cap *= 2;
+    }
+    return ERROR_BUFFER_OVERFLOW;
+}
+static WCHAR *stream_path(const struct api *a, const WCHAR *base, const WCHAR *suffix, DWORD bytes) {
+    size_t n = 0;
+    while (base[n])
+        ++n;
+    WCHAR *result = a->VirtualAlloc(NULL, (n + 1) * sizeof(WCHAR) + bytes, MEM_RESERVE | MEM_COMMIT,
+                                    PAGE_READWRITE);
+    if (result) {
+        for (size_t i = 0; i < n; ++i)
+            result[i] = base[i];
+        for (size_t i = 0; i < bytes / sizeof(WCHAR); ++i)
+            result[n + i] = suffix[i];
+        result[n + bytes / sizeof(WCHAR)] = 0;
+    }
+    return result;
+}
+// FileNetworkOpenInformation returns attributes, times and EOF together without
+// asking the filesystem to resolve a full name or enumerate data streams.
+static DWORD describe(struct transfer *t, HANDLE h, FILE_BASIC_INFO *basic, LONGLONG *size) {
+    struct {
+        LARGE_INTEGER creation, access, write, change, allocation, end;
+        ULONG attributes;
+    } info;
+    IO_STATUS_BLOCK io;
+    NTSTATUS st = t->a->NtQueryInformationFile(h, &io, &info, sizeof(info), 34);
+    if (st == 0) {
+        basic->CreationTime = info.creation;
+        basic->LastAccessTime = info.access;
+        basic->LastWriteTime = info.write;
+        basic->ChangeTime = info.change;
+        basic->FileAttributes = info.attributes;
+        *size = info.end.QuadPart;
+        return 0;
+    }
+    FILE_STANDARD_INFO standard;
+    if (!t->a->GetFileInformationByHandleEx(h, FileBasicInfo, basic, sizeof(*basic)) ||
+        !t->a->GetFileInformationByHandleEx(h, FileStandardInfo, &standard, sizeof(standard)))
+        return t->a->GetLastError();
+    *size = standard.EndOfFile.QuadPart;
+    return 0;
+}
+
+static DWORD named_data(struct transfer *t, const WCHAR *src, const WCHAR *dst,
+                        const FILE_STREAM_INFO *stream) {
+    const struct api *a = t->a;
+    DWORD bytes = stream->StreamNameLength;
+    if (!bytes || bytes % 2 || stream->StreamName[0] != ':')
+        return ERROR_INVALID_DATA;
+    for (DWORD i = 0; i < bytes / 2; ++i) {
+        WCHAR ch = stream->StreamName[i];
+        if (!ch || ch == '/' || ch == 92)
+            return ERROR_INVALID_DATA;
+    }
+    WCHAR *from = stream_path(a, src, stream->StreamName, bytes);
+    WCHAR *to = stream_path(a, dst, stream->StreamName, bytes);
+    DWORD err = ERROR_OUTOFMEMORY;
+    HANDLE in, out;
+    if (from && to && !(err = open_copy(a, &in, from, NULL, FALSE, FALSE, FALSE, 0))) {
+        if (!(err = open_copy(a, &out, to, NULL, TRUE, FALSE, FALSE, 0))) {
+            struct transfer part = {a, t->p, in, out, NULL, t->use_chunk};
+            FILE_BASIC_INFO basic;
+            LONGLONG size;
+            err = describe(&part, in, &basic, &size);
+            if (!err)
+                err = data(&part, size, (basic.FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) != 0);
+            if (part.buffer)
+                a->VirtualFree(part.buffer, 0, MEM_RELEASE);
+            if (!a->CloseHandle(out) && !err)
+                err = a->GetLastError();
+        }
+        a->CloseHandle(in);
+    }
+    if (from)
+        a->VirtualFree(from, 0, MEM_RELEASE);
+    if (to)
+        a->VirtualFree(to, 0, MEM_RELEASE);
+    return err;
+}
+static DWORD metadata(struct transfer *t, const WCHAR *src, const WCHAR *dst) {
+    IO_STATUS_BLOCK io;
+    ULONG ea = 0;
+    NTSTATUS s = t->a->NtQueryInformationFile(t->in, &io, &ea, sizeof(ea), 7); // FileEaInformation
+    if (s < 0) {
+        DWORD e = volume_feature(t, 0x00800000, t->a->RtlNtStatusToDosError(s));
+        if (e)
+            return e;
+    }
+    if (ea) {
+        DWORD e = copy_ea(t, ea);
+        if (e)
+            return e;
+    }
+    union {
+        FILE_STREAM_INFO align;
+        BYTE bytes[128];
+    } small;
+    BYTE *buf = small.bytes;
+    DWORD cap = sizeof(small), err = 0;
+    for (;;) {
+        if (t->a->GetFileInformationByHandleEx(t->in, FileStreamInfo, buf, cap))
+            break;
+        err = t->a->GetLastError();
+        if (err == ERROR_HANDLE_EOF) {
+            err = 0;
+            goto done;
+        }
+        if (err != ERROR_MORE_DATA && err != ERROR_INSUFFICIENT_BUFFER) {
+            err = volume_feature(t, FILE_NAMED_STREAMS, err);
+            goto done;
+        }
+        if (cap >= 16u << 20)
+            goto done;
+        if (buf != small.bytes)
+            t->a->VirtualFree(buf, 0, MEM_RELEASE);
+        cap *= 2;
+        buf = t->a->VirtualAlloc(NULL, cap, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!buf)
+            return ERROR_OUTOFMEMORY;
+    }
+    err = 0;
+    for (DWORD pos = 0;;) {
+        FILE_STREAM_INFO *stream = (FILE_STREAM_INFO *)(buf + pos);
+        DWORD header = (DWORD)offsetof(FILE_STREAM_INFO, StreamName);
+        if (cap - pos < header || stream->StreamNameLength > cap - pos - header) {
+            err = ERROR_INVALID_DATA;
+            break;
+        }
+        if (stream->StreamNameLength != 14 || stream->StreamName[0] != ':' ||
+            stream->StreamName[1] != ':') {
+            if ((err = named_data(t, src, dst, stream)))
+                break;
+        }
+        DWORD next = stream->NextEntryOffset;
+        if (!next)
+            break;
+        if (next < header + stream->StreamNameLength || next > cap - pos || next % 8) {
+            err = ERROR_INVALID_DATA;
+            break;
+        }
+        pos += next;
+    }
+done:
+    if (buf != small.bytes)
+        t->a->VirtualFree(buf, 0, MEM_RELEASE);
+    return err;
+}
+
+DWORD deziro_copy(const struct api *a, const WCHAR *src, const WCHAR *dst, BOOL dir,
+                  struct progress *p) {
+    struct transfer t = {
+        a, p, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, NULL, a->NtCopyFileChunk != NULL};
+    if (cancelled(&t))
+        return ERROR_OPERATION_ABORTED;
+    DWORD n, err = open_copy(a, &t.in, src, NULL, FALSE, dir, FALSE, 0);
+    if (err)
+        return err;
+    FILE_BASIC_INFO basic;
+    LONGLONG size;
+    if ((err = describe(&t, t.in, &basic, &size)))
+        goto done;
+    DWORD attr = basic.FileAttributes;
+    if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) || !!(attr & FILE_ATTRIBUTE_DIRECTORY) != !!dir) {
+        err = ERROR_FILE_INVALID;
+        goto done;
+    }
+    if ((err = open_copy(a, &t.out, dst, NULL, p->retain ? 2 : 1, dir, FALSE,
+                         attr & FILE_ATTRIBUTE_ENCRYPTED))) {
+        t.out = INVALID_HANDLE_VALUE;
+        goto done;
+    }
+    if (attr & FILE_ATTRIBUTE_ENCRYPTED) {
+        FILE_BASIC_INFO created;
+        if (!a->GetFileInformationByHandleEx(t.out, FileBasicInfo, &created, sizeof(created))) {
+            err = a->GetLastError();
+            goto done;
+        }
+        if (!(created.FileAttributes & FILE_ATTRIBUTE_ENCRYPTED)) {
+            err = ERROR_ENCRYPTION_FAILED;
+            goto done;
+        }
+    }
+    if (attr & FILE_ATTRIBUTE_INTEGRITY_STREAM) {
+        struct {
+            USHORT checksum, reserved;
+            DWORD flags;
+        } set;
+        struct {
+            USHORT checksum, reserved;
+            DWORD flags, chunk, cluster;
+        } source;
+        if (!a->DeviceIoControl(t.in, FSCTL_GET_INTEGRITY_INFORMATION, NULL, 0, &source, sizeof(source),
+                                &n, NULL)) {
+            err = a->GetLastError();
+            goto done;
+        }
+        if (n != sizeof(source)) {
+            err = ERROR_INVALID_DATA;
+            goto done;
+        }
+        set.checksum = source.checksum;
+        set.reserved = 0;
+        set.flags = source.flags;
+        if (!a->DeviceIoControl(t.out, FSCTL_SET_INTEGRITY_INFORMATION, &set, sizeof(set), NULL, 0, &n,
+                                NULL)) {
+            err = a->GetLastError();
+            goto done;
+        }
+    }
+    if (attr & FILE_ATTRIBUTE_COMPRESSED) {
+        USHORT format = COMPRESSION_FORMAT_DEFAULT;
+        if (!a->DeviceIoControl(t.out, FSCTL_SET_COMPRESSION, &format, sizeof(format), NULL, 0, &n,
+                                NULL)) {
+            err = a->GetLastError();
+            goto done;
+        }
+    }
+    if (!dir) {
+        err = data(&t, size, (attr & FILE_ATTRIBUTE_SPARSE_FILE) != 0);
+        if (err)
+            goto done;
+    }
+    if ((err = metadata(&t, src, dst)))
+        goto done;
+    if (cancelled(&t)) {
+        err = ERROR_OPERATION_ABORTED;
+        goto done;
+    }
+    if (!dir && size >= (1LL << 20)) {
+        FILE_BASIC_INFO after;
+        LONGLONG end;
+        if ((err = describe(&t, t.in, &after, &end)))
+            goto done;
+        if (after.ChangeTime.QuadPart != basic.ChangeTime.QuadPart || end != size) {
+            err = ERROR_FILE_INVALID;
+            goto done;
+        }
+    }
+    basic.CreationTime.QuadPart = basic.LastAccessTime.QuadPart = 0;
+    basic.FileAttributes =
+        attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
+                FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_ATTRIBUTE_ARCHIVE);
+    if (!dir)
+        basic.FileAttributes |= FILE_ATTRIBUTE_ARCHIVE;
+    if (!a->SetFileInformationByHandle(t.out, FileBasicInfo, &basic, sizeof(basic)))
+        err = a->GetLastError();
+done:
+    if (t.buffer)
+        a->VirtualFree(t.buffer, 0, MEM_RELEASE);
+    if (p->retain && t.out != INVALID_HANDLE_VALUE)
+        p->owned = t.out;
+    else if (t.out != INVALID_HANDLE_VALUE && !a->CloseHandle(t.out) && !err)
+        err = a->GetLastError();
+    a->CloseHandle(t.in);
+    return err;
+}
+
+// The staging file and its final name share a directory. A rootless leaf name
+// lets NTFS commit the existing open handle without reopening its DOS path.
+DWORD deziro_rename(const struct api *a, HANDLE file, const WCHAR *leaf, ULONG characters) {
+    if (!characters || characters > 32767)
+        return ERROR_INVALID_NAME;
+    struct rename_info {
+        BOOLEAN replace;
+        HANDLE parent;
+        ULONG length;
+        WCHAR name[1];
+    };
+    union {
+        struct rename_info info;
+        BYTE bytes[sizeof(struct rename_info) + 512];
+    } local;
+    ULONG bytes = characters * sizeof(WCHAR), cap = sizeof(struct rename_info) + bytes;
+    struct rename_info *info =
+        cap <= sizeof(local) ? &local.info
+                             : a->VirtualAlloc(NULL, cap, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!info)
+        return ERROR_OUTOFMEMORY;
+    info->replace = FALSE;
+    info->parent = NULL;
+    info->length = bytes;
+    WCHAR *text = (WCHAR *)((BYTE *)info + offsetof(struct rename_info, name));
+    for (ULONG i = 0; i < characters; ++i)
+        text[i] = leaf[i];
+    IO_STATUS_BLOCK io;
+    NTSTATUS st = a->set_info(file, &io, info, cap, (FILE_INFORMATION_CLASS)10);
+    if (info != &local.info)
+        a->VirtualFree(info, 0, MEM_RELEASE);
+    return st < 0 ? a->RtlNtStatusToDosError(st) : 0;
+}
+
+// Compare locked handles before a cross-volume move releases its source.
+// The fixed-width loads compile to SSE2 on amd64 and NEON on arm64.
+
+static BOOL same_bytes(const BYTE *a, const BYTE *b, DWORD n) {
+    DWORD i = 0;
+    byte_vector diff = {0};
+    for (; n - i >= 16; i += 16) {
+        byte_vector left, right;
+        __builtin_memcpy(&left, a + i, 16);
+        __builtin_memcpy(&right, b + i, 16);
+        diff |= left ^ right;
+    }
+    if (__builtin_reduce_or(diff))
+        return FALSE;
+    for (; i < n; ++i)
+        if (a[i] != b[i])
+            return FALSE;
+    return TRUE;
+}
+static DWORD read_block(const struct api *a, HANDLE h, BYTE *buf, DWORD size, DWORD *total) {
+    *total = 0;
+    while (*total < size) {
+        DWORD n;
+        if (!a->ReadFile(h, buf + *total, size - *total, &n, NULL))
+            return a->GetLastError();
+        if (!n)
+            break;
+        *total += n;
+    }
+    return 0;
+}
+DWORD deziro_compare(const struct api *a, HANDLE src, HANDLE dst, BYTE *left, BYTE *right, DWORD size,
+                     LONG *cancel) {
+    for (;;) {
+        if (__atomic_load_n(cancel, __ATOMIC_ACQUIRE))
+            return ERROR_OPERATION_ABORTED;
+        DWORD n, m, err = read_block(a, src, left, size, &n);
+        if (err)
+            return err;
+        if ((err = read_block(a, dst, right, size, &m)))
+            return err;
+        if (n != m || !same_bytes(left, right, n))
+            return ERROR_CRC;
+        if (n < size)
+            return 0;
+    }
+}

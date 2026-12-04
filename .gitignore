@@ -2,3 +2,4 @@
 *.syso
 *.exe
 .mygo/
+!internal/wincopy/core_windows_*.syso

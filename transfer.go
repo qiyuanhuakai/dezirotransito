@@ -14,17 +14,18 @@ import (
 )
 
 type transferJob struct {
-	ChunkFiles  int64          `json:"chunkFiles,omitempty"`
-	PeakWorkers int            `json:"peakWorkers,omitempty"`
-	Active      bool           `json:"active,omitempty"`
-	Move        bool           `json:"move,omitempty"`
-	BytesTotal  int64          `json:"bytesTotal,omitempty"`
-	BytesDone   int64          `json:"bytesDone,omitempty"`
-	Measured    bool           `json:"measured,omitempty"`
-	Destination string         `json:"destination"`
-	Engine      string         `json:"engine"`
-	Conflict    string         `json:"conflict"`
-	Items       []transferItem `json:"items"`
+	ZeroTailFiles int64          `json:"zeroTailFiles,omitempty"`
+	ChunkFiles    int64          `json:"chunkFiles,omitempty"`
+	PeakWorkers   int            `json:"peakWorkers,omitempty"`
+	Active        bool           `json:"active,omitempty"`
+	Move          bool           `json:"move,omitempty"`
+	BytesTotal    int64          `json:"bytesTotal,omitempty"`
+	BytesDone     int64          `json:"bytesDone,omitempty"`
+	Measured      bool           `json:"measured,omitempty"`
+	Destination   string         `json:"destination"`
+	Engine        string         `json:"engine"`
+	Conflict      string         `json:"conflict"`
+	Items         []transferItem `json:"items"`
 }
 
 type transferItem struct {
@@ -178,6 +179,7 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 	report := func() {
 		j.PeakWorkers = batch.peakWorkers()
 		j.ChunkFiles = batch.chunkFiles.Load()
+		j.ZeroTailFiles = batch.zeroTailFiles.Load()
 		if meter != nil {
 			p := meter.sample(time.Now())
 			j.BytesTotal, j.BytesDone, j.Measured = p.Total, p.Done, p.Ready

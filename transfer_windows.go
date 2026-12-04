@@ -2,22 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"unsafe"
 
+	"github.com/qiyuanhuakai/dezirotransito/internal/wincopy"
 	"golang.org/x/sys/windows"
 )
 
 var (
 	kernel32   = syscall.NewLazyDLL("kernel32.dll")
-	copyFile2  = kernel32.NewProc("CopyFile2")
 	moveFileEx = kernel32.NewProc("MoveFileExW")
 )
 
@@ -52,79 +51,9 @@ func publishCopy(source, dest string) error {
 	return nil
 }
 
-type copyFileParams struct {
-	Size     uint32
-	Flags    uint32
-	Cancel   *uint32
-	Callback uintptr
-	Context  uintptr
-}
-
-var (
-	copyContexts  sync.Map
-	copyContextID atomic.Uint64
-)
-
-type fileCounter struct {
-	ctx   context.Context
-	meter *itemProgress
-	last  int64
-}
-
-// The common header is followed by the ChunkFinished union member (winbase.h).
-type chunkFinished struct {
-	Kind, Padding, Stream, Flags                             uint32
-	Source, Destination                                      uintptr
-	Number, Size, StreamSize, StreamDone, FileSize, FileDone uint64
-}
-
-var copyProgress = syscall.NewCallback(func(msg *chunkFinished, id uintptr) uintptr {
-	if value, ok := copyContexts.Load(id); ok {
-		file := value.(*fileCounter)
-		if file.ctx.Err() != nil {
-			return 1
-		}
-		if msg != nil && msg.Kind == 2 {
-			n := int64(msg.FileDone)
-			file.meter.add(n - file.last)
-			file.last = max(n, file.last)
-		}
-	}
-	return 0
-})
-
-func copyNativeFile(ctx context.Context, source, dest string, directory bool) error {
-	return copyWindowsEntry(ctx, source, dest, directory, -1, false, 0)
-}
-
-func (b *transferBatch) copyRegular(ctx context.Context, source, dest string, info os.FileInfo) error {
-	size := info.Size()
-	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
-	sparse := ok && attr.FileAttributes&windows.FILE_ATTRIBUTE_SPARSE_FILE != 0
-	if b.smart && sparse && windows.RtlGetVersion().BuildNumber >= 22621 {
-		const enableSparse = 0x20000000 // COPY_FILE_ENABLE_SPARSE_COPY
-		err := copyWindowsEntry(ctx, source, dest, false, size, true, enableSparse)
-		if !errors.Is(err, windows.ERROR_INVALID_PARAMETER) && !errors.Is(err, windows.ERROR_NOT_SUPPORTED) && !errors.Is(err, windows.ERROR_INVALID_FUNCTION) {
-			return err
-		}
-		if _, statErr := os.Lstat(dest); !errors.Is(statErr, fs.ErrNotExist) {
-			return err
-		}
-	}
-	if b.smart && !sparse && size >= 512<<20 {
-		if used, err := tryChunkCopy(ctx, source, dest, size); used || err != nil {
-			if err == nil {
-				b.chunkFiles.Add(1)
-			}
-			return err
-		}
-	}
-	return copyWindowsEntry(ctx, source, dest, false, size, b.smart, 0)
-}
-
-func copyWindowsEntry(ctx context.Context, source, dest string, directory bool, size int64, smart bool, flags uint32) error {
-	if err := ctx.Err(); err != nil {
-		return err
+func (b *transferBatch) copyEntry(ctx context.Context, source, dest string, directory bool, size int64) error {
+	if !b.smart {
+		return copyNativeFile(ctx, source, dest, directory)
 	}
 	from, err := winPath(source)
 	if err != nil {
@@ -134,39 +63,89 @@ func copyWindowsEntry(ctx context.Context, source, dest string, directory bool, 
 	if err != nil {
 		return err
 	}
-	params := copyFileParams{}
-	params.Size = uint32(unsafe.Sizeof(params))
-	params.Flags = 1 | flags // COPY_FILE_FAIL_IF_EXISTS
-	if directory {
-		params.Flags |= 0x80
+	method, err := wincopy.Copy(ctx, from, to, directory, size, progressFrom(ctx).add, nil)
+	if err != nil {
+		return &fs.PathError{Op: "传输", Path: source, Err: err}
 	}
-	small := smart && !directory && size <= 1<<20
-	if small {
-		// Windows checks pfCancel during the call, including on named streams.
-		// Publish logical bytes once per small file instead of entering Go per chunk.
-		params.Cancel = new(uint32)
-		flag := params.Cancel
-		stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(flag, 1) })
-		defer stop()
-	} else {
-		id := uintptr(copyContextID.Add(1))
-		copyContexts.Store(id, &fileCounter{ctx: ctx, meter: progressFrom(ctx)})
-		defer copyContexts.Delete(id)
-		params.Callback, params.Context = copyProgress, id
-	}
-	result, _, _ := copyFile2.Call(uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), uintptr(unsafe.Pointer(&params)))
-	status := uint32(result)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if status != 0 {
-		if status>>16 == 0x8007 {
-			return &fs.PathError{Op: "CopyFile2", Path: source, Err: syscall.Errno(status & 0xffff)}
-		}
-		return fmt.Errorf("CopyFile2 返回 HRESULT 0x%08X", status)
-	}
-	if small {
-		progressFrom(ctx).add(size)
-	}
+	b.recordMethod(method)
 	return nil
+}
+
+// Publish through the handle that created this private sibling, so even a
+// cancelled copy can only remove its own staging object.
+func (b *transferBatch) copyLoose(ctx context.Context, source, name, conflict string, size int64) (dest, status string, err error) {
+	progress := progressFrom(ctx)
+	progress.include(size)
+	progress.endEnumeration()
+	release, e := b.acquire(ctx, size)
+	if e != nil {
+		return "", "", e
+	}
+	defer release()
+	from, e := winPath(source)
+	if e != nil {
+		return "", "", e
+	}
+	stage := filepath.Join(b.parent, ".dezirotransito-"+rand.Text())
+	to, e := winPath(stage)
+	if e != nil {
+		return "", "", e
+	}
+	var owned windows.Handle
+	method, e := wincopy.Copy(ctx, from, to, false, size, progress.add, &owned)
+	published := false
+	defer func() {
+		if owned == 0 {
+			return
+		}
+		if !published {
+			err = errors.Join(err, discardStagedFile(owned))
+		}
+		err = errors.Join(err, windows.CloseHandle(owned))
+	}()
+	if e != nil {
+		return "", "", &fs.PathError{Op: "传输", Path: source, Err: e}
+	}
+	b.recordMethod(method)
+	dest, status, err = b.publish(ctx, stage, name, conflict, false, func(_, final string) error {
+		return wincopy.Rename(owned, filepath.Base(final))
+	})
+	published = err == nil && status != "skipped"
+	if published {
+		status = "copied"
+	}
+	return
+}
+
+func discardStagedFile(h windows.Handle) error {
+	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
+	err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), 4)
+	if err == nil {
+		return nil
+	}
+	remove := byte(1)
+	err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return err
+	}
+	// Downlevel filesystems may require clearing our staging file's read-only bit.
+	var basic struct {
+		Times [4]int64
+		Attr  uint32
+		Pad   uint32
+	}
+	basic.Attr = windows.FILE_ATTRIBUTE_NORMAL
+	if err := windows.SetFileInformationByHandle(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic))); err != nil {
+		return err
+	}
+	return windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1)
+}
+
+func (b *transferBatch) recordMethod(method uint32) {
+	switch method {
+	case 1, 2:
+		b.chunkFiles.Add(1)
+	case 3:
+		b.zeroTailFiles.Add(1)
+	}
 }

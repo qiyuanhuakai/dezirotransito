@@ -1,17 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/qiyuanhuakai/dezirotransito/internal/wincopy"
 	"golang.org/x/sys/windows"
 )
 
@@ -144,26 +143,11 @@ func (batch *transferBatch) cleanMovedTree(ctx context.Context, source, dest str
 }
 
 func equalData(ctx context.Context, a, b *os.File, left, right []byte) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, errA := io.ReadFull(a, left)
-		m, errB := io.ReadFull(b, right)
-		eof := func(err error) bool { return err == io.EOF || err == io.ErrUnexpectedEOF }
-		if errA != nil && !eof(errA) {
-			return errA
-		}
-		if errB != nil && !eof(errB) {
-			return errB
-		}
-		if n != m || !bytes.Equal(left[:n], right[:m]) {
-			return fmt.Errorf("源与目标内容不同：%s", a.Name())
-		}
-		if eof(errA) {
-			return nil
-		}
+	err := wincopy.Equal(ctx, a.Fd(), b.Fd(), left, right)
+	if errors.Is(err, windows.ERROR_CRC) {
+		return fmt.Errorf("源与目标内容不同：%s", a.Name())
 	}
+	return err
 }
 
 // FILE_STREAM_INFO is a chain of variable-length UTF-16 names. Enumerating on

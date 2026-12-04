@@ -9,12 +9,35 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+var ntCopyFileChunk = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtCopyFileChunk")
+
+type fileBasicInfo struct {
+	creation, access, write, change int64
+	attributes                      uint32
+	padding                         uint32
+}
+
+func readBasic(h windows.Handle) (fileBasicInfo, error) {
+	var info fileBasicInfo
+	err := windows.GetFileInformationByHandleEx(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	return info, err
+}
+
+func localNTFS(h windows.Handle) (uint32, bool) {
+	var serial uint32
+	var fsName [32]uint16
+	err := windows.GetVolumeInformationByHandle(h, nil, 0, &serial, nil, nil, &fsName[0], uint32(len(fsName)))
+	return serial, err == nil && windows.UTF16ToString(fsName[:]) == "NTFS"
+}
 
 func chunkTestDir(t *testing.T) string {
 	t.Helper()
@@ -58,8 +81,12 @@ func TestKernelChunksTailAndMetadata(t *testing.T) {
 	meter := &copyMeter{}
 	progress := &itemProgress{meter: meter, size: size}
 	ctx := context.WithValue(t.Context(), itemProgressKey{}, progress)
-	if used, err := tryChunkCopy(ctx, src, out, size); !used || err != nil {
-		t.Fatalf("used=%v err=%v", used, err)
+	b := newTransferBatch(dir, "parallel")
+	if err := b.copyEntry(ctx, src, out, false, size); err != nil {
+		t.Fatal(err)
+	}
+	if b.chunkFiles.Load() == 0 {
+		t.Fatal("expected native large-file strategy")
 	}
 	if meter.written != size {
 		t.Fatal("completed bytes", meter.written)
@@ -91,7 +118,7 @@ func TestKernelChunksTailAndMetadata(t *testing.T) {
 		t.Fatal("data mismatch", err)
 	}
 }
-func TestKernelChunksDeclineSpecialMetadata(t *testing.T) {
+func TestIndependentCopySpecialMetadata(t *testing.T) {
 	for _, kind := range []string{"stream", "ea", "sparse", "existing"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := chunkTestDir(t)
@@ -122,52 +149,40 @@ func TestKernelChunksDeclineSpecialMetadata(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if used, err := tryChunkCopy(t.Context(), src, dst, 4); used || err != nil {
-				t.Fatal(used, err)
-			}
+			b := newTransferBatch(dir, "parallel")
+			err := b.copyEntry(t.Context(), src, dst, false, 4)
 			if kind == "existing" {
+				if !errors.Is(err, os.ErrExist) {
+					t.Fatal(err)
+				}
 				checkFile(t, dst, "untouched")
-			} else if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("unexpected target", err)
+				return
 			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFile(t, dst, "data")
+			if kind == "stream" {
+				checkFile(t, dst+":note", "metadata")
+			}
+			if kind == "ea" {
+				f, err := os.Open(dst)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				var buf [32]uint32
+				ioStatus := windows.IO_STATUS_BLOCK{}
+				err = windows.NtQueryEaFile(windows.Handle(f.Fd()), &ioStatus, (*byte)(unsafe.Pointer(&buf[0])), uint32(unsafe.Sizeof(buf)), false, nil, 0, nil, true)
+				raw := unsafe.Slice((*byte)(unsafe.Pointer(&buf[0])), int(unsafe.Sizeof(buf)))
+				if err != nil || !bytes.Contains(raw, []byte("KEY\x00value")) {
+					t.Fatal("lost EA", err, raw)
+				}
+			}
+
 		})
 	}
 }
-func TestKernelChunksDrainOnCancel(t *testing.T) {
-	dir := chunkTestDir(t)
-	src := filepath.Join(dir, "src")
-	dst := filepath.Join(dir, "dst")
-	f, err := os.Create(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const size = 80 << 20
-	if err = errors.Join(f.Truncate(size), f.Close()); err != nil {
-		t.Fatal(err)
-	}
-	open := func(path string, access, creation uint32) windows.Handle {
-		n, _ := winPath(path)
-		h, err := windows.CreateFile(n, access, 0, nil, creation, windows.FILE_FLAG_OVERLAPPED, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return h
-	}
-	in := open(src, windows.GENERIC_READ, windows.OPEN_EXISTING)
-	out := open(dst, windows.GENERIC_WRITE, windows.CREATE_NEW)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	copied, err := copyChunks(ctx, in, out, size, func(int64) { cancel() })
-	windows.CloseHandle(out)
-	windows.CloseHandle(in)
-	if !errors.Is(err, context.Canceled) || copied == 0 || copied >= size {
-		t.Fatalf("copied=%d err=%v", copied, err)
-	}
-	if err := os.Remove(dst); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func writeSparseFixture(t *testing.T, f *os.File, size int64, data io.Reader) {
 	t.Helper()
 	var n uint32
@@ -245,5 +260,172 @@ func TestSparseFileCopiesHolesAndData(t *testing.T) {
 		if hashes[0] != hashes[1] {
 			t.Fatal("sparse contents differ")
 		}
+	}
+}
+
+func TestSparseAlternateStreamContents(t *testing.T) {
+	dir := chunkTestDir(t)
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	writeFile(t, src, "base")
+	f, err := os.Create(src + ":holes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 32 << 20
+	writeSparseFixture(t, f, size, rand.New(rand.NewSource(19)))
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := newTransferBatch(dir, "parallel")
+	if err := b.copyEntry(t.Context(), src, dst, false, 4); err != nil {
+		t.Fatal(err)
+	}
+	var sums [2][32]byte
+	for i, name := range []string{src, dst} {
+		f, err := os.Open(name + ":holes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.New()
+		n, err := io.Copy(sum, f)
+		if err = errors.Join(err, f.Close()); err != nil || n != size {
+			t.Fatal(n, err)
+		}
+		sums[i] = [32]byte(sum.Sum(nil))
+	}
+	if sums[0] != sums[1] {
+		t.Fatal("sparse alternate stream differs")
+	}
+}
+
+func TestIndependentBackendWithCopyFile2Unavailable(t *testing.T) {
+	original := copyFile2
+	copyFile2 = kernel32.NewProc("DeziroMissingCopyPrimitiveForTest")
+	defer func() { copyFile2 = original }()
+	src, dst := t.TempDir(), t.TempDir()
+	deep := dst
+	for len(deep) < 285 {
+		deep = filepath.Join(deep, strings.Repeat("z", 35))
+	}
+	if err := os.MkdirAll(deep, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(src, "folder")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "child"), "inside")
+	loose := filepath.Join(src, "loose")
+	writeFile(t, loose, "data")
+	writeFile(t, loose+":metadata", "keep")
+	paths := []string{root, loose}
+	job := runTestTransfer(t, paths, deep, "rename", false)
+	for _, item := range job.Items {
+		if item.Status != "copied" {
+			t.Fatal(item)
+		}
+	}
+	checkFile(t, filepath.Join(deep, "folder", "child"), "inside")
+	checkFile(t, filepath.Join(deep, "loose")+":metadata", "keep")
+	attrs, err := syscall.UTF16PtrFromString(loose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetFileAttributes(attrs, windows.FILE_ATTRIBUTE_READONLY); err != nil {
+		t.Fatal(err)
+	}
+	job = runTestTransfer(t, []string{loose}, deep, "rename", false)
+	if job.Items[0].Status != "copied" {
+		t.Fatal(job.Items)
+	}
+	checkFile(t, job.Items[0].Destination, "data")
+}
+
+func TestVerifiedZeroTailPreservesUnprobedBytes(t *testing.T) {
+	dir := chunkTestDir(t)
+	const size = 80<<20 + 139
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int64{0, 17<<20 + 87, 57<<20 + 3, 61<<20 + 971} {
+		if _, err := f.WriteAt([]byte{17, 28, 39}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := newTransferBatch(dir, "parallel")
+	if err := b.copyEntry(t.Context(), src, dst, false, size); err != nil {
+		t.Fatal(err)
+	}
+	if b.zeroTailFiles.Load() != 1 {
+		t.Fatal("expected verified zero tail")
+	}
+	a, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	z, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	info, err := readBasic(windows.Handle(z.Fd()))
+	if err != nil || info.attributes&windows.FILE_ATTRIBUTE_SPARSE_FILE != 0 {
+		t.Fatal("expected ordinary file", info, err)
+	}
+	if err := equalData(t.Context(), a, z, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSparseCopyToSecondFilesystem(t *testing.T) {
+	other := os.Getenv("DEZIRO_TRANSFER_TEST_VOLUME")
+	if other == "" {
+		t.Skip("set DEZIRO_TRANSFER_TEST_VOLUME to a second writable filesystem")
+	}
+	dst, err := os.MkdirTemp(other, "deziro-sparse-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dst); err != nil {
+			t.Error(err)
+		}
+	})
+	src := filepath.Join(chunkTestDir(t), "disk")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 32<<20 + 19
+	writeSparseFixture(t, f, size, rand.New(rand.NewSource(21)))
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	job := runTestTransfer(t, []string{src}, dst, "rename", false)
+	item := job.Items[0]
+	if item.Status != "copied" {
+		t.Fatal(item)
+	}
+	a, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := os.Open(item.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err := equalData(t.Context(), a, b, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
+		t.Fatal(err)
 	}
 }

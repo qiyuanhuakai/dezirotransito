@@ -1,0 +1,260 @@
+2026-12-05 Windows 11, local NTFS, warm source
+
+First full run, DEZIRO_COPY_PERF_BASELINE=direct
+=== RUN   TestCopyFile2Comparison
+=== RUN   TestCopyFile2Comparison/selection
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [77.44 67.68 86.59 80.95 73.37 77.67 97.86 73.03]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [263.44 267.40 276.79 566.56 296.48 244.82 279.87 278.91]
+    copyfile2_comparison_windows_test.go:192: native ms [131.00 142.64 147.78 125.51 137.78 128.61 125.12 136.74]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [354.94 337.23 362.02 905.52 347.23 323.95 330.11 369.25]
+    copyfile2_comparison_windows_test.go:192: parallel ms [46.94 42.67 48.25 47.03 50.21 42.90 49.06 50.51]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [251.21 240.25 256.33 895.07 259.64 232.77 260.64 294.52]
+    copyfile2_comparison_windows_test.go:192: direct8 ms [28.00 24.50 25.00 32.75 27.00 34.50 29.50 25.02]
+    copyfile2_comparison_windows_test.go:193: direct8 including target FlushFileBuffers ms [206.18 219.98 210.93 224.23 250.79 218.29 200.67 234.23]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 40.6%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 63.9%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct8: paired median -70.9%; wins 0/8
+=== RUN   TestCopyFile2Comparison/tree
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [477.70 525.90 600.25 537.29 483.72 506.24 536.58 583.23]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [1674.54 1302.94 1203.12 1214.83 1213.45 1172.36 1226.65 1206.63]
+    copyfile2_comparison_windows_test.go:192: native ms [233.00 224.82 260.22 237.58 253.65 277.95 272.82 241.88]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [1584.42 1556.11 1113.25 1107.40 1224.62 1165.98 1133.00 1114.41]
+    copyfile2_comparison_windows_test.go:192: parallel ms [139.76 192.46 164.56 155.48 156.26 168.89 165.64 164.56]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [1411.66 1127.78 1091.12 1121.47 1140.42 1162.52 1175.62 1154.82]
+    copyfile2_comparison_windows_test.go:192: direct8 ms [154.07 145.54 169.17 159.43 160.36 149.00 171.50 162.00]
+    copyfile2_comparison_windows_test.go:193: direct8 including target FlushFileBuffers ms [1287.63 1053.60 1054.64 1013.52 1004.96 1050.77 973.58 984.74]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 69.9%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 37.6%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct8: paired median 2.5%; wins 5/8
+=== RUN   TestCopyFile2Comparison/media
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 64; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [67.21 58.86 49.93 57.06 54.48 50.80 66.39 56.38]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [339.86 668.54 288.77 283.68 303.44 287.49 386.00 453.43]
+    copyfile2_comparison_windows_test.go:192: native ms [67.19 58.40 59.60 74.07 64.99 70.07 65.71 62.14]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [348.46 372.74 311.08 722.92 378.78 323.68 561.73 491.70]
+    copyfile2_comparison_windows_test.go:192: parallel ms [25.12 32.47 27.12 24.79 25.26 26.67 25.34 29.16]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [270.36 541.97 341.51 494.16 325.72 270.91 312.88 312.62]
+    copyfile2_comparison_windows_test.go:192: direct8 ms [23.22 23.10 19.51 22.92 21.52 22.19 24.74 21.34]
+    copyfile2_comparison_windows_test.go:193: direct8 including target FlushFileBuffers ms [277.70 680.08 252.06 241.85 964.75 264.78 378.43 422.89]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 51.0%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 61.3%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct8: paired median -18.8%; wins 0/8
+=== RUN   TestCopyFile2Comparison/single64
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 6; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [19.82 22.63 21.53 21.23 21.81 20.91]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [169.74 365.77 1346.52 155.57 172.55 168.47]
+    copyfile2_comparison_windows_test.go:192: native ms [27.73 24.53 27.00 27.00 26.48 30.00]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [159.44 160.33 287.62 1199.92 172.26 185.99]
+    copyfile2_comparison_windows_test.go:192: parallel ms [25.16 36.95 24.42 25.65 25.53 26.81]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [148.13 178.13 229.86 335.09 183.30 194.24]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median -23.9%; wins 0/6
+    copyfile2_comparison_windows_test.go:211: performance threshold missed against direct
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 7.1%; wins 5/6
+=== RUN   TestCopyFile2Comparison/single512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 6; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [169.75 151.89 132.00 154.45 169.32 140.46]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [2988.56 1553.04 976.25 1578.54 1363.60 2421.96]
+    copyfile2_comparison_windows_test.go:192: native ms [207.08 199.64 148.26 148.16 142.15 158.33]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [716.55 698.96 1346.11 995.15 1049.33 1481.85]
+    copyfile2_comparison_windows_test.go:192: parallel ms [183.85 153.94 146.01 154.46 174.67 162.48]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [675.82 629.81 1011.21 980.48 1119.13 2201.55]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median -5.7%; wins 0/6
+    copyfile2_comparison_windows_test.go:211: performance threshold missed against direct
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median -0.6%; wins 3/6
+=== RUN   TestCopyFile2Comparison/sparse512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [187.63 174.11 163.01 184.17 158.95 392.37 208.62 240.32]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [583.27 576.04 823.96 710.45 487.76 938.90 1166.95 1243.96]
+    copyfile2_comparison_windows_test.go:192: native ms [178.66 196.19 216.53 256.04 202.72 217.52 216.50 230.97]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [577.79 515.71 836.03 774.32 603.99 789.18 1009.29 1878.37]
+    copyfile2_comparison_windows_test.go:192: parallel ms [7.92 10.00 8.00 8.50 10.00 10.50 13.04 10.00]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [40.06 27.71 42.27 53.79 29.98 43.76 46.81 34.41]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [4.01 4.51 4.00 5.51 4.52 5.00 6.12 5.08]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [23.76 39.80 22.23 25.60 21.82 25.66 21.82 25.31]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 95.2%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 95.4%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median -105.0%; wins 0/8
+=== RUN   TestCopyFile2Comparison/zeroTail512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 8
+    copyfile2_comparison_windows_test.go:192: direct ms [190.03 181.63 217.30 204.48 257.05 226.95 239.99 384.62]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [1999.28 717.92 681.38 632.57 602.56 567.39 616.92 865.33]
+    copyfile2_comparison_windows_test.go:192: native ms [192.60 187.19 212.38 245.92 265.29 271.99 254.77 265.39]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [724.99 762.40 1475.66 709.23 619.19 685.10 659.97 745.63]
+    copyfile2_comparison_windows_test.go:192: parallel ms [252.27 204.09 201.28 177.32 222.56 216.36 268.88 219.68]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [417.07 302.36 283.74 215.87 256.88 250.96 323.92 260.77]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [203.68 259.52 207.65 215.00 261.80 232.31 218.45 319.12]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [1415.73 1256.23 720.91 869.85 582.87 562.82 636.33 948.02]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 6.0%; wins 5/8
+    copyfile2_comparison_windows_test.go:211: performance threshold missed against direct
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 10.7%; wins 5/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median 10.9%; wins 6/8
+--- FAIL: TestCopyFile2Comparison (267.46s)
+    --- PASS: TestCopyFile2Comparison/selection (13.64s)
+    --- PASS: TestCopyFile2Comparison/tree (54.28s)
+    --- PASS: TestCopyFile2Comparison/media (21.65s)
+    --- FAIL: TestCopyFile2Comparison/single64 (8.86s)
+    --- FAIL: TestCopyFile2Comparison/single512 (46.05s)
+    --- PASS: TestCopyFile2Comparison/sparse512 (50.30s)
+    --- FAIL: TestCopyFile2Comparison/zeroTail512 (72.69s)
+FAIL
+FAIL	github.com/qiyuanhuakai/dezirotransito	268.404s
+FAIL
+
+Second run, DEZIRO_COPY_PERF_BASELINE=direct
+=== RUN   TestCopyFile2Comparison
+=== RUN   TestCopyFile2Comparison/selection
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [73.87 72.54 60.28 59.57 71.23 64.02 67.03 96.32]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [217.21 223.35 202.04 222.85 226.10 210.01 210.43 258.79]
+    copyfile2_comparison_windows_test.go:192: native ms [110.06 113.82 116.03 114.19 114.04 117.99 110.22 127.77]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [269.34 277.23 285.21 285.81 287.37 291.93 281.29 309.41]
+    copyfile2_comparison_windows_test.go:192: parallel ms [44.49 48.01 52.72 53.07 49.10 42.74 49.55 52.31]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [218.13 220.80 218.05 233.21 217.70 218.39 228.80 224.51]
+    copyfile2_comparison_windows_test.go:192: direct8 ms [27.50 23.00 24.50 24.00 26.00 24.00 23.50 30.00]
+    copyfile2_comparison_windows_test.go:193: direct8 including target FlushFileBuffers ms [175.55 164.25 156.11 164.69 168.49 168.15 170.73 184.37]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 32.2%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 57.4%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct8: paired median -98.8%; wins 0/8
+=== RUN   TestCopyFile2Comparison/tree
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [784.62 594.63 784.22 952.38 1013.95 896.74 737.62 636.29]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [1915.76 1697.04 2213.70 2384.92 2403.31 2289.79 2076.02 1757.54]
+    copyfile2_comparison_windows_test.go:192: native ms [276.51 274.95 387.37 510.68 429.03 399.85 327.64 273.48]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [1703.48 1766.82 1975.86 2186.83 2010.72 1949.99 1876.86 1768.15]
+    copyfile2_comparison_windows_test.go:192: parallel ms [154.18 176.98 173.55 315.58 244.36 230.90 218.87 200.50]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [1549.08 1558.69 1698.13 1998.01 1857.57 1782.90 1760.75 1742.61]
+    copyfile2_comparison_windows_test.go:192: direct8 ms [164.39 165.00 192.72 220.13 335.12 189.02 218.29 161.22]
+    copyfile2_comparison_windows_test.go:193: direct8 including target FlushFileBuffers ms [1313.96 1325.46 1393.27 1675.81 2014.94 1518.55 1414.76 1280.47]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 72.3%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 40.2%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct8: paired median -3.8%; wins 3/8
+=== RUN   TestCopyFile2Comparison/media
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 64; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [60.31 58.34 59.74 85.37 59.65 78.23 61.77 64.08]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [119.73 138.41 118.81 142.46 134.09 138.02 120.85 126.35]
+    copyfile2_comparison_windows_test.go:192: native ms [71.03 73.06 70.12 76.12 71.59 78.71 69.69 76.01]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [136.32 136.11 134.83 139.99 135.46 145.33 131.41 143.79]
+    copyfile2_comparison_windows_test.go:192: parallel ms [27.66 30.35 28.70 30.33 27.64 29.37 31.92 31.56]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [97.27 101.80 99.53 99.76 91.60 95.00 94.64 105.05]
+    copyfile2_comparison_windows_test.go:192: direct8 ms [23.84 23.22 25.85 22.19 23.43 24.01 33.08 27.44]
+    copyfile2_comparison_windows_test.go:193: direct8 including target FlushFileBuffers ms [83.12 86.13 89.36 96.50 86.99 107.40 100.17 114.97]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 52.8%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 59.6%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct8: paired median -17.0%; wins 1/8
+=== RUN   TestCopyFile2Comparison/single64
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 6; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [28.99 24.26 42.04 24.38 28.28 31.85]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [65.42 50.75 69.43 49.97 55.30 65.92]
+    copyfile2_comparison_windows_test.go:192: native ms [30.27 30.60 31.50 31.34 33.31 47.05]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [51.05 127.59 56.26 61.05 62.33 91.02]
+    copyfile2_comparison_windows_test.go:192: parallel ms [30.56 30.49 29.32 30.70 30.70 30.76]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [57.29 55.69 58.30 61.62 57.28 54.27]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median -7.0%; wins 2/6
+    copyfile2_comparison_windows_test.go:211: performance threshold missed against direct
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 4.5%; wins 5/6
+=== RUN   TestCopyFile2Comparison/single512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 6; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [218.67 167.59 274.42 203.07 249.70 253.82]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [1330.91 860.58 1470.03 744.26 815.20 1054.19]
+    copyfile2_comparison_windows_test.go:192: native ms [176.54 168.57 254.75 228.22 303.23 269.23]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [1158.97 763.54 850.04 1414.65 918.24 998.99]
+    copyfile2_comparison_windows_test.go:192: parallel ms [174.03 178.44 200.07 215.30 263.79 252.56]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [1096.46 1056.51 888.91 728.85 818.63 941.11]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median -2.6%; wins 3/6
+    copyfile2_comparison_windows_test.go:211: performance threshold missed against direct
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 5.9%; wins 5/6
+=== RUN   TestCopyFile2Comparison/sparse512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:192: direct ms [208.58 182.16 180.56 193.51 198.31 197.85 196.64 169.53]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [654.30 688.00 1155.72 501.03 500.62 529.25 771.24 488.09]
+    copyfile2_comparison_windows_test.go:192: native ms [229.70 244.73 231.55 200.14 195.89 1035.98 297.93 156.52]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [542.39 641.98 684.41 621.49 649.23 2399.19 890.56 431.50]
+    copyfile2_comparison_windows_test.go:192: parallel ms [10.00 12.50 9.00 9.50 10.02 10.00 7.50 10.99]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [27.66 52.97 110.68 24.40 42.50 24.61 25.47 27.89]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [5.73 4.53 5.47 4.67 5.00 4.65 3.66 4.51]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [18.77 29.77 88.10 17.37 17.70 31.30 16.16 19.31]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 95.0%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 95.5%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median -104.2%; wins 0/8
+=== RUN   TestCopyFile2Comparison/zeroTail512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 8
+    copyfile2_comparison_windows_test.go:192: direct ms [206.55 227.78 220.98 166.84 182.44 186.65 220.74 170.22]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [587.29 542.98 596.30 517.24 606.66 526.51 621.79 537.62]
+    copyfile2_comparison_windows_test.go:192: native ms [216.19 201.66 232.19 182.67 189.06 265.86 189.84 191.11]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [589.94 538.66 652.34 546.51 561.16 650.05 525.84 541.84]
+    copyfile2_comparison_windows_test.go:192: parallel ms [174.76 165.63 153.03 134.07 125.42 552.74 138.27 137.12]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [224.98 209.85 198.63 184.31 165.03 639.79 179.84 178.60]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [206.15 206.40 218.68 247.22 185.47 160.45 187.16 182.04]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [550.04 588.70 603.25 604.35 546.36 605.22 529.71 530.35]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 23.5%; wins 7/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 26.9%; wins 7/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median 25.4%; wins 7/8
+--- FAIL: TestCopyFile2Comparison (271.22s)
+    --- PASS: TestCopyFile2Comparison/selection (9.93s)
+    --- PASS: TestCopyFile2Comparison/tree (79.01s)
+    --- PASS: TestCopyFile2Comparison/media (12.72s)
+    --- FAIL: TestCopyFile2Comparison/single64 (4.15s)
+    --- FAIL: TestCopyFile2Comparison/single512 (51.41s)
+    --- PASS: TestCopyFile2Comparison/sparse512 (57.20s)
+    --- PASS: TestCopyFile2Comparison/zeroTail512 (56.81s)
+FAIL
+FAIL	github.com/qiyuanhuakai/dezirotransito	271.296s
+FAIL
+
+Final zero-tail repeats, DEZIRO_COPY_PERF_BASELINE=direct-sparse
+=== RUN   TestCopyFile2Comparison
+=== RUN   TestCopyFile2Comparison/zeroTail512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 8
+    copyfile2_comparison_windows_test.go:192: direct ms [199.95 184.60 278.74 186.55 218.23 186.05 164.17 160.97]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [417.13 373.09 518.62 370.58 382.96 359.55 328.30 307.85]
+    copyfile2_comparison_windows_test.go:192: native ms [201.42 187.13 219.01 189.00 252.20 209.09 147.91 161.53]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [393.03 355.19 414.32 370.12 451.44 409.32 292.73 312.80]
+    copyfile2_comparison_windows_test.go:192: parallel ms [130.29 134.43 122.02 132.81 138.48 129.46 124.23 110.72]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [142.78 154.84 139.56 146.32 153.57 144.46 138.23 125.24]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [172.65 187.39 575.70 200.57 199.09 194.29 156.60 150.29]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [334.24 343.70 1105.20 391.78 472.84 382.00 335.03 300.92]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 30.8%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 33.4%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median 29.4%; wins 8/8
+--- PASS: TestCopyFile2Comparison (49.92s)
+    --- PASS: TestCopyFile2Comparison/zeroTail512 (49.92s)
+=== RUN   TestCopyFile2Comparison
+=== RUN   TestCopyFile2Comparison/zeroTail512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 8
+    copyfile2_comparison_windows_test.go:192: direct ms [240.37 180.72 172.22 201.16 172.17 168.77 182.86 185.00]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [425.04 353.05 352.23 386.46 327.84 329.51 350.54 353.15]
+    copyfile2_comparison_windows_test.go:192: native ms [182.00 188.89 183.82 186.00 169.52 202.19 193.09 170.82]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [362.76 383.04 381.65 361.29 316.05 382.11 383.33 374.44]
+    copyfile2_comparison_windows_test.go:192: parallel ms [122.17 124.81 126.86 122.38 112.14 118.46 136.05 134.12]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [146.75 145.54 151.55 135.88 125.13 132.88 152.08 155.20]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [201.04 176.96 175.52 183.95 181.80 167.74 175.52 180.35]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [362.25 365.09 361.91 361.18 344.74 359.60 375.35 343.90]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 30.4%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 33.4%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median 29.4%; wins 8/8
+--- PASS: TestCopyFile2Comparison (42.02s)
+    --- PASS: TestCopyFile2Comparison/zeroTail512 (42.02s)
+PASS
+ok  	github.com/qiyuanhuakai/dezirotransito	93.116s
+
+Final NTFS guard, DEZIRO_COPY_PERF_BASELINE=direct-sparse
+=== RUN   TestCopyFile2Comparison
+=== RUN   TestCopyFile2Comparison/zeroTail512
+    copyfile2_comparison_windows_test.go:190: kernel chunks or clones: 0; verified zero tails: 8
+    copyfile2_comparison_windows_test.go:192: direct ms [220.84 172.88 180.09 179.54 185.89 178.26 182.02 193.92]
+    copyfile2_comparison_windows_test.go:193: direct including target FlushFileBuffers ms [597.47 607.69 530.33 586.20 564.25 581.46 534.50 563.32]
+    copyfile2_comparison_windows_test.go:192: native ms [199.13 209.21 177.01 197.82 205.95 210.50 193.52 201.77]
+    copyfile2_comparison_windows_test.go:193: native including target FlushFileBuffers ms [564.48 584.17 524.07 542.69 629.13 521.19 530.43 544.64]
+    copyfile2_comparison_windows_test.go:192: parallel ms [151.51 177.65 133.87 151.39 153.84 164.61 156.37 168.05]
+    copyfile2_comparison_windows_test.go:193: parallel including target FlushFileBuffers ms [202.37 223.78 179.53 205.27 198.96 220.47 198.51 236.95]
+    copyfile2_comparison_windows_test.go:192: direct-sparse ms [201.47 208.45 184.84 202.02 171.68 205.41 202.01 190.79]
+    copyfile2_comparison_windows_test.go:193: direct-sparse including target FlushFileBuffers ms [574.40 623.57 539.70 544.72 521.94 492.80 596.53 501.14]
+    copyfile2_comparison_windows_test.go:209: smart vs direct: paired median 14.9%; wins 7/8
+    copyfile2_comparison_windows_test.go:209: smart vs native: paired median 22.6%; wins 8/8
+    copyfile2_comparison_windows_test.go:209: smart vs direct-sparse: paired median 21.2%; wins 8/8
+--- PASS: TestCopyFile2Comparison (55.14s)
+    --- PASS: TestCopyFile2Comparison/zeroTail512 (55.14s)
+PASS
+ok  	github.com/qiyuanhuakai/dezirotransito	55.927s

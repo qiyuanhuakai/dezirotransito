@@ -297,6 +297,17 @@ func TestMoveBetweenVolumes(t *testing.T) {
 				}
 			}
 			writeFile(t, filepath.Join(src, rel), "verified bytes")
+			if !tree {
+				copyJob := runTestTransfer(t, []string{src}, pair[1], "rename", false)
+				if item := copyJob.Items[0]; item.Status != "copied" {
+					t.Fatalf("cross-volume copy %+v", item)
+				} else {
+					checkFile(t, item.Destination, "verified bytes")
+					if err := os.Remove(item.Destination); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			job := runTestTransfer(t, []string{src}, pair[1], "rename", true)
 			item := job.Items[0]
 			if item.Status != "moved" || job.BytesTotal <= 0 {
@@ -330,7 +341,7 @@ func TestCancellationBeforePublish(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	staged := false
 	for time.Now().Before(deadline) {
-		files, _ := filepath.Glob(filepath.Join(dest, ".dezirotransito-*", "0"))
+		files, _ := filepath.Glob(filepath.Join(dest, ".dezirotransito-*"))
 		if len(files) > 0 {
 			staged = true
 			break
