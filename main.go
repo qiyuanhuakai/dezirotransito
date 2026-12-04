@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,7 +23,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.2.2"
+var version = "0.2.3"
 
 const (
 	appName                 = "dezirotransito"
@@ -39,6 +40,11 @@ type application struct {
 	stopClipboard func()
 	idleTimer     *time.Timer
 	idleEpoch     uint64
+	probeTimer    *time.Timer
+	blurTimer     *time.Timer
+	dialogOpen    bool
+	archiveCancel context.CancelFunc
+	preview       filePreview
 	lastShelfSize mygo.Rectangle
 	updateState   updateState
 
@@ -71,7 +77,8 @@ type application struct {
 	shakeExpanded                         bool
 	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
-	pointerHeld                           atomic.Bool
+	pointerRead                           func() (image.Point, bool)
+	pointerWake                           chan struct{}
 	shutdown                              chan struct{}
 
 	selected  ui.Selection[string]
@@ -165,9 +172,14 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if a.cancel != nil {
-			a.cancel()
-			a.status = "正在取消复制，完成清理后退出…"
+		if a.cancel != nil || a.archiveCancel != nil {
+			if a.cancel != nil {
+				a.cancel()
+			}
+			if a.archiveCancel != nil {
+				a.archiveCancel()
+			}
+			a.status = "正在清理文件任务…"
 			a.pending = true
 			e.PreventDefault()
 		}
@@ -205,8 +217,13 @@ func (a *application) createShelfWindow() {
 		Content: ui.View(a.draw),
 	})
 	a.window.OnClose(func(e *mygo.CloseEvent) { e.PreventDefault(); a.hide() })
-	a.window.OnFocus(func() { a.passive = "" })
-	a.window.OnBlur(func() { a.recording = false })
+	a.window.OnFocus(func() {
+		a.passive = ""
+		if a.blurTimer != nil {
+			a.blurTimer.Stop()
+		}
+	})
+	a.window.OnBlur(func() { a.recording = false; a.armBlur() })
 	_ = a.window.SetIcon(iconPNG)
 	a.applyMaterial()
 }
@@ -257,15 +274,24 @@ func (a *application) start(args []string) {
 	read, release, issue := openPointer()
 	a.canShake, a.shakeIssue = read != nil, issue
 	if a.canShake {
+		var mu sync.Mutex
+		a.pointerWake = make(chan struct{}, 1)
+		a.pointerRead = func() (image.Point, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if read != nil {
+				return read()
+			}
+			return image.Point{}, false
+		}
 		a.syncShake()
-		go a.watchPointer(read, release)
+		go a.watchPointer(a.pointerRead, func() { mu.Lock(); read = nil; release(); mu.Unlock() })
 	} else {
 		release()
 	}
 	for range 2 {
 		go a.probeFiles()
 	}
-	go a.refreshProbes()
 
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "打开文件架", Click: func(*mygo.MenuItem, *mygo.Window) { a.closeDetail(); a.show("") }},
@@ -359,7 +385,7 @@ func (a *application) bindShortcut(next string) bool {
 				return
 			}
 			a.closeDetail()
-			if a.pointerHeld.Load() {
+			if a.primaryHeld() {
 				a.show("shortcut")
 			} else {
 				a.show("")
@@ -408,13 +434,17 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
-	if a.view != "" && a.window != nil {
+	if a.view != "" && a.view != "preview" && a.window != nil {
 		a.window.SetMinimumSize(miniWidth, miniHeight)
 		if a.shelfSize.Width > 0 {
 			a.window.SetSize(a.shelfSize.Width, a.shelfSize.Height)
 		}
 	}
 	a.view = ""
+	if a.preview.request != nil {
+		a.preview.request.cancel()
+	}
+	a.preview = filePreview{}
 	a.recording = false
 }
 
@@ -427,47 +457,64 @@ func (a *application) toggleShelf() {
 	a.show("")
 }
 
+func (a *application) primaryHeld() bool {
+	if a.pointerRead == nil {
+		return false
+	}
+	_, held := a.pointerRead()
+	return held
+}
+
 func (a *application) syncShake() {
 	cfg := a.state.Preferences.ShakeGesture.normalized()
 	a.shakeConfig.Store(&cfg)
 	a.shakeOn.Store(a.state.Preferences.Shake)
+	select {
+	case a.pointerWake <- struct{}{}:
+	default:
+	}
 }
 
 func (a *application) watchPointer(read func() (image.Point, bool), release func()) {
 	defer release()
 	var detector shakeDetector
 	var previous *shakeGesture
-	timer := time.NewTimer(45 * time.Millisecond)
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
 	defer timer.Stop()
 	for {
+		if !a.shakeOn.Load() {
+			select {
+			case <-a.shutdown:
+				return
+			case <-a.pointerWake:
+				continue
+			}
+		}
+		p, held := read()
+		delay := 52 * time.Millisecond
+		if held {
+			delay = 14 * time.Millisecond
+		}
+		cfg := a.shakeConfig.Load()
+		if cfg != previous {
+			detector = shakeDetector{}
+			previous = cfg
+		}
+		if cfg != nil && detector.sample(p, held, time.Now(), *cfg) {
+			mygo.RunOnMain(func() {
+				if !a.shelfVisible() && a.state.Preferences.Shake {
+					a.show("shake")
+				}
+			})
+		}
+		timer.Reset(delay)
 		select {
 		case <-a.shutdown:
 			return
-		case now := <-timer.C:
-			p, held := read()
-			a.pointerHeld.Store(held)
-			delay := 38 * time.Millisecond
-			if a.shakeOn.Load() {
-				if held {
-					delay = 14 * time.Millisecond
-				}
-				cfg := a.shakeConfig.Load()
-				if cfg != previous {
-					detector = shakeDetector{}
-					previous = cfg
-				}
-				if cfg != nil && detector.sample(p, held, now, *cfg) {
-					mygo.RunOnMain(func() {
-						if !a.shelfVisible() {
-							a.view = ""
-							a.show("shake")
-						}
-					})
-				}
-			} else {
-				detector.started = time.Time{}
-			}
-			timer.Reset(delay)
+		case <-a.pointerWake:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -523,6 +570,9 @@ func (a *application) show(why string) {
 	} else {
 		a.window.Show()
 		a.window.Focus()
+	}
+	if !visible {
+		a.scheduleProbeRefresh()
 	}
 	a.invalidateShelf()
 }
@@ -607,11 +657,42 @@ func (a *application) armPassive() {
 	}
 	a.edgeTimer = time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
-			if a.edgeGeneration == generation && a.passive != "" && !a.edgeHover && !a.shelfHover && !a.state.Preferences.Pinned {
+			if a.edgeGeneration == generation && a.passive != "" && !a.edgeHover && !a.shelfHover && !a.state.Preferences.Pinned && !a.dragging && !a.dialogOpen && a.view == "" {
 				a.hide()
 			}
 		})
 	})
+}
+
+func (a *application) armBlur() {
+	if a.blurTimer != nil {
+		a.blurTimer.Stop()
+	}
+	w := a.window
+	if w == nil || a.state.Preferences.Pinned {
+		return
+	}
+	a.blurTimer = time.AfterFunc(160*time.Millisecond, func() {
+		mygo.RunOnMain(func() {
+			if a.window == w && a.shelfVisible() && !w.IsFocused() && !a.state.Preferences.Pinned &&
+				a.view == "" && a.passive == "" && !a.dragging && !a.dialogOpen {
+				a.hide()
+			}
+		})
+	})
+}
+
+func (a *application) togglePin() {
+	p := &a.state.Preferences
+	p.Pinned = !p.Pinned
+	a.save()
+	if !p.Pinned {
+		if a.passive != "" {
+			a.armPassive()
+		} else {
+			a.armBlur()
+		}
+	}
 }
 
 func (a *application) hide() {
@@ -624,6 +705,10 @@ func (a *application) hide() {
 	a.shelfHover = false
 	if a.window != nil {
 		a.window.Hide()
+		if a.probeTimer != nil {
+			a.probeTimer.Stop()
+			a.probeTimer = nil
+		}
 		a.scheduleIdle()
 	}
 }
@@ -660,6 +745,13 @@ func (a *application) note(text string) {
 	}
 }
 
+func (a *application) receiveFiles(paths []string) {
+	a.add(paths)
+	if a.passive != "" {
+		a.armPassive()
+	}
+}
+
 func (a *application) add(paths []string) {
 	count, matched := a.state.add(paths)
 	if len(matched) == 0 {
@@ -675,7 +767,6 @@ func (a *application) add(paths []string) {
 	a.list.ScrollTo(a.row, ui.Center)
 	a.grid.ScrollTo(a.row, ui.Center)
 	a.closeDetail()
-	a.passive = ""
 	if count > 0 {
 		a.save()
 	}
@@ -769,6 +860,7 @@ func (a *application) dragSource(e ui.Element, paths func() []string) {
 				a.note("拖放失败：" + result.Err.Error())
 			}
 			if result.Canceled || result.Err != nil || result.Operation != transfer.Copy {
+				a.armBlur()
 				return
 			}
 			if a.state.Preferences.RemoveAfterDrag {
@@ -802,9 +894,13 @@ func (a *application) clipboardCopy(keys map[string]bool, pathsOnly bool) {
 		a.note("请选择可复制的项目")
 		return
 	}
+	var err error
 	if pathsOnly {
-		mygo.Clipboard.WriteText(strings.Join(paths, "\n"))
-	} else if err := mygo.Clipboard.WriteFiles(paths...); err != nil {
+		err = mygo.Clipboard.Write(transfer.TextData(strings.Join(paths, "\n")))
+	} else {
+		err = mygo.Clipboard.WriteFiles(paths...)
+	}
+	if err != nil {
 		a.note("无法写入剪贴板：" + err.Error())
 		return
 	}
@@ -816,7 +912,7 @@ func (a *application) addFromDialog(directory bool) {
 	if directory {
 		options.Title, options.Directory = "加入文件夹", true
 	}
-	paths, err := mygo.Dialog.Open(options)
+	paths, err := a.openFileDialog(options)
 	if err != nil {
 		a.note(err.Error())
 	} else if len(paths) > 0 {
@@ -825,7 +921,7 @@ func (a *application) addFromDialog(directory bool) {
 }
 
 func (a *application) chooseDirectory() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := a.openFileDialog(mygo.OpenDialogOptions{
 		Parent: a.window, Title: "选择复制目标", Directory: true, CreateDirectories: true,
 	})
 	if err != nil {
@@ -910,7 +1006,7 @@ func (a *application) startTransfer(retry bool) {
 			a.transferPaths = nil
 			done, skipped, remaining := a.state.Transfer.counts()
 			a.note(fmt.Sprintf("复制完成 %d · 跳过 %d · 待处理 %d", done, skipped, remaining))
-			if a.pending {
+			if a.pending && a.archiveCancel == nil {
 				mygo.App.Quit()
 			}
 		})

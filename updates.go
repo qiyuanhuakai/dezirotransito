@@ -127,7 +127,7 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
 			kit.Button(c, uikit.ButtonOptions{Label: "检查更新", Disabled: u.busy || u.installed}).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				kit.Button(c, uikit.ButtonOptions{Label: "立即重启", Disabled: a.cancel != nil || a.dragging}).OnClick(func() { mygo.App.Relaunch() })
+				kit.Button(c, uikit.ButtonOptions{Label: "立即重启", Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).OnClick(func() { mygo.App.Relaunch() })
 			} else if u.available != nil {
 				kit.Button(c, uikit.ButtonOptions{Label: "安装更新", Disabled: u.busy}).OnClick(a.installUpdate)
 			}

@@ -55,6 +55,7 @@ func fileGlyph(path string) *ui.SVG {
 }
 
 var inboxIcon = fileGlyph("M4 14 L7 8 L9 8 M15 8 L17 8 L20 14 M4 14 L8 14 L10 17 L14 17 L16 14 L20 14 L20 20 L4 20 Z M12 3 L12 12 M9 9 L12 12 L15 9")
+var launchIcon = fileGlyph("M5 4 H12 L17 9 V20 H5 Z M12 4 V9 H17 M9 16 L13 12 M10 12 H13 V15")
 var copyToIcon = fileGlyph("M8 8 H3 V21 H15 V17 M8 3 H16 L20 7 V15 H8 Z M16 3 V7 H20")
 var dragAllIcon = fileGlyph("M11 5 H4 V20 H19 V13 M11 13 L21 3 M14 3 H21 V10")
 var undoIcon = fileGlyph("M9 4 L3 10 L9 16 M4 10 H14 C22 10 22 20 14 20")
@@ -164,6 +165,7 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			}
 			a.openBatches[e.Batch] = !a.openBatches[e.Batch]
 		})
+		stack.ContextMenu(func(m *ui.Menu) { a.batchMenu(m, e.Batch) })
 		a.dragSource(stack, func() []string {
 			var paths []string
 			for _, item := range entries[s.index : s.index+s.count] {
@@ -232,6 +234,7 @@ func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {
 	})
 	c.OnWindowShortcut(ui.Cmd, ui.KeyV, a.clipboardPaste)
 	c.OnWindowShortcut(ui.Cmd, ui.KeyZ, a.restore)
+	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyC, func() { a.clipboardCopy(a.selectedKeys(), true) })
 }
 
 func edgeBounds(work mygo.Rectangle, side string, expanded bool, offset float64) mygo.Rectangle {

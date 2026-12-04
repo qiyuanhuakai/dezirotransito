@@ -77,7 +77,7 @@ func (a *application) scheduleIdle() {
 				w.Destroy()
 			}
 		}
-		go trimResidentMemory()
+		go debug.FreeOSMemory()
 		if a.state.Preferences.ReleaseRenderer {
 			schedule(time.Duration(max(1, a.state.Preferences.IdleMinutes))*time.Minute-grace, func() {
 				if a.dragging {
@@ -89,14 +89,9 @@ func (a *application) scheduleIdle() {
 					a.lastShelfSize = mygo.Rectangle{Width: width, Height: height}
 					a.window = nil
 					w.Destroy()
-					go trimResidentMemory()
+					go debug.FreeOSMemory()
 				}
 			})
 		}
 	})
-}
-
-func trimResidentMemory() {
-	debug.FreeOSMemory()
-	trimWorkingSet()
 }

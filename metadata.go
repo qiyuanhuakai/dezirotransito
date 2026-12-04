@@ -121,22 +121,21 @@ func (a *application) probeFiles() {
 	}
 }
 
-func (a *application) refreshProbes() {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-a.shutdown:
-			return
-		case now := <-ticker.C:
-			mygo.RunOnMain(func() {
-				if a.shelfVisible() && a.view == "" && len(a.state.Entries) > 0 {
-					a.nextProbe = now
+func (a *application) scheduleProbeRefresh() {
+	if a.probeTimer != nil {
+		a.probeTimer.Stop()
+	}
+	a.probeTimer = time.AfterFunc(5*time.Second, func() {
+		mygo.RunOnMain(func() {
+			if a.shelfVisible() {
+				a.nextProbe = time.Now()
+				if a.view == "" && len(a.state.Entries) > 0 {
 					a.invalidateShelf()
 				}
-			})
-		}
-	}
+				a.scheduleProbeRefresh()
+			}
+		})
+	})
 }
 
 func (a *application) metadataFor(path string) fileMetadata {

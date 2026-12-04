@@ -124,14 +124,6 @@ func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string, offset fl
 	}
 }
 
-func trimWorkingSet() {
-	const currentProcess = ^uintptr(0)
-	proc := syscall.NewLazyDLL("psapi.dll").NewProc("EmptyWorkingSet")
-	if proc.Find() == nil {
-		proc.Call(currentProcess)
-	}
-}
-
 func setBackdropDark(w *mygo.Window, dark bool) {
 	var value uint32
 	if dark {

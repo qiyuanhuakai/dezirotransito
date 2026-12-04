@@ -6,6 +6,4 @@ import "github.com/egoist/mygo"
 
 func fitNativeEdge(_ *mygo.Window, _ mygo.Rectangle, _ string, _ float64) {}
 
-func trimWorkingSet() {}
-
 func setBackdropDark(_ *mygo.Window, _ bool) {}

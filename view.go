@@ -33,6 +33,10 @@ func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
 	return kit, preset.WindowBackground(100)
 }
 
+func compactShelf(w, h float32) bool {
+	return h < 148 || w < 258 && h < 202
+}
+
 func (a *application) draw(c *ui.Context) {
 	kit, background := a.appearance(c)
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
@@ -53,7 +57,10 @@ func (a *application) draw(c *ui.Context) {
 	// Menus inherit the content palette, independently of the compositor clear.
 	ui.Themed(c, &palette).Fill().Background(background).Children(func() {
 		w, h := c.Size()
-		if a.view == "" && (h < 148 || w < 258 && h < 202) {
+		if a.view == "preview" || a.view == "" {
+			c.OnWindowShortcut(0, ui.KeySpace, a.togglePreview)
+		}
+		if a.view == "" && compactShelf(w, h) {
 			a.drawMini(c, kit)
 			return
 		}
@@ -64,6 +71,8 @@ func (a *application) draw(c *ui.Context) {
 				a.drawSettings(c, kit)
 			case "transfer":
 				a.drawTransfer(c, kit)
+			case "preview":
+				a.drawPreview(c)
 			default:
 				a.drawShelf(c, kit)
 			}
@@ -96,6 +105,8 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 				title = "设置"
 			case "transfer":
 				title = "增强复制"
+			case "preview":
+				title = "预览"
 			}
 			if w, _ := c.Size(); a.icon != nil && w >= 278 {
 				ui.Image(c, a.icon).Size(24, 24).PassThrough()
@@ -116,7 +127,7 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 					}
 				}
 			})
-			kit.IconButton(c, "pin", "保持展开", p.Pinned, false).OnClick(func() { p.Pinned = !p.Pinned; a.save() })
+			kit.IconButton(c, "pin", "保持展开", p.Pinned, false).OnClick(a.togglePin)
 			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
 		}
 		kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
@@ -240,9 +251,7 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, mini bool) {
 			if m.Item("全选").Disabled(count == 0).Chosen() {
 				a.selectAll()
 			}
-			if m.Item("复制选中文件").Disabled(a.selected.Len() == 0).Chosen() {
-				a.clipboardCopy(a.selectedKeys(), false)
-			}
+			a.selectionMenu(m, a.selectedKeys(), true)
 			if m.Item("移除所选").Disabled(a.selected.Len() == 0).Chosen() {
 				a.remove(a.selectedKeys())
 			}
@@ -282,6 +291,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	if size == 0 && a.state.Preferences.Layout != "rack" && a.state.Preferences.Batches && (i == 0 || entries[i-1].Batch != entry.Batch) {
 		batch := ui.Row(c).Key("batch").Height(23).FillWidth().PaddingX(9).AlignItems(ui.Center)
 		batch.Tooltip("拖动此行可拖出整批")
+		batch.ContextMenu(func(m *ui.Menu) { a.batchMenu(m, entry.Batch) })
 		batch.Children(func() {
 			ui.Text(c, fmt.Sprintf("批次 %d", entry.Batch)).FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
 		})
@@ -315,13 +325,20 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 		mygo.Shell.ShowItemInFolder(entry.Path)
 	}
 	row.ContextMenu(func(m *ui.Menu) {
+		if m.Item("预览").Disabled(metadata.missing).Chosen() {
+			a.previewFile(entry.Path)
+		}
+		if m.Item("用默认应用打开").Disabled(metadata.missing).Chosen() {
+			a.openFile(entry.Path)
+		}
 		if m.Item("打开所在位置").Disabled(metadata.missing).Chosen() {
 			mygo.Shell.ShowItemInFolder(entry.Path)
 		}
-		if m.Item("复制路径").Chosen() {
-			mygo.Clipboard.WriteText(entry.Path)
-			a.note("已复制文件路径")
+		keys := map[string]bool{key: true}
+		if a.selected.Has(key) {
+			keys = a.selectedKeys()
 		}
+		a.selectionMenu(m, keys, false)
 		if m.Item("重新定位…").Disabled(!metadata.missing).Chosen() {
 			a.relocate(entry, metadata.directory)
 		}
@@ -335,6 +352,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 		if m.Item("移除此项").Chosen() {
 			a.remove(map[string]bool{key: true})
 		}
+		a.batchMenu(m, entry.Batch)
 	})
 	if !metadata.missing {
 		a.dragSource(row, func() []string { return a.rowPaths(key) })
@@ -365,6 +383,11 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			})
 			fileAction(c, kit, "open", "打开所在位置 · "+name, metadata.missing).OnClick(func() { mygo.Shell.ShowItemInFolder(entry.Path) })
 		}
+		open := glyphButton(c, launchIcon, "用默认应用打开 · "+name, false, metadata.missing).Size(24, 24)
+		if size > 0 {
+			open.Absolute().Left(2).Top(2)
+		}
+		open.OnClick(func() { a.openFile(entry.Path) })
 		remove := fileAction(c, kit, "clear", "移出文件架 · "+name, false)
 		if size > 0 {
 			remove.Absolute().Right(2).Top(2)
@@ -445,7 +468,7 @@ func (a *application) selectRow(i int, mods ui.Modifiers) {
 }
 
 func (a *application) relocate(entry shelfEntry, directory bool) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := a.openFileDialog(mygo.OpenDialogOptions{
 		Parent: a.window, Title: "重新定位项目", Directory: directory,
 		DefaultPath: filepath.Dir(entry.Path),
 	})
@@ -508,7 +531,7 @@ func (a *application) drawEdge(c *ui.Context, kind string) {
 			if !a.shelfVisible() {
 				a.show("edge")
 			}
-			a.add(paths)
+			a.receiveFiles(paths)
 		}
 	}
 	if over {
@@ -549,7 +572,7 @@ func (a *application) receiveShelf(surface ui.Element) bool {
 	}
 	if drop, ok := ui.DropData(surface, options); ok && !a.dragging {
 		if paths, err := drop.Data.Files(); err == nil {
-			a.add(paths)
+			a.receiveFiles(paths)
 		} else {
 			a.note("拖入内容没有可暂存的本地文件")
 		}
@@ -565,4 +588,27 @@ func fileAction(c *ui.Context, kit uikit.Kit, icon, label string, disabled bool)
 		b.Background(c.Theme().Surface.Alpha(0))
 	}
 	return b
+}
+
+func (a *application) batchMenu(m *ui.Menu, batch uint64) {
+	if m.Item("删除整个批次").Chosen() {
+		a.removeBatch(batch)
+	}
+}
+
+func (a *application) selectionMenu(m *ui.Menu, keys map[string]bool, toolbar bool) {
+	empty := len(keys) == 0
+	if toolbar && m.Item("复制选中文件").Disabled(empty).Chosen() {
+		a.clipboardCopy(keys, false)
+	}
+	label := "复制路径"
+	if toolbar || len(keys) > 1 {
+		label = "复制所选文件路径"
+	}
+	if m.Item(label).Disabled(empty).Chosen() {
+		a.clipboardCopy(keys, true)
+	}
+	if m.Item("将选中文件压缩为 ZIP…").Disabled(empty || a.archiveCancel != nil).Chosen() {
+		a.compressSelected(keys)
+	}
 }
