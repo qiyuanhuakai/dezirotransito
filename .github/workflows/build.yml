@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   build:
-    name: Build on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: Build on ${{ matrix.runner || matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +21,7 @@ jobs:
           - os: windows-latest
             platforms: windows/amd64,windows/arm64
           - os: macos-latest
+            runner: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
             platforms: darwin/universal
           - os: ubuntu-latest
             platforms: linux/amd64,linux/arm64
@@ -70,7 +71,7 @@ jobs:
           pattern: packages-*
           merge-multiple: true
           path: release
-      - name: Publish GitHub prerelease
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -94,4 +95,9 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           awk -v heading="## ${GITHUB_REF_NAME#v}" '/^## / { selected = ($0 == heading) } selected { print }' "$GITHUB_WORKSPACE/CHANGELOG.md" > "$RUNNER_TEMP/release-notes.md"
           test -s "$RUNNER_TEMP/release-notes.md"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --notes-file "$RUNNER_TEMP/release-notes.md" --title "dezirotransito $GITHUB_REF_NAME" ./*
+          version="${GITHUB_REF_NAME#v}"
+          case "${version%%+*}" in
+            *-*) release_flags=(--prerelease) ;;
+            *) release_flags=(--latest) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${release_flags[@]}" --notes-file "$RUNNER_TEMP/release-notes.md" --title "dezirotransito $GITHUB_REF_NAME" ./*

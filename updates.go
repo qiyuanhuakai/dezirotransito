@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -26,7 +27,8 @@ type updateDownload struct {
 }
 
 func (a *application) startUpdates() {
-	mygo.Updater.SetPrereleases(true) // Published builds use GitHub's prerelease channel.
+	releaseVersion, _, _ := strings.Cut(version, "+")
+	mygo.Updater.SetPrereleases(strings.Contains(releaseVersion, "-"))
 	go func() {
 		timer := time.NewTimer(15 * time.Second)
 		defer timer.Stop()
