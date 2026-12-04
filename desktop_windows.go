@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -85,7 +86,7 @@ var (
 
 // Windows can clamp a mapped top-level HWND to its system tracking size,
 // even when the frameless surface requested a six-DIP input area.
-func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string) {
+func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string, offset float64) {
 	hwnd := window.NativeHandle()
 	if hwnd == 0 {
 		return
@@ -108,7 +109,7 @@ func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string) {
 	}
 	pixels := func(dip int) int { return (dip*int(dpi) + 48) / 96 }
 	work := mygo.Rectangle{X: int(info.work.left), Y: int(info.work.top), Width: int(info.work.right - info.work.left), Height: int(info.work.bottom - info.work.top)}
-	frame := dockRect(work, side, pixels(b.Width), pixels(b.Height))
+	frame := dockRect(work, side, pixels(b.Width), pixels(b.Height), offset)
 	const noZOrder = 0x0004
 	const noActivate = 0x0010
 	const noSendChanging = 0x0400
@@ -121,4 +122,20 @@ func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string) {
 			deleteGDI.Call(region)
 		}
 	}
+}
+
+func trimWorkingSet() {
+	const currentProcess = ^uintptr(0)
+	proc := syscall.NewLazyDLL("psapi.dll").NewProc("EmptyWorkingSet")
+	if proc.Find() == nil {
+		proc.Call(currentProcess)
+	}
+}
+
+func setBackdropDark(w *mygo.Window, dark bool) {
+	var value uint32
+	if dark {
+		value = 1
+	}
+	_ = windows.DwmSetWindowAttribute(windows.HWND(w.NativeHandle()), windows.DWMWA_USE_IMMERSIVE_DARK_MODE, unsafe.Pointer(&value), 4)
 }

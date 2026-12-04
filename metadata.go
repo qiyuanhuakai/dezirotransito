@@ -114,7 +114,7 @@ func (a *application) probeFiles() {
 						metadata.directory = old.directory
 					}
 					a.metadata[key] = metadata
-					a.window.Invalidate()
+					a.invalidateShelf()
 				}
 			})
 		}
@@ -130,9 +130,9 @@ func (a *application) refreshProbes() {
 			return
 		case now := <-ticker.C:
 			mygo.RunOnMain(func() {
-				if a.window.IsVisible() && a.view == "" && len(a.state.Entries) > 0 {
+				if a.shelfVisible() && a.view == "" && len(a.state.Entries) > 0 {
 					a.nextProbe = now
-					a.window.Invalidate()
+					a.invalidateShelf()
 				}
 			})
 		}

@@ -16,6 +16,7 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 	if runtime.GOOS == "windows" {
 		tabs = append(tabs, uikit.SelectOption{Value: "copy", Label: "复制"})
 	}
+	tabs = append(tabs, uikit.SelectOption{Value: "system", Label: "系统"})
 	if a.settingsTab == "" {
 		a.settingsTab = "entry"
 	}
@@ -28,12 +29,17 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					kit.SettingsLabel(c, "界面材质")
 					kit.SettingsChoices(c, "界面材质", p.Material, []uikit.SelectOption{
 						{Value: "macos", Label: "平白"}, {Value: "liquid-glass", Label: "液态玻璃"},
-					}, true, false, func(value string) { p.Material = value; a.save() })
+					}, true, false, func(value string) { p.Material = value; a.applyMaterial(); a.save() })
+					if p.Material == "liquid-glass" {
+						rangePercent(c, kit, "玻璃底色不透明度", &p.SurfaceOpacity, a.save)
+					}
 					kit.SettingsLabel(c, "明暗模式")
 					kit.SettingsChoices(c, "明暗模式", p.Mode, []uikit.SelectOption{
 						{Value: "system", Label: "跟随系统"}, {Value: "light", Label: "浅色"}, {Value: "dark", Label: "深色"},
-					}, true, false, func(value string) { p.Mode = value; a.save() })
+					}, true, false, func(value string) { p.Mode = value; a.syncAppearanceMode(); a.save() })
 				})
+			case "system":
+				a.drawSystemSettings(c, kit)
 			case "entry":
 				kit.SettingsSectionCard(c, "唤出文件架", nil, func() {
 					if kit.SettingsToggleField(c, &p.Shake, "摇晃唤出", "", a.shakeIssue, !a.canShake) {
@@ -52,6 +58,13 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					kit.SettingsChoices(c, "浮球位置", p.Edge, []uikit.SelectOption{
 						{Value: "left", Label: "左侧"}, {Value: "right", Label: "右侧"}, {Value: "top", Label: "顶部"}, {Value: "bottom", Label: "底部"}, {Value: "off", Label: "关闭"},
 					}, false, !a.canEdge, func(value string) { p.Edge = value; a.orbExpanded = false; a.trackOrb(false); a.placeEdge(); a.save() })
+					if p.Edge != "off" && a.canEdge {
+						label := "沿边水平位置"
+						if p.Edge == "left" || p.Edge == "right" {
+							label = "沿边垂直位置"
+						}
+						rangePercent(c, kit, label, &p.EdgeOffset, func() { a.placeEdge(); a.save() })
+					}
 				})
 			case "shelf":
 				kit.SettingsSectionCard(c, "启动与收起", nil, func() {
@@ -63,6 +76,10 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					}
 				})
 				kit.SettingsSectionCard(c, "文件架", nil, func() {
+					if kit.SettingsToggleField(c, &p.CollectCopies, "复制文件时自动收纳", "", "仅收纳新复制的本地文件和文件夹。", false) {
+						a.syncClipboard()
+						a.save()
+					}
 					if kit.SettingsToggleField(c, &p.Batches, "显示拖入批次", "关于批次", "同一次拖入的项目会显示相同批次编号。", false) {
 						a.save()
 					}
@@ -85,7 +102,7 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "v"+version).FontSize(11).TextColor(c.Theme().TextMuted).Grow(1)
-				button(c, kit, "退出应用", mygo.App.Quit).Height(28)
+
 			})
 		})
 	})
@@ -101,13 +118,13 @@ func (a *application) edgePreview(c *ui.Context) {
 			orb := ui.Box(c).Absolute().Background(c.Theme().Accent).Radius(3)
 			switch side {
 			case "top":
-				orb.Size(14, 4).Left(34).Top(0)
+				orb.Size(14, 4).Left(float32(a.state.Preferences.EdgeOffset) * .70).Top(0)
 			case "bottom":
-				orb.Size(14, 4).Left(34).Bottom(0)
+				orb.Size(14, 4).Left(float32(a.state.Preferences.EdgeOffset) * .70).Bottom(0)
 			case "left":
-				orb.Size(4, 14).Left(0).Top(15)
+				orb.Size(4, 14).Left(0).Top(float32(a.state.Preferences.EdgeOffset) * .32)
 			default:
-				orb.Size(4, 14).Right(0).Top(15)
+				orb.Size(4, 14).Right(0).Top(float32(a.state.Preferences.EdgeOffset) * .32)
 			}
 		})
 		label := map[string]string{"left": "左侧浮球", "right": "右侧浮球", "top": "顶部浮球", "bottom": "底部浮球", "off": "浮球已关闭"}
@@ -196,4 +213,9 @@ func shortcutChord(e ui.InputEvent) string {
 		}
 	}
 	return strings.Join(append(parts, name), "+")
+}
+
+func rangePercent(c *ui.Context, kit uikit.Kit, label string, value *float64, changed func()) {
+	kit.SettingsLabel(c, fmt.Sprintf("%s · %.0f%%", label, *value))
+	kit.Slider(c, value, 0, 100, label).FillWidth().Step(1).OnChange(changed)
 }

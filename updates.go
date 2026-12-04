@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+)
+
+type updateState struct {
+	available       *mygo.Update
+	status          string
+	busy, installed bool
+	cancel          context.CancelFunc
+}
+
+func (a *application) startUpdates() {
+	mygo.Updater.SetPrereleases(true) // Published builds use GitHub's prerelease channel.
+	go func() {
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-a.shutdown:
+				return
+			case <-timer.C:
+				mygo.RunOnMain(func() {
+					if a.state.Preferences.AutoCheck {
+						a.checkUpdate(false)
+					}
+				})
+				timer.Reset(12 * time.Hour)
+			}
+		}
+	}()
+}
+
+// Automatic installation stages the new build without interrupting transfers.
+func (a *application) checkUpdate(manual bool) {
+	u := &a.updateState
+	if u.busy || u.installed {
+		return
+	}
+	if !mygo.Updater.Enabled() {
+		if manual {
+			u.status = "此安装方式由安装包管理，可从发布页获取新版。"
+			a.invalidateShelf()
+		}
+		return
+	}
+	u.busy, u.status = true, "正在检查更新…"
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	u.cancel = cancel
+	go func() {
+		defer cancel()
+		next, err := mygo.Updater.Check(ctx)
+		mygo.RunOnMain(func() {
+			u.busy, u.cancel = false, nil
+			if err != nil {
+				u.status = "检查失败：" + err.Error()
+			} else if next == nil {
+				u.available = nil
+				u.status = "已是最新版本"
+			} else {
+				u.available, u.status = next, "可更新至 v"+next.Version
+				if a.state.Preferences.AutoCheck && a.state.Preferences.AutoInstall {
+					a.installUpdate()
+				}
+			}
+			a.invalidateShelf()
+		})
+	}()
+}
+
+func (a *application) installUpdate() {
+	u := &a.updateState
+	if u.available == nil || u.busy || u.installed {
+		return
+	}
+	next := u.available
+	u.busy, u.status = true, "正在下载并验证 v"+next.Version+"…"
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	u.cancel = cancel
+	go func() {
+		defer cancel()
+		err := next.Install(ctx, nil)
+		mygo.RunOnMain(func() {
+			u.busy, u.cancel = false, nil
+			if err != nil {
+				u.status = "安装失败：" + err.Error()
+			} else {
+				u.installed = true
+				u.status = "v" + next.Version + " 已就绪，下次启动生效"
+			}
+			a.invalidateShelf()
+		})
+	}()
+}
+
+func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
+	p, u := &a.state.Preferences, &a.updateState
+	kit.SettingsSectionCard(c, "后台内存", nil, func() {
+		if kit.SettingsToggleField(c, &p.ReleaseRenderer, "空闲后销毁文件架渲染器", "", "托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。", false) {
+			a.save()
+		}
+		if p.ReleaseRenderer {
+			choices := []uikit.SelectOption{{Value: "1", Label: "1 分钟"}, {Value: "5", Label: "5 分钟"}, {Value: "15", Label: "15 分钟"}, {Value: "30", Label: "30 分钟"}}
+			kit.SettingsChoices(c, "等待时间", strconv.Itoa(p.IdleMinutes), choices, true, false, func(v string) { p.IdleMinutes, _ = strconv.Atoi(v); a.save() })
+		}
+	})
+	kit.SettingsSectionCard(c, "应用更新", nil, func() {
+		if kit.SettingsToggleField(c, &p.AutoCheck, "自动检查更新", "", "启动后和每 12 小时检查一次。", false) {
+			a.save()
+			if p.AutoCheck {
+				a.checkUpdate(false)
+			}
+		}
+		if kit.SettingsToggleField(c, &p.AutoInstall, "自动安装更新", "", "签名验证通过后安装，下次启动使用新版。", !p.AutoCheck) {
+			a.save()
+			if p.AutoInstall {
+				a.installUpdate()
+			}
+		}
+		ui.Row(c).FillWidth().Gap(6).Children(func() {
+			kit.Button(c, uikit.ButtonOptions{Label: "检查更新", Disabled: u.busy || u.installed}).OnClick(func() { a.checkUpdate(true) })
+			if u.installed {
+				kit.Button(c, uikit.ButtonOptions{Label: "立即重启", Disabled: a.cancel != nil || a.dragging}).OnClick(func() { mygo.App.Relaunch() })
+			} else if u.available != nil {
+				kit.Button(c, uikit.ButtonOptions{Label: "安装更新", Disabled: u.busy}).OnClick(a.installUpdate)
+			}
+			button(c, kit, "发布页", func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
+		})
+		if u.status != "" {
+			ui.Text(c, u.status).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+		}
+	})
+}

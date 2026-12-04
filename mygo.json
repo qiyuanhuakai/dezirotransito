@@ -1,18 +1,30 @@
 {
   "name": "dezirotransito",
   "identifier": "io.github.qiyuanhuakai.dezirotransito",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "qiyuanhuakai",
   "copyright": "Copyright © 2026 qiyuanhuakai",
   "license": "GPL-3.0-or-later",
   "icon": "assets/icon.png",
   "out": "dist",
-  "resources": ["LICENSE"],
+  "resources": [
+    "LICENSE"
+  ],
   "linux": {
-    "categories": ["Utility", "FileTools"],
+    "categories": [
+      "Utility",
+      "FileTools"
+    ],
     "comment": "Native temporary shelf for files and folders",
     "webview": false,
     "command": "dezirotransito",
-    "formats": ["deb"]
+    "formats": [
+      "deb"
+    ]
+  },
+  "updates": {
+    "publicKey": "Y6f3wbR8EjE5+f1dJUT6CUZBNtIa4ZZU60yu1al/DmY=",
+    "github": "qiyuanhuakai/dezirotransito",
+    "deltas": 0
   }
 }

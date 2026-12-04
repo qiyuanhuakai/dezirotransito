@@ -12,6 +12,14 @@ import (
 )
 
 type preferences struct {
+	SurfaceOpacity  float64 `json:"surfaceOpacity"`
+	EdgeOffset      float64 `json:"edgeOffset"`
+	CollectCopies   bool    `json:"collectCopies"`
+	AutoCheck       bool    `json:"autoCheck"`
+	AutoInstall     bool    `json:"autoInstall"`
+	ReleaseRenderer bool    `json:"releaseRenderer"`
+	IdleMinutes     int     `json:"idleMinutes"`
+
 	Layout          string `json:"layout,omitempty"`
 	Material        string `json:"material"`
 	Mode            string `json:"mode"`
@@ -45,7 +53,7 @@ type undoEntry struct {
 
 func loadShelf(path string) (shelfState, error) {
 	state := shelfState{Preferences: preferences{
-		Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
+		EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleMinutes: 5, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
 		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "native", Conflict: "rename",
 	}}
 	data, err := os.ReadFile(path)
@@ -58,6 +66,11 @@ func loadShelf(path string) (shelfState, error) {
 	loaded := state
 	if err := json.Unmarshal(data, &loaded); err != nil {
 		return state, err
+	}
+	loaded.Preferences.EdgeOffset = min(100, max(0, loaded.Preferences.EdgeOffset))
+	loaded.Preferences.SurfaceOpacity = min(100, max(0, loaded.Preferences.SurfaceOpacity))
+	if loaded.Preferences.IdleMinutes < 1 || loaded.Preferences.IdleMinutes > 60 {
+		loaded.Preferences.IdleMinutes = 5
 	}
 	seen := make(map[string]bool, len(loaded.Entries))
 	loaded.Entries = slices.DeleteFunc(loaded.Entries, func(entry shelfEntry) bool {

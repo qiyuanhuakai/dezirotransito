@@ -69,14 +69,14 @@ func TestRemoveLargeFileInEachView(t *testing.T) {
 func TestCompactCountAndRestoredLayout(t *testing.T) {
 	a := testApp(t)
 	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
-	v.SetSize(80, 64)
-	if !v.HasText("0") || v.HasText("设置") {
+	v.SetSize(miniWidth, miniHeight)
+	if !v.HasText("0") || !v.HasText("添加文件") || !v.HasText("设置") || !v.HasText("拖出全部") {
 		t.Fatal(v.Texts())
 	}
 	path := filepath.Join(t.TempDir(), "example.txt")
 	a.add([]string{path})
 	v.Frame()
-	if !v.HasText("1") {
+	if !v.HasText("1") || v.HasText("example.txt") {
 		t.Fatal(v.Texts())
 	}
 	v.SetSize(shelfWidth, shelfHeight)
@@ -92,7 +92,7 @@ func TestEdgeGeometryAcrossSides(t *testing.T) {
 			depth, length = orbSize, orbSize
 		}
 		for _, side := range []string{"left", "right", "top", "bottom"} {
-			b := edgeBounds(work, side, expanded)
+			b := edgeBounds(work, side, expanded, 50)
 			if b.Width*b.Height != depth*length {
 				t.Fatal(side, b)
 			}
@@ -174,5 +174,62 @@ func TestRemovingEntryCancelsPreviewProbe(t *testing.T) {
 	a.remove(map[string]bool{pathKey(path): true})
 	if task.ctx.Err() == nil {
 		t.Fatal("removed item kept its decoder active")
+	}
+}
+
+func TestEdgeOffsetMovesAlongAllFourSides(t *testing.T) {
+	work := mygo.Rectangle{X: -1024, Y: 12, Width: 1024, Height: 900}
+	for _, side := range []string{"left", "right", "top", "bottom"} {
+		for _, expanded := range []bool{true, false} {
+			first, last := edgeBounds(work, side, expanded, 0), edgeBounds(work, side, expanded, 100)
+			if side == "left" || side == "right" {
+				if first.X != last.X || first.Y != work.Y || last.Y+last.Height != work.Y+work.Height {
+					t.Fatal(side, first, last)
+				}
+			} else if first.Y != last.Y || first.X != work.X || last.X+last.Width != work.X+work.Width {
+				t.Fatal(side, first, last)
+			}
+		}
+	}
+}
+
+func TestBackgroundCollectionLeavesInteractionAlone(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "one.pdf"), filepath.Join(dir, "two.odt")
+	a.add([]string{first})
+	a.view = "settings"
+	a.collectCopied([]string{first, second, second})
+	if len(a.state.Entries) != 2 || a.view != "settings" || a.row != 0 || !a.selected.Has(pathKey(first)) || a.selected.Len() != 1 {
+		t.Fatal(a.state.Entries, a.view, a.row)
+	}
+	a.collectCopied([]string{first, second, "relative"})
+	if len(a.state.Entries) != 2 || a.state.LastBatch != 2 {
+		t.Fatal(a.state)
+	}
+}
+
+func TestMaterialClearAndFileType(t *testing.T) {
+	for _, mode := range []string{"light", "dark"} {
+		for _, material := range []string{"macos", "liquid-glass"} {
+			a := testApp(t)
+			a.state.Preferences.Material = material
+			a.state.Preferences.Mode = mode
+			a.state.add([]string{filepath.Join(t.TempDir(), "diagram.ods")})
+			for _, opacity := range []float64{0, 38, 100} {
+				a.state.Preferences.SurfaceOpacity = opacity
+				v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+				if !v.HasText("ODS") {
+					t.Fatal(v.Texts())
+				}
+				p := v.Image().RGBAAt(1, 1)
+				if material == "liquid-glass" && int(p.A) != int(opacity*255/100+.5) && int(p.A) != int(opacity*255/100) {
+					t.Fatalf("%s %s %.0f: %v", mode, material, opacity, p)
+				}
+				if material == "macos" && p.A != 255 {
+					t.Fatal("flat shell must be opaque", p)
+				}
+			}
+		}
 	}
 }

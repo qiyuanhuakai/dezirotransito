@@ -54,17 +54,40 @@ func fileGlyph(path string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="` + path + `"/></svg>`))
 }
 
-var inboxIcon = fileGlyph("M3 14l3-6h4 M14 8h4l3 6v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M3 14h5l2 3h4l2-3h5 M12 2v10 M9 9l3 3 3-3")
+var inboxIcon = fileGlyph("M4 14 L7 8 L9 8 M15 8 L17 8 L20 14 M4 14 L8 14 L10 17 L14 17 L16 14 L20 14 L20 20 L4 20 Z M12 3 L12 12 M9 9 L12 12 L15 9")
+var copyToIcon = fileGlyph("M8 8 H3 V21 H15 V17 M8 3 H16 L20 7 V15 H8 Z M16 3 V7 H20")
+var dragAllIcon = fileGlyph("M11 5 H4 V20 H19 V13 M11 13 L21 3 M14 3 H21 V10")
+var undoIcon = fileGlyph("M9 4 L3 10 L9 16 M4 10 H14 C22 10 22 20 14 20")
+
+func glyphButton(c *ui.Context, icon *ui.SVG, label string, active, disabled bool) ui.Element {
+	b := ui.ButtonBase(c).Size(28, 28).Center().Radius(7).FocusRing(true).Label(label).Tooltip(label).Disabled(disabled).Selected(active)
+	ink := c.Theme().Text
+	if active {
+		ink = c.Theme().AccentText
+		b.Background(c.Theme().Accent)
+	}
+	if disabled {
+		ink = c.Theme().TextMuted.Alpha(.55)
+	} else {
+		b.Cursor(ui.CursorPointer)
+	}
+	if b.Hovered() || b.FocusVisible() {
+		if active {
+			b.Background(c.Theme().AccentHover)
+		} else {
+			b.Background(c.Theme().SurfaceHover)
+		}
+	}
+	b.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(ink).PassThrough() })
+	return b
+}
+
 var pictureIcon = fileGlyph("M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M14 8h1")
 var filmIcon = fileGlyph("M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4 M10 9l4 3-4 3z")
 var musicIcon = fileGlyph("M9 17V6l11-2v11 M9 7l11-2 M9 17c0 4-6 5-6 2 0-2 3-4 6-2 M20 15c0 4-6 5-6 2 0-2 3-4 6-2")
 var archiveIcon = fileGlyph("M3 4h18v5H3z M5 9h14v11H5z M10 13h4")
 
 func fileIcon(c *ui.Context, e shelfEntry, m fileMetadata, size float32) {
-	if m.thumbnail != nil {
-		ui.Image(c, m.thumbnail).Fit(ui.Contain).Size(size, size).Radius(5).Clip().PassThrough()
-		return
-	}
 	icon := documentIcon
 	color := c.Theme().Accent
 	switch strings.ToLower(filepath.Ext(e.Path)) {
@@ -86,9 +109,18 @@ func fileIcon(c *ui.Context, e shelfEntry, m fileMetadata, size float32) {
 		color = c.Theme().Warning
 	}
 	ui.Column(c).Size(size, size).Center().Radius(6).Background(color.Alpha(.09)).PassThrough().Children(func() {
-		ui.Icon(c, icon).Size(size*.60, size*.60).TextColor(color).PassThrough()
-		if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(e.Path)), "."); size >= 46 && !m.directory && len(ext) > 0 && len(ext) <= 6 {
-			ui.Text(c, ext).FontSize(9).TextColor(color).PassThrough()
+		if m.thumbnail != nil {
+			ui.Image(c, m.thumbnail).Fit(ui.Contain).Size(size, size).Radius(5).Clip().PassThrough()
+		} else {
+			ui.Icon(c, icon).Size(size*.64, size*.64).TextColor(color).PassThrough()
+		}
+		if !m.directory {
+			ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(e.Path), "."))
+			if ext == "" {
+				ext = "文件"
+			}
+			ui.Text(c, ext).Absolute().Bottom(0).MaxWidth(size).MaxLines(1).Ellipsis("…").PaddingX(2).Radius(2).
+				Background(c.Theme().Surface).TextColor(color).FontSize(9).FontWeight(650).PassThrough()
 		}
 	})
 }
@@ -166,34 +198,34 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	})
 }
 
-func (a *application) drawCount(c *ui.Context, bg ui.Color) {
-	box := ui.Column(c).Fill().Center().Radius(14).Background(bg).Label("迷你文件架").Tooltip("双击展开 · 拖入文件暂存 · 拖动数字送出全部")
-	over := a.receiveShelf(box)
-	if over {
-		box.Background(c.Theme().Selection)
+const miniWidth, miniHeight = 228, 96
+
+func (a *application) drawMini(c *ui.Context, kit uikit.Kit, bg ui.Color) {
+	box := ui.Column(c).Fill().Padding(6).Gap(3).Background(bg).Label("迷你文件架")
+	if a.receiveShelf(box) {
+		box.Border(1, c.Theme().Accent)
 	}
-	if (box.WindowDoubleClicked() || box.DoubleClicked()) && a.window != nil {
-		a.expandShelf()
-	}
-	box.ContextMenu(func(m *ui.Menu) {
-		if m.Item("展开文件架").Chosen() {
-			a.expandShelf()
-		}
-		if m.Item("设置").Chosen() {
-			a.openSettings()
-		}
+	box.Children(func() {
+		ui.Row(c).FillWidth().Grow(1).AlignItems(ui.Center).Gap(4).Children(func() {
+			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label("文件数量").Tooltip("双击展开")
+			title.Children(func() {
+				ui.Icon(c, inboxIcon).Size(19, 19).TextColor(c.Theme().Accent).PassThrough()
+				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(18).FontWeight(650).PassThrough()
+			})
+			if title.DoubleClicked() {
+				a.expandShelf()
+			}
+			kit.IconButton(c, "list", "展开文件架", false, false).OnClick(a.expandShelf)
+			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
+			kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
+		})
+		a.drawActions(c, kit, true)
 	})
-	box.Children(func() { ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(29).FontWeight(650).PassThrough() })
-	if len(a.state.Entries) > 0 {
-		a.dragSource(box, func() []string { return a.paths(nil, true) })
-	} else {
-		box.DragWindow()
-	}
 	c.OnWindowShortcut(ui.Cmd, ui.KeyV, a.clipboardPaste)
 	c.OnWindowShortcut(ui.Cmd, ui.KeyZ, a.restore)
 }
 
-func edgeBounds(work mygo.Rectangle, side string, expanded bool) mygo.Rectangle {
+func edgeBounds(work mygo.Rectangle, side string, expanded bool, offset float64) mygo.Rectangle {
 	depth := edgeLip
 	if expanded {
 		depth = orbSize
@@ -206,11 +238,12 @@ func edgeBounds(work mygo.Rectangle, side string, expanded bool) mygo.Rectangle 
 	if side == "top" || side == "bottom" {
 		w, h = h, w
 	}
-	return dockRect(work, side, w, h)
+	return dockRect(work, side, w, h, offset)
 }
 
-func dockRect(work mygo.Rectangle, side string, w, h int) mygo.Rectangle {
-	x, y := work.X+(work.Width-w)/2, work.Y+(work.Height-h)/2
+func dockRect(work mygo.Rectangle, side string, w, h int, offset float64) mygo.Rectangle {
+	fraction := min(100, max(0, offset)) / 100
+	x, y := work.X+int(float64(work.Width-w)*fraction), work.Y+int(float64(work.Height-h)*fraction)
 	switch side {
 	case "left":
 		x = work.X

@@ -23,12 +23,18 @@ func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
 	}
 	preset := presets.Select(p.Material, mode)
 	kit := preset.Kit()
+	if p.Material == "liquid-glass" {
+		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
+	}
 	kit.Apply(c)
-	if p.Material == "liquid-glass" && c.Vibrancy() {
-		if runtime.GOOS == "windows" {
-			return kit, preset.SystemBackdropBackground(86)
+	if p.Material == "liquid-glass" {
+		palette := *c.Theme()
+		palette.Background = ui.Color{}
+		c.SetTheme(&palette)
+		if runtime.GOOS == "windows" && c.Vibrancy() {
+			return kit, preset.SystemBackdropBackground(int(p.SurfaceOpacity))
 		}
-		return kit, preset.WindowBackground(85)
+		return kit, preset.WindowBackground(int(p.SurfaceOpacity))
 	}
 	return kit, preset.WindowBackground(100)
 }
@@ -46,7 +52,7 @@ func (a *application) draw(c *ui.Context) {
 	})
 	w, h := c.Size()
 	if a.view == "" && (w < 256 || h < 156) {
-		a.drawCount(c, background)
+		a.drawMini(c, kit, background)
 		return
 	}
 	ui.Column(c).Fill().Background(background).Padding(10).Gap(6).Children(func() {
@@ -63,12 +69,9 @@ func (a *application) draw(c *ui.Context) {
 		if a.saveIssue != "" {
 			status = a.saveIssue
 		}
-		if status != "" || a.view == "" && len(a.undo) > 0 {
-			ui.Row(c).FillWidth().Height(23).AlignItems(ui.Center).Gap(6).Children(func() {
+		if status != "" {
+			ui.Row(c).FillWidth().Height(20).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, status).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(status)
-				if a.view == "" && len(a.undo) > 0 {
-					button(c, kit, "撤销", a.restore).Height(26)
-				}
 			})
 		}
 	})
@@ -151,13 +154,17 @@ func (a *application) drawShelf(c *ui.Context, kit uikit.Kit) {
 		}
 	})
 
-	surface := ui.Column(c).Key("files").Grow(1).MinHeight(0).FillWidth().Radius(12).
+	surface := ui.Column(c).Key("files").Grow(1).MinHeight(0).FillWidth().Radius(c.Theme().Radius).
 		Border(1, c.Theme().Border).Clip()
 	over := a.receiveShelf(surface)
 	if over {
 		surface.Background(c.Theme().Selection).BorderColor(c.Theme().Accent)
 	} else {
-		surface.Background(c.Theme().Surface.Alpha(.55))
+		fill := c.Theme().Surface
+		if a.state.Preferences.Material == "liquid-glass" {
+			fill = fill.Alpha(float32(a.state.Preferences.SurfaceOpacity) / 450)
+		}
+		surface.Background(fill)
 	}
 	surface.Children(func() {
 		if len(a.state.Entries) == 0 {
@@ -171,7 +178,11 @@ func (a *application) drawShelf(c *ui.Context, kit uikit.Kit) {
 		a.drawEntries(c, kit)
 	})
 
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+	a.drawActions(c, kit, false)
+}
+
+func (a *application) drawActions(c *ui.Context, kit uikit.Kit, mini bool) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
 		kit.IconButton(c, "add", "添加文件", false, false).OnClick(func() { a.addFromDialog(false) }).ContextMenu(func(m *ui.Menu) {
 			if m.Item("添加文件夹").Chosen() {
 				a.addFromDialog(true)
@@ -181,7 +192,7 @@ func (a *application) drawShelf(c *ui.Context, kit uikit.Kit) {
 			}
 		})
 		if runtime.GOOS == "windows" {
-			kit.IconButton(c, "open", "增强复制到文件夹", a.cancel != nil, len(a.state.Entries) == 0 && a.cancel == nil).OnClick(func() {
+			glyphButton(c, copyToIcon, "增强复制到文件夹", a.cancel != nil, len(a.state.Entries) == 0 && a.cancel == nil).OnClick(func() {
 				keys := a.selectedKeys()
 				if len(keys) == 0 {
 					keys = nil
@@ -191,20 +202,26 @@ func (a *application) drawShelf(c *ui.Context, kit uikit.Kit) {
 		}
 		ui.Box(c).Grow(1)
 		count := len(a.state.Entries)
-		if a.selected.Len() > 0 {
+		if len(a.undo) > 0 {
+			glyphButton(c, undoIcon, "撤销", false, false).OnClick(a.restore)
+		}
+		if !mini && a.selected.Len() > 0 {
 			ui.Text(c, fmt.Sprintf("已选 %d", a.selected.Len())).FontSize(11).TextColor(c.Theme().TextMuted)
 		}
-		all := kit.Button(c, uikit.ButtonOptions{Label: "拖出全部", Primary: true, Disabled: count == 0})
+		all := glyphButton(c, dragAllIcon, "拖出全部", true, count == 0)
 		all.Tooltip("按住并拖到另一应用")
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
 		}
 		actions := kit.IconButton(c, "more", "文件架操作", false, false)
 		actions.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item("缩为数量视图").Chosen() {
+			if mini && m.Item("展开文件架").Chosen() {
+				a.expandShelf()
+			}
+			if !mini && m.Item("迷你文件架").Chosen() {
 				w, h := a.window.Size()
 				a.expandedShelf = mygo.Rectangle{Width: w, Height: h}
-				a.window.SetSize(84, 64)
+				a.window.SetSize(miniWidth, miniHeight)
 			}
 			m.Separator()
 			if m.Item("添加文件夹").Chosen() {
@@ -358,7 +375,7 @@ func (a *application) selectAll() {
 		a.selected.Add(pathKey(entry.Path))
 	}
 	if a.window != nil {
-		a.window.Invalidate()
+		a.invalidateShelf()
 	}
 }
 
@@ -413,7 +430,7 @@ func (a *application) selectRow(i int, mods ui.Modifiers) {
 	}
 	a.row = i
 	if a.window != nil {
-		a.window.Invalidate()
+		a.invalidateShelf()
 	}
 }
 
@@ -451,6 +468,9 @@ func (a *application) drawEdge(c *ui.Context, kind string) {
 		return
 	}
 	_, _ = a.appearance(c)
+	palette := *c.Theme()
+	palette.Background = ui.Color{}
+	c.SetTheme(&palette)
 	box := ui.Column(c).Fill().Center().Radius(18).
 		Background(c.Theme().Accent.Alpha(.50)).Label("打开 dezirotransito 文件架").Cursor(ui.CursorPointer)
 	options := fileDrop
@@ -463,7 +483,7 @@ func (a *application) drawEdge(c *ui.Context, kind string) {
 		if over {
 			time.AfterFunc(0, func() {
 				mygo.RunOnMain(func() {
-					if a.edgeHover && a.edge.IsVisible() && !a.window.IsVisible() {
+					if a.edgeHover && a.edge.IsVisible() && !a.shelfVisible() {
 						a.view = ""
 						a.show("edge")
 					}
@@ -475,7 +495,7 @@ func (a *application) drawEdge(c *ui.Context, kind string) {
 	}
 	if drop, ok := ui.DropData(box, options); ok && !a.dragging {
 		if paths, err := drop.Data.Files(); err == nil {
-			if !a.window.IsVisible() {
+			if !a.shelfVisible() {
 				a.show("edge")
 			}
 			a.add(paths)
