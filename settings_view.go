@@ -12,6 +12,8 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
+var feedbackIcon = fileGlyph("M4 4 H20 V16 H10 L5 20 V16 H4 Z M8 9 H16 M8 12 H13")
+
 func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 	p := &a.state.Preferences
 	tabs := []uikit.SelectOption{{Value: "entry", Label: "唤出"}, {Value: "shelf", Label: "文件架"}, {Value: "look", Label: "外观"}}
@@ -144,7 +146,12 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "v"+version).FontSize(11).TextColor(c.Theme().TextMuted).Grow(1)
-
+				if a.settingsTab == "system" {
+					glyphButton(c, feedbackIcon, "问题反馈", false, false).Size(32, 32).OnClick(func() {
+						mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/issues/new")
+					})
+					glyphButton(c, undoIcon, "恢复初始设置", false, false).Size(32, 32).OnClick(a.confirmRestoreSettings)
+				}
 			})
 		})
 	})

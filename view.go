@@ -97,11 +97,18 @@ func button(c *ui.Context, kit uikit.Kit, label string, fn func()) ui.Element {
 
 func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 	width, _ := c.Size()
-	narrowShelf := a.view == "" && width < 300
+	compactHeader := a.view == "" && width < 380
+	titleSize, iconSize, actionSize := float32(16), float32(24), float32(32)
+	if compactHeader {
+		titleSize, iconSize, actionSize = 14, 20, 26
+		if width < 280 {
+			titleSize, actionSize = 13, 24
+		}
+	}
 	action := func(icon, label string, active bool) ui.Element {
 		button := kit.IconButton(c, icon, label, active, false)
-		if narrowShelf {
-			button.Size(28, 28).Padding(0).Center()
+		if compactHeader {
+			button.Size(actionSize, actionSize).Padding(0).Center()
 		}
 		return button
 	}
@@ -110,7 +117,7 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 			action("back", "返回文件架", false).OnClick(a.closeDetail)
 		}
 		ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(7).DragWindow().Children(func() {
-			title := "文件架"
+			title := "DeziroTransito"
 			switch a.view {
 			case "settings":
 				title = "设置"
@@ -121,10 +128,10 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 			case "tags":
 				title = "标签管理"
 			}
-			if a.icon != nil && !narrowShelf {
-				ui.Image(c, a.icon).Size(24, 24).PassThrough()
+			if a.icon != nil && (!compactHeader || width >= 308) {
+				ui.Image(c, a.icon).Size(iconSize, iconSize).Shrink(0).PassThrough()
 			}
-			ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(16).FontWeight(650).PassThrough()
+			ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(titleSize).FontWeight(650).PassThrough()
 			if a.view == "" {
 				ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).FontSize(11).FontWeight(600).
 					Padding(2, 6).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted).PassThrough()

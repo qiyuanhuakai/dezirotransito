@@ -132,7 +132,6 @@ func (a *application) installUpdate() {
 var checkUpdateIcon = fileGlyph("M20 10 A8 8 0 1 0 18 18 M20 4 V10 H14")
 var downloadUpdateIcon = fileGlyph("M12 3 V16 M8 12 L12 16 L16 12 M4 17 V21 H20 V17")
 var restartIcon = fileGlyph("M12 3 V11 M6 6 A8 8 0 1 0 18 6")
-var feedbackIcon = fileGlyph("M4 4 H20 V16 H10 L5 20 V16 H4 Z M8 9 H16 M8 12 H13")
 
 func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
@@ -143,7 +142,7 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		if p.ReleaseRenderer {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				field, finished := kit.SettingsNumberField(c, &a.idleSecondsDraft, "空闲等待时间（秒）", false)
-				field.Grow(1).MinWidth(0)
+				field.Width(104)
 				ui.Text(c, "秒").TextColor(c.Theme().TextMuted)
 				if field.Changed() || finished {
 					a.saveIdleSeconds(finished)
@@ -195,14 +194,6 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		if u.status != "" {
 			ui.Text(c, u.status).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
 		}
-	})
-	settingsCard(c, kit, "支持与设置", nil, func() {
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			glyphButton(c, feedbackIcon, "问题反馈", false, false).Size(32, 32).OnClick(func() {
-				mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/issues/new")
-			})
-			glyphButton(c, undoIcon, "恢复初始设置", false, false).Size(32, 32).OnClick(a.confirmRestoreSettings)
-		})
 	})
 }
 

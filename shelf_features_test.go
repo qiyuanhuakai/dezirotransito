@@ -177,3 +177,39 @@ func TestRestoreSettingsKeepsSavedFilesAndTags(t *testing.T) {
 		t.Fatal("reset changed the shelf data", loaded)
 	}
 }
+
+func TestSystemFooterKeepsVersionAndActionsOnOneRow(t *testing.T) {
+	a := testApp(t)
+	a.state.Preferences.ReleaseRenderer = true
+	a.settingsTab = "system"
+	a.openSettings()
+	const width = 396
+	v := ui.NewTester(a.draw, width, 780)
+
+	versionText, hasVersion := v.Find("v" + version)
+	feedback, hasFeedback := v.Find("问题反馈")
+	restore, hasRestore := v.Find("恢复初始设置")
+	waitInput, hasInput := v.Find("空闲等待时间（秒）")
+	if !hasVersion || !hasFeedback || !hasRestore || !hasInput || v.HasText("支持与设置") {
+		t.Fatal(v.Texts())
+	}
+	rowCenter := versionText.Y + versionText.H/2
+	if versionText.X+versionText.W > feedback.X || feedback.X+feedback.W > restore.X ||
+		rowCenter < feedback.Y || rowCenter > feedback.Y+feedback.H || feedback.Y != restore.Y ||
+		restore.X+restore.W < width-36 {
+		t.Fatalf("unexpected footer alignment: version=%+v feedback=%+v restore=%+v", versionText, feedback, restore)
+	}
+	if waitInput.W < 90 || waitInput.W > 110 {
+		t.Fatalf("unexpected wait field width: %v", waitInput.W)
+	}
+}
+
+func TestShelfHeaderShowsDeziroTransito(t *testing.T) {
+	a := testApp(t)
+	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+	title, hasTitle := v.Find("DeziroTransito")
+	layout, hasLayout := v.Find("排列方式")
+	if !hasTitle || !hasLayout || title.X+title.W > layout.X {
+		t.Fatalf("brand title is missing or overlaps header controls: title=%+v layout=%+v", title, layout)
+	}
+}
