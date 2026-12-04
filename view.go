@@ -12,16 +12,20 @@ import (
 	presets "github.com/qiyuanhuakai/deziro-ui/packages/ui-presets"
 )
 
-func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
-	p := a.state.Preferences
-	mode := p.Mode
+func (a *application) appearanceMode() string {
+	mode := a.state.Preferences.Mode
 	if mode == "system" {
 		mode = "light"
 		if mygo.Theme.IsDark() {
 			mode = "dark"
 		}
 	}
-	preset := presets.Select(p.Material, mode)
+	return mode
+}
+
+func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
+	p := a.state.Preferences
+	preset := presets.Select(p.Material, a.appearanceMode())
 	kit := preset.Kit().WithInterfaceFont(p.InterfaceFont)
 	if p.Material == "liquid-glass" {
 		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
@@ -573,27 +577,10 @@ func (a *application) drawEdge(c *ui.Context, kind string) {
 		options.Formats = nil
 	}
 	_, over := ui.DataDragOver(box, options)
-	if over != a.edgeHover {
-		a.edgeHover = over
-		if over {
-			time.AfterFunc(0, func() {
-				mygo.RunOnMain(func() {
-					if a.edgeHover && a.edge.IsVisible() && !a.shelfVisible() {
-						a.view = ""
-						a.show("edge")
-					}
-				})
-			})
-		} else if a.passive == "edge" {
-			a.armPassive()
-		}
-	}
+	a.setEdgeHover(over)
 	if drop, ok := ui.DropData(box, options); ok && !a.dragging {
 		if paths, err := drop.Data.Files(); err == nil {
-			if !a.shelfVisible() {
-				a.show("edge")
-			}
-			a.receiveFiles(paths)
+			a.receiveEdgeFiles(paths)
 		}
 	}
 	if over {
@@ -618,6 +605,32 @@ func (a *application) drawEdge(c *ui.Context, kind string) {
 			ui.Image(c, a.icon).Size(25, 25).PassThrough()
 		}
 	})
+}
+
+func (a *application) setEdgeHover(over bool) {
+	if over == a.edgeHover {
+		return
+	}
+	a.edgeHover = over
+	if over {
+		time.AfterFunc(0, func() {
+			mygo.RunOnMain(func() {
+				if a.edgeHover && a.edge != nil && a.edge.IsVisible() && !a.shelfVisible() {
+					a.view = ""
+					a.show("edge")
+				}
+			})
+		})
+	} else if a.passive == "edge" {
+		a.armPassive()
+	}
+}
+
+func (a *application) receiveEdgeFiles(paths []string) {
+	if !a.shelfVisible() {
+		a.show("edge")
+	}
+	a.receiveFiles(paths)
 }
 
 func (a *application) receiveShelf(surface ui.Element) bool {

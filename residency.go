@@ -70,8 +70,18 @@ func (a *application) scheduleIdle() {
 	schedule := func(after time.Duration, run func()) {
 		a.idleTimer = time.AfterFunc(after, whileHidden(run))
 	}
+	trimmed := false
 	if a.state.Preferences.TrimWindowsWorkingSet {
-		a.idleTrimTimer = time.AfterFunc(5*time.Second, whileHidden(trimIdleWorkingSet))
+		a.idleTrimTimer = time.AfterFunc(5*time.Second, whileHidden(func() {
+			trimmed = trimIdleWorkingSet()
+		}))
+	}
+	releaseGoMemory := func() {
+		// A forced GC after trimming faults Go pages back in. The usual
+		// collector can reclaim them while the window releases native resources.
+		if !trimmed {
+			go debug.FreeOSMemory()
+		}
 	}
 	release := a.state.Preferences.ReleaseRenderer
 	delay := time.Duration(a.state.Preferences.idleSeconds()) * time.Second
@@ -92,7 +102,7 @@ func (a *application) scheduleIdle() {
 			a.window = nil
 			w.Destroy()
 		}
-		go debug.FreeOSMemory()
+		releaseGoMemory()
 	}
 	schedule(first, func() {
 		for key := range a.metadata {
@@ -109,11 +119,11 @@ func (a *application) scheduleIdle() {
 		}
 		switch {
 		case !release:
-			go debug.FreeOSMemory()
+			releaseGoMemory()
 		case first == delay:
 			destroyShelf()
 		default:
-			go debug.FreeOSMemory()
+			releaseGoMemory()
 			schedule(time.Until(deadline), destroyShelf)
 		}
 	})

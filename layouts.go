@@ -196,6 +196,17 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	})
 }
 
+type edgeWindow interface {
+	NativeHandle() uintptr
+	Bounds() mygo.Rectangle
+	SetBounds(mygo.Rectangle)
+	ShowInactive()
+	Hide()
+	IsVisible() bool
+	Invalidate()
+	Destroy()
+}
+
 const miniWidth, miniHeight = 224, 84
 
 func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {

@@ -18,10 +18,13 @@ var (
 
 func openPointer() (func() (image.Point, bool), func(), string) {
 	return func() (image.Point, bool) {
+		held, _, _ := asyncKeyState.Call(1)
+		if held&0x8000 == 0 {
+			return image.Point{}, false
+		}
 		var point struct{ X, Y int32 }
 		ok, _, _ := cursorPosition.Call(uintptr(unsafe.Pointer(&point)))
-		held, _, _ := asyncKeyState.Call(1)
-		return image.Pt(int(point.X), int(point.Y)), ok != 0 && held&0x8000 != 0
+		return image.Pt(int(point.X), int(point.Y)), ok != 0
 	}, func() {}, ""
 }
 
@@ -86,7 +89,7 @@ var (
 
 // Windows can clamp a mapped top-level HWND to its system tracking size,
 // even when the frameless surface requested a six-DIP input area.
-func fitNativeEdge(window *mygo.Window, b mygo.Rectangle, side string, offset float64) {
+func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset float64) {
 	hwnd := window.NativeHandle()
 	if hwnd == 0 {
 		return
@@ -132,9 +135,11 @@ func setBackdropDark(w *mygo.Window, dark bool) {
 	_ = windows.DwmSetWindowAttribute(windows.HWND(w.NativeHandle()), windows.DWMWA_USE_IMMERSIVE_DARK_MODE, unsafe.Pointer(&value), 4)
 }
 
-func trimIdleWorkingSet() {
+func trimIdleWorkingSet() bool {
 	proc := windows.NewLazySystemDLL("psapi.dll").NewProc("EmptyWorkingSet")
-	if proc.Find() == nil {
-		proc.Call(uintptr(windows.CurrentProcess()))
+	if proc.Find() != nil {
+		return false
 	}
+	ok, _, _ := proc.Call(uintptr(windows.CurrentProcess()))
+	return ok != 0
 }

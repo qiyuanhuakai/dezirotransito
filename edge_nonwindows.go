@@ -4,8 +4,12 @@ package main
 
 import "github.com/egoist/mygo"
 
-func fitNativeEdge(_ *mygo.Window, _ mygo.Rectangle, _ string, _ float64) {}
+func createEdgeWindow(_ *application, options mygo.WindowOptions) edgeWindow {
+	return mygo.NewWindow(options)
+}
+
+func fitNativeEdge(_ edgeWindow, _ mygo.Rectangle, _ string, _ float64) {}
 
 func setBackdropDark(_ *mygo.Window, _ bool) {}
 
-func trimIdleWorkingSet() {}
+func trimIdleWorkingSet() bool { return false }

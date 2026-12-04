@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.0-rc4"
+var version = "0.3.0-rc5"
 
 const (
 	appName                 = "dezirotransito"
@@ -51,14 +51,15 @@ type application struct {
 	lastShelfSize mygo.Rectangle
 	updateState   updateState
 
-	edgeWindows                           map[string]*mygo.Window
+	edgeWindows                           map[string]edgeWindow
 	edgeKind                              string
 	expandedShelf                         mygo.Rectangle
 	statusTimer                           *time.Timer
 	statusGeneration                      uint64
 	state                                 shelfState
 	statePath                             string
-	window, edge                          *mygo.Window
+	window                                *mygo.Window
+	edge                                  edgeWindow
 	tray                                  *mygo.Tray
 	icon                                  *ui.Bitmap
 	view                                  string
@@ -230,14 +231,10 @@ func (a *application) createShelfWindow() {
 	if a.lastShelfSize.Width > 0 {
 		w, h = a.lastShelfSize.Width, a.lastShelfSize.Height
 	}
-	material := mygo.VibrancyAcrylic
-	if runtime.GOOS == "darwin" {
-		material = mygo.VibrancyGlassClear
-	}
 	a.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: appName, Width: w, Height: h, Hidden: true,
 		Frameless: true, Transparent: true, MinWidth: miniWidth, MinHeight: miniHeight, AlwaysOnTop: true, SkipTaskbar: true,
-		CornerRadius: 17, Vibrancy: material, BackgroundColor: "#00000000",
+		CornerRadius: 17, BackgroundColor: "#00000000",
 		Panel:   keyboardPanel(),
 		Content: ui.View(a.draw),
 	})
@@ -283,7 +280,6 @@ func (a *application) syncAppearanceMode() {
 }
 
 func (a *application) start(args []string) {
-	a.createShelfWindow()
 	mygo.Theme.OnUpdated(func() {
 		if a.state.Preferences.Mode == "system" {
 			a.syncAppearanceMode()
@@ -338,8 +334,6 @@ func (a *application) start(args []string) {
 		a.tray.OnClick(a.toggleShelf)
 	} else {
 		a.status = "当前桌面未显示托盘入口"
-		// Keep a taskbar entry when the desktop offers no tray.
-		a.window.SetSkipTaskbar(false)
 	}
 	a.bindShortcut(a.state.Preferences.Shortcut)
 	a.placeEdge()
@@ -627,8 +621,10 @@ func (a *application) placeEdge() {
 		a.edgeKind = ""
 		a.orbPointed, a.orbExpanded, a.edgeHover = false, false, false
 		a.orbGeneration++
-		if a.edge != nil {
-			a.edge.Hide()
+		a.edge = nil
+		for kind, window := range a.edgeWindows {
+			delete(a.edgeWindows, kind)
+			window.Destroy()
 		}
 		return
 	}
@@ -637,18 +633,20 @@ func (a *application) placeEdge() {
 		return
 	}
 	b := edgeBounds(work, a.state.Preferences.Edge, a.orbExpanded, a.state.Preferences.EdgeOffset)
-	kind := "vertical"
-	if b.Width > b.Height {
-		kind = "horizontal"
+	kind := "edge"
+	fixed := runtime.GOOS != "windows"
+	if fixed {
+		// A mapped GTK window can retain its natural size after shrinking.
+		kind = "vertical"
+		if b.Width > b.Height {
+			kind = "horizontal"
+		}
+		if a.orbExpanded {
+			kind = "orb"
+		}
 	}
-	if a.orbExpanded {
-		kind = "orb"
-	}
-	// A mapped GTK window may retain its natural size after shrinking.
-	// Keep separate fixed-size surfaces so both the visible edge and its
-	// input region stay identical on all four sides.
 	if a.edgeWindows == nil {
-		a.edgeWindows = make(map[string]*mygo.Window)
+		a.edgeWindows = make(map[string]edgeWindow)
 	}
 	previous := a.edge
 	a.edgeKind = kind
@@ -658,21 +656,26 @@ func (a *application) placeEdge() {
 		if kind == "orb" {
 			title = appName + " · 悬浮球"
 		}
-		next = mygo.NewWindow(mygo.WindowOptions{
+		opts := mygo.WindowOptions{
 			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
 			Frameless: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true,
-			Transparent: true, BackgroundColor: "#00000000", MinWidth: b.Width, MinHeight: b.Height,
-			MaxWidth: b.Width, MaxHeight: b.Height, Panel: runtime.GOOS == "darwin",
+			Transparent: true, BackgroundColor: "#00000000", Panel: runtime.GOOS == "darwin",
 			Content: ui.View(func(c *ui.Context) { a.drawEdge(c, kind) }),
-		})
+		}
+		if fixed {
+			opts.MinWidth, opts.MinHeight = b.Width, b.Height
+			opts.MaxWidth, opts.MaxHeight = b.Width, b.Height
+		}
+		next = createEdgeWindow(a, opts)
 		a.edgeWindows[kind] = next
 	}
 	a.edge = next
 	next.SetBounds(b)
+	fitNativeEdge(next, b, a.state.Preferences.Edge, a.state.Preferences.EdgeOffset)
 	if !next.IsVisible() {
 		next.ShowInactive()
+		fitNativeEdge(next, b, a.state.Preferences.Edge, a.state.Preferences.EdgeOffset)
 	}
-	fitNativeEdge(next, b, a.state.Preferences.Edge, a.state.Preferences.EdgeOffset)
 	if previous != nil && previous != next {
 		previous.Hide()
 	}
