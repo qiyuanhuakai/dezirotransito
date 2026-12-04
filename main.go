@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.0-rc1"
+var version = "0.3.0-rc2"
 
 const (
 	appName                 = "dezirotransito"
@@ -84,6 +84,8 @@ type application struct {
 	tagActive, tagNameDraft               string
 	tagPending                            []string
 	tagList                               ui.ListState
+	tagSelected                           ui.Selection[string]
+	tagAnchor                             int
 	shakeAvailableApps                    []shakeApp
 	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
@@ -865,13 +867,20 @@ func (a *application) paths(keys map[string]bool, validOnly bool) []string {
 }
 
 func (a *application) dragSource(e ui.Element, paths func() []string) {
+	a.dragFiles(e, paths, true)
+}
+
+func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf bool) {
 	var dragged []string
 	e.DragDataFrom(func() transfer.Data {
 		dragged = paths()
+		if len(dragged) == 0 {
+			return transfer.Data{}
+		}
 		data, err := transfer.FileData(dragged...)
 		if err != nil {
 			a.note(err.Error())
-		} else if len(dragged) > 0 {
+		} else {
 			a.dragging = true
 			a.invalidateShelf()
 			if a.edge != nil {
@@ -894,7 +903,7 @@ func (a *application) dragSource(e ui.Element, paths func() []string) {
 				a.armBlur()
 				return
 			}
-			if a.state.Preferences.RemoveAfterDrag {
+			if fromShelf && a.state.Preferences.RemoveAfterDrag {
 				keys := make(map[string]bool, len(dragged))
 				for _, path := range dragged {
 					keys[pathKey(path)] = true

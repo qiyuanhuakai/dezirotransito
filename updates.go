@@ -129,6 +129,11 @@ func (a *application) installUpdate() {
 	}()
 }
 
+var checkUpdateIcon = fileGlyph("M20 10 A8 8 0 1 0 18 18 M20 4 V10 H14")
+var downloadUpdateIcon = fileGlyph("M12 3 V16 M8 12 L12 16 L16 12 M4 17 V21 H20 V17")
+var restartIcon = fileGlyph("M12 3 V11 M6 6 A8 8 0 1 0 18 6")
+var feedbackIcon = fileGlyph("M4 4 H20 V16 H10 L5 20 V16 H4 Z M8 9 H16 M8 12 H13")
+
 func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
 	settingsCard(c, kit, "后台内存", nil, func() {
@@ -137,22 +142,11 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		}
 		if p.ReleaseRenderer {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				field := kit.NumberField(c, &a.idleSecondsDraft, "空闲等待时间（秒）").Grow(1).MinWidth(0)
+				field, finished := kit.SettingsNumberField(c, &a.idleSecondsDraft, "空闲等待时间（秒）", false)
+				field.Grow(1).MinWidth(0)
 				ui.Text(c, "秒").TextColor(c.Theme().TextMuted)
-				save := func() {
-					seconds, err := strconv.ParseInt(a.idleSecondsDraft, 10, 32)
-					if err != nil || seconds < 1 {
-						a.note("请输入大于零的整数秒数")
-						return
-					}
-					p.IdleSeconds = int(seconds)
-					a.idleSecondsDraft = strconv.Itoa(p.IdleSeconds)
-					a.save()
-					a.note("已保存空闲等待时间")
-				}
-				button(c, kit, "保存秒数", save)
-				if field.Submitted() {
-					save()
+				if field.Changed() || finished {
+					a.saveIdleSeconds(finished)
 				}
 			})
 		}
@@ -179,13 +173,13 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			}
 		}
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			kit.Button(c, uikit.ButtonOptions{Label: "检查更新", Disabled: u.busy || u.installed}).OnClick(func() { a.checkUpdate(true) })
+			glyphButton(c, checkUpdateIcon, "检查更新", false, u.busy || u.installed).Size(32, 32).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				kit.Button(c, uikit.ButtonOptions{Label: "立即重启", Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).OnClick(a.restartAfterUpdate)
+				glyphButton(c, restartIcon, "立即重启", true, a.cancel != nil || a.archiveCancel != nil || a.dragging).Size(32, 32).OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
-				kit.Button(c, uikit.ButtonOptions{Label: "安装更新", Disabled: u.busy}).OnClick(a.installUpdate)
+				glyphButton(c, downloadUpdateIcon, "安装更新", true, u.busy).Size(32, 32).OnClick(a.installUpdate)
 			}
-			button(c, kit, "发布页", func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
+			kit.IconButton(c, "open", "发布页", false, false).OnClick(func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
 		})
 		if d := u.download; d != nil {
 			total, received := d.total.Load(), d.downloaded.Load()
@@ -202,6 +196,33 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			ui.Text(c, u.status).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
 		}
 	})
+	settingsCard(c, kit, "支持与设置", nil, func() {
+		ui.Row(c).FillWidth().Gap(6).Children(func() {
+			glyphButton(c, feedbackIcon, "问题反馈", false, false).Size(32, 32).OnClick(func() {
+				mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/issues/new")
+			})
+			glyphButton(c, undoIcon, "恢复初始设置", false, false).Size(32, 32).OnClick(a.confirmRestoreSettings)
+		})
+	})
+}
+
+func (a *application) saveIdleSeconds(finished bool) {
+	p := &a.state.Preferences
+	seconds, err := strconv.ParseInt(a.idleSecondsDraft, 10, 32)
+	if err != nil || seconds < 1 {
+		if finished {
+			a.idleSecondsDraft = strconv.Itoa(p.idleSeconds())
+			a.note("请输入大于零的整数秒数")
+		}
+		return
+	}
+	if int(seconds) != p.IdleSeconds {
+		p.IdleSeconds = int(seconds)
+		a.save()
+	}
+	if finished {
+		a.idleSecondsDraft = strconv.Itoa(p.IdleSeconds)
+	}
 }
 
 func (a *application) restartAfterUpdate() {

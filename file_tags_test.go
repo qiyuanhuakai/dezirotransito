@@ -138,3 +138,82 @@ func TestTagManagerHeaderAtSmallSizes(t *testing.T) {
 		}
 	}
 }
+
+func TestTagListSelectionAndDragPaths(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	first, middle, last := filepath.Join(dir, "first.txt"), filepath.Join(dir, "middle.txt"), filepath.Join(dir, "last.txt")
+	paths := []string{first, middle, last}
+	if err := a.state.saveTag("", "Release", paths); err != nil {
+		t.Fatal(err)
+	}
+	a.openTagManager(nil)
+	a.selectTag("Release")
+	v := ui.NewTester(a.draw, 396, 480)
+	for _, label := range []string{"添加文件夹…", "删除标签", "拖出整个标签"} {
+		if _, ok := v.Find(label); !ok {
+			t.Fatalf("action %q should be visible directly", label)
+		}
+	}
+	if err := v.Click("first.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ClickWith(ui.Cmd, "last.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.tagDragPaths(paths, true); !slices.Equal(got, []string{first, last}) {
+		t.Fatal("wrong files for the selected drag", got, v.Texts())
+	}
+	if got := a.tagDragPaths(paths, false); !slices.Equal(got, paths) {
+		t.Fatal("wrong files for the whole-tag drag", got)
+	}
+	if err := v.Click("first.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ClickWith(ui.Shift, "last.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.tagDragPaths(paths, true); !slices.Equal(got, paths) {
+		t.Fatal("wrong files for the range", got)
+	}
+	a.metadata[pathKey(middle)] = fileMetadata{missing: true}
+	if got := a.tagDragPaths(paths, false); !slices.Equal(got, []string{first, last}) {
+		t.Fatal("invalid references should not be dragged", got)
+	}
+	if got := a.state.Tags[0].Paths; !slices.Equal(got, paths) || len(a.state.Entries) != 0 {
+		t.Fatal("dragging must not alter the tag or shelf", a.state.Tags, a.state.Entries)
+	}
+}
+
+func TestTagRowsAndGroupStartFileDrags(t *testing.T) {
+	for _, label := range []string{"first.txt", "拖出整个标签"} {
+		t.Run(label, func(t *testing.T) {
+			a := testApp(t)
+			root := t.TempDir()
+			first, second := filepath.Join(root, "first.txt"), filepath.Join(root, "second.txt")
+			if err := a.state.saveTag("", "Release", []string{first, second}); err != nil {
+				t.Fatal(err)
+			}
+			a.openTagManager(nil)
+			a.selectTag("Release")
+			v := ui.NewTester(a.draw, 396, 480)
+			if err := v.Click("first.txt"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.ClickWith(ui.Cmd, "second.txt"); err != nil {
+				t.Fatal(err)
+			}
+			r, ok := v.Find(label)
+			if !ok {
+				t.Fatal(v.Texts())
+			}
+			x, y := r.X+r.W/2, r.Y+r.H/2
+			v.Press(x, y)
+			v.Move(x+24, y)
+			if !a.dragging || a.tagSelected.Len() != 2 {
+				t.Fatalf("%q did not start a file drag with selection intact", label)
+			}
+			v.Release(x+24, y)
+		})
+	}
+}

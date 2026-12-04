@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -93,7 +94,7 @@ func TestManuallyAddShakeAppWithoutOpenWindows(t *testing.T) {
 	}
 }
 
-func TestIdleWaitAcceptsManualSeconds(t *testing.T) {
+func TestIdleWaitAutomaticallySavesValidSeconds(t *testing.T) {
 	a := testApp(t)
 	a.state.Preferences.ReleaseRenderer = true
 	a.settingsTab = "system"
@@ -106,12 +107,12 @@ func TestIdleWaitAcceptsManualSeconds(t *testing.T) {
 		}
 		v.Key(ui.Cmd, ui.KeyA)
 		v.Type(value)
-		if err := v.Click("保存秒数"); err != nil {
-			t.Fatal(err, v.Texts())
-		}
 	}
 	if a.idleSecondsDraft != "300" {
 		t.Fatal("expected 300 seconds on first open")
+	}
+	if _, ok := v.Find("保存秒数"); ok {
+		t.Fatal("unexpected save button")
 	}
 	set("3")
 	if a.state.Preferences.IdleSeconds != 3 {
@@ -120,6 +121,10 @@ func TestIdleWaitAcceptsManualSeconds(t *testing.T) {
 	set("0")
 	if a.state.Preferences.IdleSeconds != 3 {
 		t.Fatal("invalid input replaced the saved value")
+	}
+	v.Key(0, ui.KeyEnter)
+	if a.idleSecondsDraft != "3" {
+		t.Fatal("invalid draft was not restored", a.idleSecondsDraft)
 	}
 }
 
@@ -137,5 +142,38 @@ func TestTransferOptionsHaveRoomAtDefaultWidth(t *testing.T) {
 	}
 	if conflict.Y < engine.Y+engine.H+8 || start.Y < skip.Y+skip.H+8 || start.Y+start.H > 480 {
 		t.Fatalf("transfer groups are crowded or clipped: engine=%+v conflict=%+v skip=%+v start=%+v", engine, conflict, skip, start)
+	}
+}
+
+func TestRestoreSettingsKeepsSavedFilesAndTags(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file.pdf")
+	a.state.add([]string{path})
+	if err := a.state.saveTag("", "Release", []string{path}); err != nil {
+		t.Fatal(err)
+	}
+	job := newTransferJob([]string{path}, dir, "native", "rename")
+	a.state.Transfer = &job
+	a.state.Preferences.IdleSeconds = 60
+	a.state.Preferences.ReleaseRenderer = true
+	a.state.Preferences.Shake = false
+	a.state.Preferences.ShakeBlock = []shakeApp{{ID: "editor", Name: "Editor"}}
+	a.state.Preferences.Mode = "dark"
+
+	a.statePath = filepath.Join(dir, "shelf.json")
+	a.writer = newStateWriter(a.statePath, nil)
+	a.restoreSettings()
+	a.writer.close()
+	loaded, err := loadShelf(a.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(loaded.Preferences, defaultPreferences()) || a.idleSecondsDraft != "300" || !a.shakeOn.Load() {
+		t.Fatal("initial preferences were not restored", loaded.Preferences)
+	}
+	if !reflect.DeepEqual(loaded.Entries, a.state.Entries) || len(loaded.Entries) != 1 ||
+		!reflect.DeepEqual(loaded.Tags, a.state.Tags) || len(loaded.Tags) != 1 || loaded.Transfer == nil {
+		t.Fatal("reset changed the shelf data", loaded)
 	}
 }

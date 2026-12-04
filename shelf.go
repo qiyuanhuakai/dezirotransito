@@ -70,11 +70,15 @@ type undoEntry struct {
 	Index int
 }
 
-func loadShelf(path string) (shelfState, error) {
-	state := shelfState{Preferences: preferences{
+func defaultPreferences() preferences {
+	return preferences{
 		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleSeconds: defaultIdleSeconds, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
 		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "native", Conflict: "rename",
-	}}
+	}
+}
+
+func loadShelf(path string) (shelfState, error) {
+	state := shelfState{Preferences: defaultPreferences()}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return state, nil

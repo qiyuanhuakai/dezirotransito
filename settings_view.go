@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -291,3 +292,69 @@ var interfaceFontChoices = sync.OnceValue(func() []uikit.SelectOption {
 	}
 	return choices
 })
+
+func (a *application) confirmRestoreSettings() {
+	if a.dialogOpen {
+		return
+	}
+	a.dialogOpen = true
+	result, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent: a.window, Type: mygo.MessageQuestion, Title: "恢复初始设置",
+		Message: "要恢复初始设置吗？", Detail: "文件架、文件标签与复制记录会保留。",
+		Buttons: []string{"恢复", "取消"}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0},
+	})
+	a.dialogOpen = false
+	if err != nil {
+		a.note(err.Error())
+		return
+	}
+	if result.Button == 0 {
+		a.restoreSettings()
+	}
+}
+
+func (a *application) restoreSettings() {
+	a.state.Preferences = defaultPreferences()
+	a.idleSecondsDraft = strconv.Itoa(defaultIdleSeconds)
+	a.recording = false
+	a.shakeExpanded, a.shakeAppsExpanded = false, false
+	a.shakeAppInput, a.shakeAppChoice = "", ""
+	a.shakeAvailableApps = nil
+	a.syncShake()
+	a.syncClipboard()
+
+	var issues []string
+	if a.login {
+		if err := mygo.App.SetOpenAtLogin(false); err != nil {
+			a.login = mygo.App.OpenAtLogin()
+			issues = append(issues, "无法关闭登录启动："+err.Error())
+		} else {
+			a.login = false
+		}
+	}
+	if a.explorer {
+		if err := setExplorer(false); err != nil {
+			a.explorer = explorerEnabled()
+			issues = append(issues, "无法关闭资源管理器命令："+err.Error())
+		} else {
+			a.explorer = false
+		}
+	}
+	if a.window != nil {
+		if !a.bindShortcut(a.state.Preferences.Shortcut) {
+			a.state.Preferences.Shortcut = a.shortcut
+			issues = append(issues, a.shortcutIssue)
+		}
+		a.applyMaterial()
+		a.orbExpanded = false
+		a.trackOrb(false)
+		a.placeEdge()
+	}
+	a.save()
+	if len(issues) == 0 {
+		a.note("已恢复初始设置")
+	} else {
+		a.note("已恢复其余设置。" + strings.Join(issues, " · "))
+	}
+	a.invalidateShelf()
+}

@@ -475,28 +475,32 @@ func (a *application) selectRow(i int, mods ui.Modifiers) {
 	if i < 0 || i >= len(a.state.Entries) {
 		return
 	}
-	key := pathKey(a.state.Entries[i].Path)
-	if mods&ui.Shift != 0 && a.anchor >= 0 && a.anchor < len(a.state.Entries) {
-		if mods&ui.Cmd == 0 {
-			a.selected.Clear()
-		}
-		for j := min(i, a.anchor); j <= max(i, a.anchor); j++ {
-			a.selected.Add(pathKey(a.state.Entries[j].Path))
-		}
-	} else {
-		a.anchor = i
-		if mods&ui.Cmd == 0 {
-			a.selected.Clear()
-		}
-		if a.selected.Has(key) {
-			a.selected.Remove(key)
-		} else {
-			a.selected.Add(key)
-		}
-	}
+	selectPathRow(&a.selected, &a.anchor, i, len(a.state.Entries), mods, func(i int) string {
+		return pathKey(a.state.Entries[i].Path)
+	})
 	a.row = i
-	if a.window != nil {
-		a.invalidateShelf()
+	a.invalidateShelf()
+}
+
+func selectPathRow(selection *ui.Selection[string], anchor *int, index, count int, mods ui.Modifiers, keyAt func(int) string) {
+	if mods&ui.Shift != 0 && *anchor >= 0 && *anchor < count {
+		if mods&ui.Cmd == 0 {
+			selection.Clear()
+		}
+		for i := min(index, *anchor); i <= max(index, *anchor); i++ {
+			selection.Add(keyAt(i))
+		}
+		return
+	}
+	*anchor = index
+	key := keyAt(index)
+	if mods&ui.Cmd == 0 {
+		selection.Clear()
+	}
+	if selection.Has(key) {
+		selection.Remove(key)
+	} else {
+		selection.Add(key)
 	}
 }
 
