@@ -3,21 +3,19 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"sync"
 	"time"
 )
 
 type progressKey struct{}
 type copyMeter struct {
-	mu                              sync.Mutex
-	total, completed, active, limit int64
-	written                         int64 // includes discarded partial work for throughput
-	ready                           bool
-	last                            time.Time
-	lastBytes                       int64
-	speed                           float64
+	mu                       sync.Mutex
+	total, completed, active int64
+	written                  int64 // includes discarded partial work for throughput
+	pending                  int
+	last                     time.Time
+	lastBytes                int64
+	speed                    float64
 }
 type byteProgress struct {
 	Total, Done int64
@@ -29,13 +27,28 @@ func meterFrom(ctx context.Context) *copyMeter {
 	m, _ := ctx.Value(progressKey{}).(*copyMeter)
 	return m
 }
-func (m *copyMeter) add(n int64) {
-	if m == nil || n <= 0 {
+
+type itemProgressKey struct{}
+type itemProgress struct {
+	meter      *copyMeter
+	size, done int64
+	enumerated bool
+}
+
+func progressFrom(ctx context.Context) *itemProgress {
+	p, _ := ctx.Value(itemProgressKey{}).(*itemProgress)
+	return p
+}
+func (p *itemProgress) add(n int64) {
+	if p == nil || n <= 0 {
 		return
 	}
+	m := p.meter
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.active += n
+	delta := min(n, p.size-p.done)
+	p.done += delta
+	m.active += delta
 	m.written += n
 }
 func (m *copyMeter) sample(now time.Time) byteProgress {
@@ -48,60 +61,49 @@ func (m *copyMeter) sample(now time.Time) byteProgress {
 		m.speed = float64(m.written-m.lastBytes) / elapsed
 		m.last, m.lastBytes = now, m.written
 	}
-	return byteProgress{m.total, m.completed + min(m.active, m.limit), m.speed, m.ready}
+	return byteProgress{m.total, m.completed + m.active, m.speed, m.pending == 0}
 }
-func (m *copyMeter) prepare(ctx context.Context, items []transferItem) []int64 {
-	sizes := make([]int64, len(items))
-	var total int64
-	for i, item := range items {
-		if ctx.Err() != nil {
-			break
-		}
-		if item.Status == "copied" || item.Status == "skipped" {
-			continue
-		}
-		_ = filepath.WalkDir(item.Source, func(path string, d fs.DirEntry, err error) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err != nil {
-				return err
-			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if !copyable(info, path) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if info.Mode().IsRegular() {
-				sizes[i] += info.Size()
-			}
-			return nil
-		})
-		total += sizes[i]
-	}
-	m.mu.Lock()
-	m.total, m.ready, m.last = total, true, time.Now()
-	m.mu.Unlock()
-	return sizes
-}
-func (m *copyMeter) begin(size int64) { m.mu.Lock(); m.limit, m.active = size, 0; m.mu.Unlock() }
-func (m *copyMeter) finish(status string) {
+
+// Count bytes as the scheduler discovers files. Directory moves that can be
+// renamed never need a size walk.
+func (m *copyMeter) start(items int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	switch status {
-	case "copied":
-		m.completed += m.limit
-	case "skipped":
-		m.total -= m.limit
-	default:
-		m.completed += min(m.active, m.limit)
+	m.pending, m.last = items, time.Now()
+}
+func (p *itemProgress) include(size int64) {
+	if p == nil {
+		return
 	}
-	m.active, m.limit = 0, 0
+	m := p.meter
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p.size += size
+	m.total += size
+}
+func (p *itemProgress) endEnumeration() {
+	if p == nil {
+		return
+	}
+	m := p.meter
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !p.enumerated {
+		m.pending--
+		p.enumerated = true
+	}
+}
+func (p *itemProgress) finish(status string) {
+	m := p.meter
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.active -= p.done
+	switch status {
+	case "copied", "moved", "retained":
+		m.completed += p.size
+	case "skipped":
+		m.total -= p.size
+	}
 }
 func byteLabel(n float64) string {
 	for _, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB"} {

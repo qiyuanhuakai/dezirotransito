@@ -12,6 +12,12 @@ var errWindowsCopy = errors.New("增强复制仅在 Windows 上可用")
 
 func copyable(_ os.FileInfo, _ string) bool { return false }
 
-func copyToStage(context.Context, string, string, bool, string) error { return errWindowsCopy }
+func copyNativeFile(context.Context, string, string, bool) error { return errWindowsCopy }
 
 func publishCopy(string, string) error { return errWindowsCopy }
+
+func crossDevice(error) bool                      { return false }
+func sourceIdentity(string) (fileIdentity, error) { return fileIdentity{}, errWindowsCopy }
+func (*transferBatch) cleanMovedTree(context.Context, string, string, map[string]fileIdentity) error {
+	return errWindowsCopy
+}

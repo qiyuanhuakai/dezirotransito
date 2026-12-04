@@ -74,7 +74,7 @@ type undoEntry struct {
 func defaultPreferences() preferences {
 	return preferences{
 		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleSeconds: defaultIdleSeconds, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
-		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "native", Conflict: "rename",
+		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "parallel", Conflict: "rename",
 	}
 }
 
@@ -103,6 +103,21 @@ func loadShelf(path string) (shelfState, error) {
 	}
 	loaded.Preferences.IdleMinutes = 0
 	loaded.Preferences.IdleSeconds = loaded.Preferences.idleSeconds()
+	if loaded.Preferences.Engine != "native" {
+		loaded.Preferences.Engine = "parallel"
+	}
+	if loaded.Transfer != nil && loaded.Transfer.Engine != "native" {
+		loaded.Transfer.Engine = "parallel"
+	}
+	if job := loaded.Transfer; job != nil && job.Move && job.Active {
+		for i := range job.Items {
+			item := &job.Items[i]
+			if !item.finished() {
+				item.Status, item.Detail = "interrupted", "移动意外中断，请核对源和目标后重新选择需要移动的项目"
+			}
+		}
+		job.Active = false
+	}
 	loaded.normalizeTags()
 	seen := make(map[string]bool, len(loaded.Entries))
 	loaded.Entries = slices.DeleteFunc(loaded.Entries, func(entry shelfEntry) bool {

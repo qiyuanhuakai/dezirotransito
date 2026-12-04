@@ -146,7 +146,7 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string) {
 	case "settings":
 		title = "设置"
 	case "transfer":
-		title = "增强复制"
+		title = "文件传输"
 	case "preview":
 		title = "预览"
 	case "tags":
@@ -263,7 +263,7 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, mini bool) {
 			}
 		})
 		if runtime.GOOS == "windows" {
-			glyphButton(c, copyToIcon, "增强复制到文件夹", a.cancel != nil, len(a.state.Entries) == 0 && a.cancel == nil).OnClick(func() {
+			glyphButton(c, copyToIcon, "复制或移动到文件夹", a.cancel != nil, len(a.state.Entries) == 0 && a.cancel == nil).OnClick(func() {
 				keys := a.selectedKeys()
 				if len(keys) == 0 {
 					keys = nil
@@ -407,7 +407,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 		if metadata.missing && !metadata.directory && m.Item("重新定位文件夹…").Chosen() {
 			a.relocate(entry, true)
 		}
-		if runtime.GOOS == "windows" && m.Item("复制到…").Disabled(metadata.missing).Chosen() {
+		if runtime.GOOS == "windows" && m.Item("复制或移动到…").Disabled(metadata.missing).Chosen() {
 			a.prepareTransfer(a.rowPaths(key))
 		}
 		m.Separator()

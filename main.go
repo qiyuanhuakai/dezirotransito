@@ -995,7 +995,7 @@ func (a *application) prepareTransfer(paths []string) {
 	a.invalidateShelf()
 }
 
-func (a *application) startTransfer(retry bool) {
+func (a *application) startTransfer(retry bool, move bool) {
 	if a.cancel != nil {
 		return
 	}
@@ -1008,6 +1008,7 @@ func (a *application) startTransfer(retry bool) {
 		}
 		p := a.state.Preferences
 		job = newTransferJob(a.transferPaths, a.destination, p.Engine, p.Conflict)
+		job.Move = move
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	meter := &copyMeter{}
@@ -1030,6 +1031,7 @@ func (a *application) startTransfer(retry bool) {
 			}
 		}
 	}()
+	job.Active = true
 	a.state.Transfer = job.snapshot()
 	a.save()
 	a.note("")
@@ -1037,6 +1039,7 @@ func (a *application) startTransfer(retry bool) {
 		defer cancel()
 		job.run(ctx, func(snapshot *transferJob) {
 			mygo.RunOnMain(func() {
+				a.applyMovedPaths(a.state.Transfer, snapshot)
 				a.state.Transfer = snapshot
 				a.save()
 				a.invalidateShelf()
@@ -1047,7 +1050,7 @@ func (a *application) startTransfer(retry bool) {
 			a.meter = nil
 			a.transferPaths = nil
 			done, skipped, remaining := a.state.Transfer.counts()
-			a.note(fmt.Sprintf("复制完成 %d · 跳过 %d · 待处理 %d", done, skipped, remaining))
+			a.note(fmt.Sprintf("传输完成 %d · 跳过 %d · 待处理 %d", done, skipped, remaining))
 			if a.pending && a.archiveCancel == nil {
 				mygo.App.Quit()
 			}

@@ -9,10 +9,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 type transferJob struct {
+	PeakWorkers int            `json:"peakWorkers,omitempty"`
+	Active      bool           `json:"active,omitempty"`
+	Move        bool           `json:"move,omitempty"`
 	BytesTotal  int64          `json:"bytesTotal,omitempty"`
 	BytesDone   int64          `json:"bytesDone,omitempty"`
 	Measured    bool           `json:"measured,omitempty"`
@@ -45,7 +49,7 @@ func (j transferJob) snapshot() *transferJob {
 func (j transferJob) counts() (completed, skipped, attention int) {
 	for _, item := range j.Items {
 		switch item.Status {
-		case "copied":
+		case "copied", "moved":
 			completed++
 		case "skipped":
 			skipped++
@@ -56,52 +60,144 @@ func (j transferJob) counts() (completed, skipped, attention int) {
 	return
 }
 
+func (i transferItem) finished() bool {
+	switch i.Status {
+	case "copied", "moved", "skipped", "retained", "interrupted":
+		return true
+	}
+	return false
+}
+func (j transferJob) retryable() bool {
+	return slices.ContainsFunc(j.Items, func(i transferItem) bool { return !i.finished() })
+}
+
 func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
-	var lastUpdate time.Time
-	report := func() {
-		if time.Since(lastUpdate) >= 150*time.Millisecond {
-			update(j.snapshot())
-			lastUpdate = time.Now()
-		}
-	}
 	meter := meterFrom(ctx)
-	var sizes []int64
-	if meter != nil {
-		sizes = meter.prepare(ctx, j.Items)
+	parent, err := canonicalDirectory(j.Destination)
+	if err != nil {
+		for n := range j.Items {
+			if !j.Items[n].finished() {
+				j.Items[n].Status, j.Items[n].Detail = "failed", err.Error()
+			}
+		}
+		j.Active = false
+		update(j.snapshot())
+		return
 	}
-	for index := range j.Items {
-		item := &j.Items[index]
-		if item.Status == "copied" || item.Status == "skipped" {
+	batch := newTransferBatch(parent, j.Engine)
+	defer batch.close()
+	// Keep identical target names in input order, even with the skip policy.
+	var groups [][]int
+	names := map[string]int{}
+	selected := map[string]bool{}
+	for _, i := range j.Items {
+		selected[pathKey(i.Source)] = true
+	}
+	seen := make(map[string]bool)
+	for n, i := range j.Items {
+		if i.finished() {
 			continue
 		}
-		if ctx.Err() != nil {
-			break
+		key := pathKey(i.Source)
+		if j.Move && seen[key] {
+			j.Items[n].Status, j.Items[n].Detail = "skipped", "重复选择"
+			continue
 		}
-		item.Status, item.Detail = "copying", ""
-		report()
-		if meter != nil {
-			meter.begin(sizes[index])
+		seen[key] = true
+		if j.Move && hasSelectedParent(i.Source, selected) {
+			j.Items[n].Status, j.Items[n].Detail = "skipped", "已选择其父目录"
+			continue
 		}
-		dest, skipped, err := copyEntry(ctx, item.Source, j.Destination, j.Engine, j.Conflict)
-		item.Destination = dest
-		switch {
-		case errors.Is(err, context.Canceled):
-			item.Status, item.Detail = "canceled", "复制已取消"
-		case err != nil:
-			item.Status, item.Detail = "failed", err.Error()
-		case skipped:
-			item.Status, item.Detail = "skipped", "目标已有同名项目"
-		default:
-			item.Status = "copied"
+		name := pathKey(filepath.Base(i.Source))
+		g, ok := names[name]
+		if !ok {
+			g = len(groups)
+			names[name] = g
+			groups = append(groups, nil)
 		}
-		if meter != nil {
-			meter.finish(item.Status)
-			p := meter.sample(time.Now())
-			j.BytesTotal, j.BytesDone, j.Measured = p.Total, p.Done, true
-		}
-		report()
+		groups[g] = append(groups[g], n)
 	}
-	update(j.snapshot())
+	if meter != nil {
+		count := 0
+		for _, group := range groups {
+			count += len(group)
+		}
+		meter.start(count)
+	}
+	tasks := make(chan []int)
+	type event struct {
+		index int
+		item  transferItem
+	}
+	events := make(chan event)
+	// Workers only read this snapshot. The coordinator owns all visible job state.
+	input := slices.Clone(j.Items)
+	var workers sync.WaitGroup
+	for range min(len(groups), batch.roots) {
+		workers.Go(func() {
+			for group := range tasks {
+				for _, n := range group {
+					if ctx.Err() != nil {
+						return
+					}
+					item := input[n]
+					item.Status, item.Detail = "copying", ""
+					events <- event{n, item}
+					itemCtx := ctx
+					var progress *itemProgress
+					if meter != nil {
+						progress = &itemProgress{meter: meter}
+						itemCtx = context.WithValue(ctx, itemProgressKey{}, progress)
+					}
+					item = batch.transfer(itemCtx, item, n, j.Conflict, j.Move)
+					if progress != nil {
+						progress.endEnumeration()
+						progress.finish(item.Status)
+					}
+					events <- event{n, item}
+				}
+			}
+		})
+	}
+	go func() {
+		defer close(tasks)
+		for _, group := range groups {
+			select {
+			case tasks <- group:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go func() { workers.Wait(); close(events) }()
+	report := func() {
+		j.PeakWorkers = batch.peakWorkers()
+		if meter != nil {
+			p := meter.sample(time.Now())
+			j.BytesTotal, j.BytesDone, j.Measured = p.Total, p.Done, p.Ready
+		}
+		update(j.snapshot())
+	}
+	var last time.Time
+	for e := range events {
+		j.Items[e.index] = e.item
+		if time.Since(last) >= 150*time.Millisecond {
+			report()
+			last = time.Now()
+		}
+	}
+	j.Active = false
+	report()
+}
+
+func hasSelectedParent(path string, selected map[string]bool) bool {
+	for p := filepath.Dir(path); p != path; p = filepath.Dir(p) {
+		if selected[pathKey(p)] {
+			return true
+		}
+		path = p
+	}
+	return false
 }
 
 func canonicalDirectory(path string) (string, error) {
@@ -120,63 +216,6 @@ func canonicalDirectory(path string) (string, error) {
 		return "", fmt.Errorf("目标需要是目录")
 	}
 	return canonical, nil
-}
-
-func copyEntry(ctx context.Context, source, directory, engine, conflict string) (string, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	parent, err := canonicalDirectory(directory)
-	if err != nil {
-		return "", false, err
-	}
-	info, err := os.Lstat(source)
-	if err != nil {
-		return "", false, err
-	}
-	if !copyable(info, source) {
-		return "", false, fmt.Errorf("不支持复制此链接或特殊文件：%s", source)
-	}
-	if info.IsDir() {
-		realSource, err := filepath.EvalSymlinks(source)
-		if err != nil {
-			return "", false, err
-		}
-		rel, err := filepath.Rel(pathKey(realSource), pathKey(parent))
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "", false, fmt.Errorf("目标位于源目录内")
-		}
-	}
-	name := filepath.Base(source)
-	dest, skipped, err := collisionPath(parent, name, info.IsDir(), conflict)
-	if err != nil || skipped {
-		return dest, skipped, err
-	}
-	stage, err := os.MkdirTemp(parent, ".dezirotransito-*")
-	if err != nil {
-		return "", false, err
-	}
-	defer os.RemoveAll(stage)
-	temp := filepath.Join(stage, name)
-	if err := copyToStage(ctx, source, temp, info.IsDir(), engine); err != nil {
-		return "", false, err
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", false, err
-		}
-		err := publishCopy(temp, dest)
-		if err == nil {
-			return dest, false, nil
-		}
-		if _, existsErr := os.Lstat(dest); existsErr != nil {
-			return "", false, err
-		}
-		dest, skipped, err = collisionPath(parent, name, info.IsDir(), conflict)
-		if err != nil || skipped {
-			return dest, skipped, err
-		}
-	}
 }
 
 func collisionPath(parent, name string, directory bool, conflict string) (string, bool, error) {
