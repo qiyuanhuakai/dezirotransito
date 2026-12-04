@@ -15,16 +15,20 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 	ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(0, 4, 0, 0).Gap(12).Children(func() {
 			if !running {
-				kit.SettingsSectionCard(c, "复制任务", nil, func() {
+				settingsCard(c, kit, "复制任务", nil, func() {
 					a.drawDestination(c, kit)
-					kit.SettingsLabel(c, "复制引擎")
-					kit.SettingsChoices(c, "复制引擎", p.Engine, []uikit.SelectOption{
-						{Value: "native", Label: "CopyFile2"}, {Value: "robocopy", Label: "Robocopy"},
-					}, true, false, func(value string) { p.Engine = value; a.save() })
-					kit.SettingsLabel(c, "遇到同名项目")
-					kit.SettingsChoices(c, "遇到同名项目", p.Conflict, []uikit.SelectOption{
-						{Value: "rename", Label: "保留两者"}, {Value: "skip", Label: "跳过"},
-					}, true, false, func(value string) { p.Conflict = value; a.save() })
+					settingsGroup(c, func() {
+						kit.SettingsLabel(c, "复制引擎")
+						kit.SettingsChoices(c, "复制引擎", p.Engine, []uikit.SelectOption{
+							{Value: "native", Label: "CopyFile2"}, {Value: "robocopy", Label: "Robocopy"},
+						}, true, false, func(value string) { p.Engine = value; a.save() })
+					})
+					settingsGroup(c, func() {
+						kit.SettingsLabel(c, "遇到同名项目")
+						kit.SettingsChoices(c, "遇到同名项目", p.Conflict, []uikit.SelectOption{
+							{Value: "rename", Label: "保留两者"}, {Value: "skip", Label: "跳过"},
+						}, true, false, func(value string) { p.Conflict = value; a.save() })
+					})
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, fmt.Sprintf("已选 %d 项", len(a.transferPaths))).Grow(1).FontSize(12).TextColor(c.Theme().TextMuted)
 						kit.Button(c, uikit.ButtonOptions{Label: "开始复制", Primary: true,

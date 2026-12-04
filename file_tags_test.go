@@ -93,7 +93,6 @@ func TestTagManagementThroughFileMenu(t *testing.T) {
 	}
 	click("返回文件架")
 	a.remove(nil)
-	click("文件架操作")
 	click("标签管理")
 	click("选择标签")
 	click("Deliver · 1 项")
@@ -122,5 +121,20 @@ func TestCompactListStillSelectsFiles(t *testing.T) {
 	}
 	if err := v.Click("内容"); err != nil || !v.HasText(dir) {
 		t.Fatal(err, v.Texts())
+	}
+}
+
+func TestTagManagerHeaderAtSmallSizes(t *testing.T) {
+	for _, size := range [][2]int{{miniWidth, miniHeight}, {258, shelfHeight}, {shelfWidth, shelfHeight}} {
+		a := testApp(t)
+		v := ui.NewTester(a.draw, size[0], size[1])
+		tag, ok := v.Find("标签管理")
+		settings, found := v.Find("设置")
+		if !ok || !found || tag.X+tag.W > settings.X || settings.X+settings.W > float32(size[0]) {
+			t.Fatalf("header actions overlap at %v: tag=%+v settings=%+v", size, tag, settings)
+		}
+		if err := v.Click("标签管理"); err != nil || a.view != "tags" {
+			t.Fatal(size, err, a.view)
+		}
 	}
 }

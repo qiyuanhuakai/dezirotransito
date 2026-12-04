@@ -96,9 +96,18 @@ func button(c *ui.Context, kit uikit.Kit, label string, fn func()) ui.Element {
 }
 
 func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
+	width, _ := c.Size()
+	narrowShelf := a.view == "" && width < 300
+	action := func(icon, label string, active bool) ui.Element {
+		button := kit.IconButton(c, icon, label, active, false)
+		if narrowShelf {
+			button.Size(28, 28).Padding(0).Center()
+		}
+		return button
+	}
 	ui.Row(c).FillWidth().Height(34).AlignItems(ui.Center).Gap(3).Children(func() {
 		if a.view != "" {
-			kit.IconButton(c, "back", "返回文件架", false, false).OnClick(a.closeDetail)
+			action("back", "返回文件架", false).OnClick(a.closeDetail)
 		}
 		ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(7).DragWindow().Children(func() {
 			title := "文件架"
@@ -112,18 +121,18 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 			case "tags":
 				title = "标签管理"
 			}
-			if w, _ := c.Size(); a.icon != nil && w >= 278 {
+			if a.icon != nil && !narrowShelf {
 				ui.Image(c, a.icon).Size(24, 24).PassThrough()
 			}
-			ui.Text(c, title).FontSize(16).FontWeight(650).PassThrough()
+			ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(16).FontWeight(650).PassThrough()
 			if a.view == "" {
-				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(11).FontWeight(600).
+				ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).FontSize(11).FontWeight(600).
 					Padding(2, 6).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted).PassThrough()
 			}
 		})
 		if a.view == "" {
 			p := &a.state.Preferences
-			kit.IconButton(c, "list", "排列方式", false, false).PopoverMenuButton(func(m *ui.Menu) {
+			action("list", "排列方式", false).PopoverMenuButton(func(m *ui.Menu) {
 				for _, mode := range layouts {
 					if m.Item(mode.label).Checked(p.Layout == mode.id || p.Layout == "" && mode.id == "list").Chosen() {
 						p.Layout = mode.id
@@ -131,10 +140,11 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 					}
 				}
 			})
-			kit.IconButton(c, "pin", "保持展开", p.Pinned, false).OnClick(a.togglePin)
-			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
+			action("pin", "保持展开", p.Pinned).OnClick(a.togglePin)
+			action("tag", "标签管理", false).OnClick(func() { a.openTagManager(nil) })
+			action("settings", "设置", false).OnClick(a.openSettings)
 		}
-		kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
+		action("hide", "收起文件架", false).OnClick(a.hide)
 	})
 }
 
@@ -256,9 +266,6 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, mini bool) {
 				a.selectAll()
 			}
 			a.selectionMenu(m, a.selectedKeys(), true)
-			if m.Item("标签管理").Chosen() {
-				a.openTagManager(nil)
-			}
 			if m.Item("移除所选").Disabled(a.selected.Len() == 0).Chosen() {
 				a.remove(a.selectedKeys())
 			}

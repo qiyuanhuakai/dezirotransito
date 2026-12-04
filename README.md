@@ -6,6 +6,17 @@ dezirotransito 是 Windows、macOS 和 Linux 上的原生文件中转站。拖�
 
 [下载 GitHub Releases](https://github.com/qiyuanhuakai/dezirotransito/releases)
 
+## 界面截图
+
+设置截图打开「外观」页，液态玻璃使用示例背景。
+
+| 主题 | 主界面 | 设置界面 |
+| --- | --- | --- |
+| 平白 · 浅色 | <a href="docs/screenshots/flatwhite-light-shelf.png"><img src="docs/screenshots/flatwhite-light-shelf.png" alt="平白 · 浅色 · 主界面" width="300"></a> | <a href="docs/screenshots/flatwhite-light-settings.png"><img src="docs/screenshots/flatwhite-light-settings.png" alt="平白 · 浅色 · 外观设置" width="320"></a> |
+| 平白 · 深色 | <a href="docs/screenshots/flatwhite-dark-shelf.png"><img src="docs/screenshots/flatwhite-dark-shelf.png" alt="平白 · 深色 · 主界面" width="300"></a> | <a href="docs/screenshots/flatwhite-dark-settings.png"><img src="docs/screenshots/flatwhite-dark-settings.png" alt="平白 · 深色 · 外观设置" width="320"></a> |
+| 液态玻璃 · 浅色 | <a href="docs/screenshots/liquid-glass-light-shelf.png"><img src="docs/screenshots/liquid-glass-light-shelf.png" alt="液态玻璃 · 浅色 · 主界面" width="300"></a> | <a href="docs/screenshots/liquid-glass-light-settings.png"><img src="docs/screenshots/liquid-glass-light-settings.png" alt="液态玻璃 · 浅色 · 外观设置" width="320"></a> |
+| 液态玻璃 · 深色 | <a href="docs/screenshots/liquid-glass-dark-shelf.png"><img src="docs/screenshots/liquid-glass-dark-shelf.png" alt="液态玻璃 · 深色 · 主界面" width="300"></a> | <a href="docs/screenshots/liquid-glass-dark-settings.png"><img src="docs/screenshots/liquid-glass-dark-settings.png" alt="液态玻璃 · 深色 · 外观设置" width="320"></a> |
+
 ## 文件架
 
 - 按住主鼠标键来回摇晃，在光标附近唤出。「设置 → 唤出 → 摇晃参数」可调节单程距离、折返次数、识别时限和触发后冷却。Windows、macOS 和 Linux X11 可从当前桌面窗口、应用文件或手动输入添加应用，配置摇晃唤出的白名单或黑名单。Linux X11 可输入实际可执行文件的路径或命令，macOS 支持 Bundle ID。也可以把文件拖到贴边浮球，或按默认的 `Ctrl+Shift+Space`（macOS 为 `⌘⇧Space`）。
@@ -15,7 +26,8 @@ dezirotransito 是 Windows、macOS 和 Linux 上的原生文件中转站。拖�
 - 文件架记录路径引用。移除、清空或成功拖出后自动移除仅改变文件架记录。取消拖出会保留项目。成功拖出默认保留项目并收起窗口。关闭「保持展开」后，文件架失去焦点时自动收起。
 - 文件架可拖动边框缩放。迷你模式保留数量和操作图标，隐藏文件列表与详情。仍可拖入文件、按住「拖出全部」图标送出整架，点击展开或双击数量恢复。标题栏的排列按钮可切换内容、单行列表、大／中／小图标、按拖入批次堆叠的文件架。点击堆叠可展开其中的项目。
 - 文件行和图标可用默认应用打开。右键菜单可删除整个批次，撤销可恢复文件架引用。文件架操作菜单支持复制所选文件路径（每行一个）和将所选项目保存为 ZIP。也可直接将压缩包加入文件架，生成的文件保存在应用配置目录的 archives 子目录。贴边浮球闲置时只露出窄边，停留时展开。设置里的滑杆可以沿当前边缘调整位置，示意图同步显示。
-- 在文件或所选文件的菜单中选择「给所选文件打标签」，可把它们加入新建或现有标签。在「文件架操作 → 标签管理」可改名、添加或移除文件、删除标签，以及把整组重新加入文件架。同一文件可以归入多个标签，标签跨重启保留。\n- 左击托盘可切换显示或隐藏，右击打开菜单。Linux 托盘激活手势由桌面面板决定。重复启动会唤出已有实例。登录启动可在设置中开启。
+- 在文件或所选文件的菜单中选择「给所选文件打标签」，可把它们加入新建或现有标签。点击文件架右上角的标签图标，便可改名、增删组内文件、删除标签，或把整组重新加入文件架。同一文件可以归入多个标签，标签跨重启保留。
+- 左击托盘可切换显示或隐藏，右击打开菜单。Linux 托盘激活手势由桌面面板决定。重复启动会唤出已有实例。登录启动可在设置中开启。
 
 界面采用 MyGo Native 和 deziro-ui，提供平白（FlatWhite）、液态玻璃两种材质，均可选择浅色、深色或跟随系统。平白使用预设的不透明底色。液态玻璃可在设置中调整底色不透明度，Windows 和 macOS 可另行开启磨砂背景。弹出菜单保留独立底色。「外观 → 字体」可搜索本机字体，选择「跟随主题」恢复默认。 [MyGo](https://github.com/egoist/mygo) · [deziro-ui](https://github.com/qiyuanhuakai/deziro-ui)
 

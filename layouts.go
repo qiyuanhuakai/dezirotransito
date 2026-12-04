@@ -214,6 +214,7 @@ func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {
 				a.expandShelf()
 			}
 			kit.IconButton(c, "list", "展开文件架", false, false).OnClick(a.expandShelf)
+			kit.IconButton(c, "tag", "标签管理", false, false).OnClick(func() { a.openTagManager(nil) })
 			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
 			kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
 		})

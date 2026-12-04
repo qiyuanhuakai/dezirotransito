@@ -10,6 +10,8 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
+var addTagFileIcon = fileGlyph("M5 3 H13 L19 9 V21 H5 Z M13 3 V9 H19 M9 14 H15 M12 11 V17")
+
 func (a *application) openTagManager(paths []string) {
 	a.tagPending = paths
 	a.tagNameDraft = ""
@@ -55,7 +57,7 @@ func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
 					a.selectTag(choice)
 				}
 			}
-			button(c, kit, "新建标签", func() { a.selectTag("") })
+			kit.IconButton(c, "add", "新建标签", false, false).OnClick(func() { a.selectTag("") })
 		})
 		if count := len(a.tagPending); count > 0 {
 			ui.Text(c, fmt.Sprintf("待添加 %d 项。可选择现有标签或新建。", count)).Wrap().TextColor(c.Theme().TextMuted)
@@ -66,7 +68,7 @@ func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
 			if a.tagActive != "" {
 				label = "保存标签"
 			}
-			button(c, kit, label, a.commitTag)
+			kit.IconButton(c, "done", label, true, false).OnClick(a.commitTag)
 			if field.Submitted() {
 				a.commitTag()
 			}
@@ -77,8 +79,8 @@ func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
 		}
 		tag := a.state.Tags[index]
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			kit.Button(c, uikit.ButtonOptions{Label: "加入文件架", Disabled: len(tag.Paths) == 0}).OnClick(func() { a.add(tag.Paths) })
-			button(c, kit, "添加文件…", func() { a.addTagFiles(tag.Name, false) })
+			glyphButton(c, inboxIcon, "加入文件架", false, len(tag.Paths) == 0).Size(32, 32).OnClick(func() { a.add(tag.Paths) })
+			glyphButton(c, addTagFileIcon, "添加文件…", false, false).Size(32, 32).OnClick(func() { a.addTagFiles(tag.Name, false) })
 			more := kit.IconButton(c, "more", "标签操作", false, false)
 			more.PopoverMenuButton(func(m *ui.Menu) {
 				if m.Item("添加文件夹…").Chosen() {
