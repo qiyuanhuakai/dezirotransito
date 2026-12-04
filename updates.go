@@ -150,7 +150,7 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			})
 		}
 		if runtime.GOOS == "windows" {
-			if kit.SettingsToggleField(c, &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "减少驻留物理内存。再次访问被裁切的页时会产生缺页。", false) {
+			if kit.SettingsToggleField(c, &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "窗口隐藏 5 秒后执行一次。再次访问被裁切的页时会产生缺页。", false) {
 				a.save()
 			}
 			if kit.SettingsToggleField(c, &p.WindowsSoftwareRenderer, "使用软件渲染", "", "减少 GPU 渲染相关内存。重新启动应用后生效。", false) {

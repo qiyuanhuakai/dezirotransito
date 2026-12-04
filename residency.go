@@ -49,19 +49,29 @@ func (a *application) stopIdle() {
 		a.idleTimer.Stop()
 		a.idleTimer = nil
 	}
+	if a.idleTrimTimer != nil {
+		a.idleTrimTimer.Stop()
+		a.idleTrimTimer = nil
+	}
 }
 
 func (a *application) scheduleIdle() {
 	a.stopIdle()
 	epoch := a.idleEpoch
-	schedule := func(after time.Duration, run func()) {
-		a.idleTimer = time.AfterFunc(after, func() {
+	whileHidden := func(run func()) func() {
+		return func() {
 			mygo.RunOnMain(func() {
 				if epoch == a.idleEpoch && !a.shelfVisible() {
 					run()
 				}
 			})
-		})
+		}
+	}
+	schedule := func(after time.Duration, run func()) {
+		a.idleTimer = time.AfterFunc(after, whileHidden(run))
+	}
+	if a.state.Preferences.TrimWindowsWorkingSet {
+		a.idleTrimTimer = time.AfterFunc(5*time.Second, whileHidden(trimIdleWorkingSet))
 	}
 	release := a.state.Preferences.ReleaseRenderer
 	delay := time.Duration(a.state.Preferences.idleSeconds()) * time.Second
@@ -70,9 +80,10 @@ func (a *application) scheduleIdle() {
 	if release {
 		first = min(first, delay)
 	}
-	destroyShelf := func() {
+	var destroyShelf func()
+	destroyShelf = func() {
 		if a.dragging {
-			a.scheduleIdle()
+			schedule(delay, destroyShelf)
 			return
 		}
 		if w := a.window; w != nil {
@@ -81,7 +92,7 @@ func (a *application) scheduleIdle() {
 			a.window = nil
 			w.Destroy()
 		}
-		a.releaseIdleMemory(true)
+		go debug.FreeOSMemory()
 	}
 	schedule(first, func() {
 		for key := range a.metadata {
@@ -98,26 +109,12 @@ func (a *application) scheduleIdle() {
 		}
 		switch {
 		case !release:
-			a.releaseIdleMemory(true)
+			go debug.FreeOSMemory()
 		case first == delay:
 			destroyShelf()
 		default:
-			a.releaseIdleMemory(false)
+			go debug.FreeOSMemory()
 			schedule(time.Until(deadline), destroyShelf)
 		}
 	})
-}
-
-func (a *application) releaseIdleMemory(final bool) {
-	trim := final && a.state.Preferences.TrimWindowsWorkingSet
-	go func() {
-		debug.FreeOSMemory()
-		if trim {
-			mygo.RunOnMain(func() {
-				if !a.shelfVisible() {
-					trimIdleWorkingSet()
-				}
-			})
-		}
-	}()
 }

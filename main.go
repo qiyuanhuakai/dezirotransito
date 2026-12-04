@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.0-rc3"
+var version = "0.3.0-rc4"
 
 const (
 	appName                 = "dezirotransito"
@@ -40,6 +40,7 @@ var fileDrop = transfer.DropOptions{
 type application struct {
 	stopClipboard func()
 	idleTimer     *time.Timer
+	idleTrimTimer *time.Timer
 	idleEpoch     uint64
 	probeTimer    *time.Timer
 	blurTimer     *time.Timer

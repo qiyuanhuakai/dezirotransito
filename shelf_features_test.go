@@ -204,12 +204,44 @@ func TestSystemFooterKeepsVersionAndActionsOnOneRow(t *testing.T) {
 	}
 }
 
-func TestShelfHeaderShowsDeziroTransito(t *testing.T) {
-	a := testApp(t)
-	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
-	title, hasTitle := v.Find("DeziroTransito")
-	layout, hasLayout := v.Find("排列方式")
-	if !hasTitle || !hasLayout || title.X+title.W > layout.X {
-		t.Fatalf("brand title is missing or overlaps header controls: title=%+v layout=%+v", title, layout)
+func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		a := testApp(t)
+		a.state.Preferences.Material = material
+		v := ui.NewTester(a.draw, 420, shelfHeight)
+		for _, test := range []struct {
+			width int
+			title string
+		}{
+			{420, "DeziroTransito"},
+			{shelfWidth, "DT"},
+			{258, ""},
+			{miniWidth, ""},
+			{shelfWidth, "DT"},
+		} {
+			v.SetSize(test.width, shelfHeight)
+			if test.title == "" {
+				if !v.HasText("展开文件架") || !v.HasText("拖出全部") || v.HasText("排列方式") {
+					t.Fatalf("%s at %d: expected mini shelf, got %v", material, test.width, v.Texts())
+				}
+				for _, label := range []string{"展开文件架", "标签管理", "设置", "收起文件架"} {
+					button, ok := v.Find(label)
+					if !ok || button.W != 32 || button.H != 32 {
+						t.Fatalf("%s at %d: %q has unexpected bounds %+v", material, test.width, label, button)
+					}
+				}
+				continue
+			}
+			title, ok := v.Find(test.title)
+			if !ok || title.X < shelfPadding+headerIconSize || v.HasText("展开文件架") {
+				t.Fatalf("%s at %d: expected %q with app icon, got %+v (%v)", material, test.width, test.title, title, v.Texts())
+			}
+			for _, label := range []string{"排列方式", "保持展开", "标签管理", "设置", "收起文件架"} {
+				button, ok := v.Find(label)
+				if !ok || button.W != 32 || button.H != 32 || button.X < title.X+title.W || button.X+button.W > float32(test.width) {
+					t.Fatalf("%s at %d: %q has unexpected bounds %+v", material, test.width, label, button)
+				}
+			}
+		}
 	}
 }

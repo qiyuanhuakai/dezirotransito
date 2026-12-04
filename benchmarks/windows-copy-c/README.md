@@ -18,12 +18,6 @@ Windows 11，本机 C: 上的 NTFS 同卷复制，MinGW GCC 15.1 `-O3`。源是�
 
 512 MiB 初次 IOCP 测试中，16 MiB × 8 的含刷新中位耗时比 CopyFile2 低约 25%。复测整体耗时波动明显，16 MiB × 4 在复测领先，64 MiB 下与 16 MiB × 2 仅相差 0.08 ms。16 MiB × 4 使用最多 64 MiB 数据缓冲。这组结果适合作为进一步测量的基线。以 API 返回作为终点时，CopyFile2 在两次 512 MiB 测试和 64 MiB 测试里都最快。
 
-`copy.c` 是普通文件的数据复制基准。无缓冲候选使用页对齐缓冲区，测试文件长度是 4 KiB 的整数倍。测量覆盖本机同卷、源文件预读的场景。扩展属性、备用数据流、非对齐文件和 USB／SMB 等目标在本轮测量之外。 [Windows 文件缓冲](https://learn.microsoft.com/en-us/windows/win32/fileio/file-buffering) · [CopyFile2](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-copyfile2) · [重叠 I/O](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-and-overlapped-input-and-output)
+这组基准比较普通文件的数据复制。无缓冲候选使用页对齐缓冲区，测试文件长度是 4 KiB 的整数倍。测量覆盖本机同卷、源文件预读的场景。扩展属性、备用数据流、非对齐文件和 USB／SMB 等目标在本轮测量之外。 [Windows 文件缓冲](https://learn.microsoft.com/en-us/windows/win32/fileio/file-buffering) · [CopyFile2](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-copyfile2) · [重叠 I/O](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-and-overlapped-input-and-output)
 
-```powershell
-gcc -O3 -Wall -Wextra -municode benchmarks/windows-copy-c/copy.c -o dist/copy-bench.exe
-python benchmarks/windows-copy-c/run.py dist/copy-bench.exe
-python benchmarks/windows-copy-c/run.py dist/copy-bench.exe copyfile2 copyfile2-direct direct16 port4 port4-direct port16-direct-q2 port16-direct-q4 port16-direct-q8 port32-direct
-python benchmarks/windows-copy-c/run.py --size-mib 64 dist/copy-bench.exe copyfile2 copyfile2-direct c1m direct16 port16-direct-q2 port16-direct-q4 port16-direct-q8
-python benchmarks/windows-copy-c/run.py dist/copy-bench.exe copyfile2 direct16 port16-direct-q2 port16-direct-q4 port16-direct-q8
-```
+复现实验所用的 C 基准程序和 Python 驱动见 [v0.2.5 的源码与命令](https://github.com/qiyuanhuakai/dezirotransito/tree/v0.2.5/benchmarks/windows-copy-c)。

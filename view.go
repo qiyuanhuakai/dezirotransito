@@ -33,6 +33,16 @@ func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
 	return kit, preset.WindowBackground(100)
 }
 
+const (
+	shelfPadding    = 10
+	headerActionGap = 3
+	headerBrandGap  = 7
+	headerIconSize  = 24
+	headerTitleSize = 16
+	headerCountSize = 11
+	headerCountPad  = 6
+)
+
 func compactShelf(w, h float32) bool {
 	return h < 148 || w < 258 && h < 202
 }
@@ -60,12 +70,18 @@ func (a *application) draw(c *ui.Context) {
 		if a.view == "preview" || a.view == "" {
 			c.OnWindowShortcut(0, ui.KeySpace, a.togglePreview)
 		}
-		if a.view == "" && compactShelf(w, h) {
-			a.drawMini(c, kit)
-			return
+		var shelfTitle string
+		if a.view == "" {
+			if !compactShelf(w, h) {
+				shelfTitle = a.shelfHeaderTitle(c)
+			}
+			if shelfTitle == "" {
+				a.drawMini(c, kit)
+				return
+			}
 		}
-		ui.Column(c).Fill().Padding(10).Gap(6).Children(func() {
-			a.drawHeader(c, kit)
+		ui.Column(c).Fill().Padding(shelfPadding).Gap(6).Children(func() {
+			a.drawHeader(c, kit, shelfTitle)
 			switch a.view {
 			case "settings":
 				a.drawSettings(c, kit)
@@ -95,51 +111,52 @@ func button(c *ui.Context, kit uikit.Kit, label string, fn func()) ui.Element {
 	return kit.Button(c, uikit.ButtonOptions{Label: label}).OnClick(fn)
 }
 
-func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
+func (a *application) shelfHeaderTitle(c *ui.Context) string {
 	width, _ := c.Size()
-	compactHeader := a.view == "" && width < 380
-	titleSize, iconSize, actionSize := float32(16), float32(24), float32(32)
-	if compactHeader {
-		titleSize, iconSize, actionSize = 14, 20, 26
-		if width < 280 {
-			titleSize, actionSize = 13, 24
+	countWidth, _ := c.MeasureText(0, ui.Span{Text: fmt.Sprint(len(a.state.Entries)), Size: headerCountSize, Weight: 600})
+	brandWidth := countWidth + 2*headerCountPad + headerBrandGap
+	if a.icon != nil {
+		brandWidth += headerIconSize + headerBrandGap
+	}
+	// Five full-width deziro-ui buttons share the row with the brand.
+	available := width - 2*shelfPadding - 5*(32+headerActionGap) - brandWidth
+	for _, title := range [...]string{"DeziroTransito", "DT"} {
+		titleWidth, _ := c.MeasureText(0, ui.Span{Text: title, Size: headerTitleSize, Weight: 650})
+		if titleWidth+2 <= available {
+			return title
 		}
 	}
-	action := func(icon, label string, active bool) ui.Element {
-		button := kit.IconButton(c, icon, label, active, false)
-		if compactHeader {
-			button.Size(actionSize, actionSize).Padding(0).Center()
-		}
-		return button
+	return ""
+}
+
+func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string) {
+	switch a.view {
+	case "settings":
+		title = "设置"
+	case "transfer":
+		title = "增强复制"
+	case "preview":
+		title = "预览"
+	case "tags":
+		title = "标签管理"
 	}
-	ui.Row(c).FillWidth().Height(34).AlignItems(ui.Center).Gap(3).Children(func() {
+	ui.Row(c).FillWidth().Height(34).AlignItems(ui.Center).Gap(headerActionGap).Children(func() {
 		if a.view != "" {
-			action("back", "返回文件架", false).OnClick(a.closeDetail)
+			kit.IconButton(c, "back", "返回文件架", false, false).OnClick(a.closeDetail)
 		}
-		ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(7).DragWindow().Children(func() {
-			title := "DeziroTransito"
-			switch a.view {
-			case "settings":
-				title = "设置"
-			case "transfer":
-				title = "增强复制"
-			case "preview":
-				title = "预览"
-			case "tags":
-				title = "标签管理"
+		ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(headerBrandGap).DragWindow().Children(func() {
+			if a.icon != nil {
+				ui.Image(c, a.icon).Size(headerIconSize, headerIconSize).Shrink(0).PassThrough()
 			}
-			if a.icon != nil && (!compactHeader || width >= 308) {
-				ui.Image(c, a.icon).Size(iconSize, iconSize).Shrink(0).PassThrough()
-			}
-			ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(titleSize).FontWeight(650).PassThrough()
+			ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(headerTitleSize).FontWeight(650).PassThrough()
 			if a.view == "" {
-				ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).FontSize(11).FontWeight(600).
-					Padding(2, 6).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted).PassThrough()
+				ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).FontSize(headerCountSize).FontWeight(600).
+					Padding(2, headerCountPad).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted).PassThrough()
 			}
 		})
 		if a.view == "" {
 			p := &a.state.Preferences
-			action("list", "排列方式", false).PopoverMenuButton(func(m *ui.Menu) {
+			kit.IconButton(c, "list", "排列方式", false, false).PopoverMenuButton(func(m *ui.Menu) {
 				for _, mode := range layouts {
 					if m.Item(mode.label).Checked(p.Layout == mode.id || p.Layout == "" && mode.id == "list").Chosen() {
 						p.Layout = mode.id
@@ -147,11 +164,11 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 					}
 				}
 			})
-			action("pin", "保持展开", p.Pinned).OnClick(a.togglePin)
-			action("tag", "标签管理", false).OnClick(func() { a.openTagManager(nil) })
-			action("settings", "设置", false).OnClick(a.openSettings)
+			kit.IconButton(c, "pin", "保持展开", p.Pinned, false).OnClick(a.togglePin)
+			kit.IconButton(c, "tag", "标签管理", false, false).OnClick(func() { a.openTagManager(nil) })
+			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
 		}
-		action("hide", "收起文件架", false).OnClick(a.hide)
+		kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
 	})
 }
 
