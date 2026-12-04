@@ -63,8 +63,27 @@ func (a *application) scheduleIdle() {
 			})
 		})
 	}
-	const grace = 15 * time.Second
-	schedule(grace, func() {
+	release := a.state.Preferences.ReleaseRenderer
+	delay := time.Duration(a.state.Preferences.idleSeconds()) * time.Second
+	deadline := time.Now().Add(delay)
+	first := 15 * time.Second
+	if release {
+		first = min(first, delay)
+	}
+	destroyShelf := func() {
+		if a.dragging {
+			a.scheduleIdle()
+			return
+		}
+		if w := a.window; w != nil {
+			width, height := w.Size()
+			a.lastShelfSize = mygo.Rectangle{Width: width, Height: height}
+			a.window = nil
+			w.Destroy()
+		}
+		a.releaseIdleMemory(true)
+	}
+	schedule(first, func() {
 		for key := range a.metadata {
 			a.forgetMetadata(key)
 		}
@@ -77,23 +96,14 @@ func (a *application) scheduleIdle() {
 				w.Destroy()
 			}
 		}
-		// If the shelf is about to be destroyed, trim the working set only
-		// after its renderer teardown has finished.
-		a.releaseIdleMemory(!a.state.Preferences.ReleaseRenderer)
-		if a.state.Preferences.ReleaseRenderer {
-			schedule(time.Duration(max(1, a.state.Preferences.IdleMinutes))*time.Minute-grace, func() {
-				if a.dragging {
-					a.scheduleIdle()
-					return
-				}
-				if w := a.window; w != nil {
-					width, height := w.Size()
-					a.lastShelfSize = mygo.Rectangle{Width: width, Height: height}
-					a.window = nil
-					w.Destroy()
-					a.releaseIdleMemory(true)
-				}
-			})
+		switch {
+		case !release:
+			a.releaseIdleMemory(true)
+		case first == delay:
+			destroyShelf()
+		default:
+			a.releaseIdleMemory(false)
+			schedule(time.Until(deadline), destroyShelf)
 		}
 	})
 }

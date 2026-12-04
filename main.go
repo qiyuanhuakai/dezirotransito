@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.2.4"
+var version = "0.2.5"
 
 const (
 	appName                 = "dezirotransito"
@@ -78,6 +79,11 @@ type application struct {
 	shakeExpanded                         bool
 	shakeAppsExpanded                     bool
 	shakeAppChoice                        string
+	shakeAppInput                         string
+	idleSecondsDraft                      string
+	tagActive, tagNameDraft               string
+	tagPending                            []string
+	tagList                               ui.ListState
 	shakeAvailableApps                    []shakeApp
 	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
@@ -426,6 +432,7 @@ func (a *application) bindShortcut(next string) bool {
 }
 
 func (a *application) openSettings() {
+	a.idleSecondsDraft = strconv.Itoa(a.state.Preferences.idleSeconds())
 	a.openDetail("settings")
 }
 
@@ -455,6 +462,9 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
+	if a.view == "tags" {
+		a.tagPending = nil
+	}
 	if a.view != "" && a.view != "preview" && a.window != nil {
 		a.window.SetMinimumSize(miniWidth, miniHeight)
 		if a.shelfSize.Width > 0 {

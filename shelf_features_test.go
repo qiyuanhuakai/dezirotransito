@@ -74,3 +74,51 @@ func TestUpdateSettingsDisplayReceivedBytes(t *testing.T) {
 		t.Fatal(v.Texts())
 	}
 }
+
+func TestManuallyAddShakeAppWithoutOpenWindows(t *testing.T) {
+	path, err := executablePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := testApp(t)
+	a.state.Preferences.ShakeAppMode = "block"
+	if !a.addShakeAppInput(path) || len(a.state.Preferences.ShakeBlock) != 1 {
+		t.Fatal(a.state.Preferences.ShakeBlock, a.status)
+	}
+	if !a.addShakeAppInput(path) || len(a.state.Preferences.ShakeBlock) != 1 {
+		t.Fatal("duplicated the application rule")
+	}
+	if a.state.Preferences.allowsShakeApp(pathKey(path)) || len(a.state.Preferences.ShakeAllow) != 0 {
+		t.Fatal("the manual rule was applied to the wrong list")
+	}
+}
+
+func TestIdleWaitAcceptsManualSeconds(t *testing.T) {
+	a := testApp(t)
+	a.state.Preferences.ReleaseRenderer = true
+	a.settingsTab = "system"
+	a.openSettings()
+	v := ui.NewTester(a.draw, 430, 560)
+	set := func(value string) {
+		t.Helper()
+		if err := v.Click("空闲等待时间（秒）"); err != nil {
+			t.Fatal(err, v.Texts())
+		}
+		v.Key(ui.Cmd, ui.KeyA)
+		v.Type(value)
+		if err := v.Click("保存秒数"); err != nil {
+			t.Fatal(err, v.Texts())
+		}
+	}
+	if a.idleSecondsDraft != "300" {
+		t.Fatal("expected 300 seconds on first open")
+	}
+	set("3")
+	if a.state.Preferences.IdleSeconds != 3 {
+		t.Fatal(a.state.Preferences.IdleSeconds, a.status)
+	}
+	set("0")
+	if a.state.Preferences.IdleSeconds != 3 {
+		t.Fatal("invalid input replaced the saved value")
+	}
+}

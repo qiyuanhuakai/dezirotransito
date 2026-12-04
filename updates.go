@@ -136,8 +136,25 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			a.save()
 		}
 		if p.ReleaseRenderer {
-			choices := []uikit.SelectOption{{Value: "1", Label: "1 分钟"}, {Value: "5", Label: "5 分钟"}, {Value: "15", Label: "15 分钟"}, {Value: "30", Label: "30 分钟"}}
-			kit.SettingsChoices(c, "等待时间", strconv.Itoa(p.IdleMinutes), choices, true, false, func(v string) { p.IdleMinutes, _ = strconv.Atoi(v); a.save() })
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				field := kit.NumberField(c, &a.idleSecondsDraft, "空闲等待时间（秒）").Grow(1).MinWidth(0)
+				ui.Text(c, "秒").TextColor(c.Theme().TextMuted)
+				save := func() {
+					seconds, err := strconv.ParseInt(a.idleSecondsDraft, 10, 32)
+					if err != nil || seconds < 1 {
+						a.note("请输入大于零的整数秒数")
+						return
+					}
+					p.IdleSeconds = int(seconds)
+					a.idleSecondsDraft = strconv.Itoa(p.IdleSeconds)
+					a.save()
+					a.note("已保存空闲等待时间")
+				}
+				button(c, kit, "保存秒数", save)
+				if field.Submitted() {
+					save()
+				}
+			})
 		}
 		if runtime.GOOS == "windows" {
 			if kit.SettingsToggleField(c, &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "减少驻留物理内存。再次访问被裁切的页时会产生缺页。", false) {

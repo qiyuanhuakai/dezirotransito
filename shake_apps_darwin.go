@@ -93,3 +93,11 @@ func visibleShakeApps() []shakeApp {
 	sort.Slice(apps, func(i, j int) bool { return strings.ToLower(apps[i].Name) < strings.ToLower(apps[j].Name) })
 	return apps
 }
+
+func shakeAppBundleID(path string) string {
+	pool := objc.Send[objc.ID](objc.ID(objc.GetClass("NSAutoreleasePool")), objc.RegisterName("new"))
+	defer objc.Send[uintptr](pool, objc.RegisterName("drain"))
+	name := objc.Send[objc.ID](objc.ID(objc.GetClass("NSString")), objc.RegisterName("stringWithUTF8String:"), path)
+	bundle := objc.Send[objc.ID](objc.ID(objc.GetClass("NSBundle")), objc.RegisterName("bundleWithPath:"), name)
+	return objcText(objc.Send[objc.ID](bundle, objc.RegisterName("bundleIdentifier")))
+}

@@ -129,7 +129,7 @@ func (a *application) scheduleProbeRefresh() {
 		mygo.RunOnMain(func() {
 			if a.shelfVisible() {
 				a.nextProbe = time.Now()
-				if a.view == "" && len(a.state.Entries) > 0 {
+				if a.view == "tags" || (a.view == "" && len(a.state.Entries) > 0) {
 					a.invalidateShelf()
 				}
 				a.scheduleProbeRefresh()

@@ -26,7 +26,8 @@ type preferences struct {
 	AutoCheck               bool         `json:"autoCheck"`
 	AutoInstall             bool         `json:"autoInstall"`
 	ReleaseRenderer         bool         `json:"releaseRenderer"`
-	IdleMinutes             int          `json:"idleMinutes"`
+	IdleMinutes             int          `json:"idleMinutes,omitempty"`
+	IdleSeconds             int          `json:"idleSeconds"`
 
 	Layout          string `json:"layout,omitempty"`
 	Material        string `json:"material"`
@@ -42,6 +43,15 @@ type preferences struct {
 	Conflict        string `json:"conflict"`
 }
 
+const defaultIdleSeconds = 300
+
+func (p preferences) idleSeconds() int {
+	if p.IdleSeconds > 0 && p.IdleSeconds <= 1<<31-1 {
+		return p.IdleSeconds
+	}
+	return defaultIdleSeconds
+}
+
 type shelfEntry struct {
 	Path  string `json:"path"`
 	Batch uint64 `json:"batch"`
@@ -51,6 +61,7 @@ type shelfState struct {
 	Entries     []shelfEntry `json:"entries"`
 	LastBatch   uint64       `json:"lastBatch"`
 	Preferences preferences  `json:"preferences"`
+	Tags        []fileTag    `json:"tags,omitempty"`
 	Transfer    *transferJob `json:"transfer,omitempty"`
 }
 
@@ -61,7 +72,7 @@ type undoEntry struct {
 
 func loadShelf(path string) (shelfState, error) {
 	state := shelfState{Preferences: preferences{
-		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleMinutes: 5, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
+		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleSeconds: defaultIdleSeconds, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
 		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "native", Conflict: "rename",
 	}}
 	data, err := os.ReadFile(path)
@@ -72,6 +83,7 @@ func loadShelf(path string) (shelfState, error) {
 		return state, err
 	}
 	loaded := state
+	loaded.Preferences.IdleSeconds = 0
 	if err := json.Unmarshal(data, &loaded); err != nil {
 		return state, err
 	}
@@ -81,9 +93,12 @@ func loadShelf(path string) (shelfState, error) {
 	loaded.Preferences.ShakeGesture = loaded.Preferences.ShakeGesture.normalized()
 	loaded.Preferences.EdgeOffset = min(100, max(0, loaded.Preferences.EdgeOffset))
 	loaded.Preferences.SurfaceOpacity = min(100, max(0, loaded.Preferences.SurfaceOpacity))
-	if loaded.Preferences.IdleMinutes < 1 || loaded.Preferences.IdleMinutes > 60 {
-		loaded.Preferences.IdleMinutes = 5
+	if loaded.Preferences.IdleSeconds == 0 && loaded.Preferences.IdleMinutes >= 1 && loaded.Preferences.IdleMinutes <= 60 {
+		loaded.Preferences.IdleSeconds = 60 * loaded.Preferences.IdleMinutes
 	}
+	loaded.Preferences.IdleMinutes = 0
+	loaded.Preferences.IdleSeconds = loaded.Preferences.idleSeconds()
+	loaded.normalizeTags()
 	seen := make(map[string]bool, len(loaded.Entries))
 	loaded.Entries = slices.DeleteFunc(loaded.Entries, func(entry shelfEntry) bool {
 		key := pathKey(entry.Path)

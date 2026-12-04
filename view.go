@@ -73,6 +73,8 @@ func (a *application) draw(c *ui.Context) {
 				a.drawTransfer(c, kit)
 			case "preview":
 				a.drawPreview(c)
+			case "tags":
+				a.drawTags(c, kit)
 			default:
 				a.drawShelf(c, kit)
 			}
@@ -107,6 +109,8 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit) {
 				title = "增强复制"
 			case "preview":
 				title = "预览"
+			case "tags":
+				title = "标签管理"
 			}
 			if w, _ := c.Size(); a.icon != nil && w >= 278 {
 				ui.Image(c, a.icon).Size(24, 24).PassThrough()
@@ -252,6 +256,9 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, mini bool) {
 				a.selectAll()
 			}
 			a.selectionMenu(m, a.selectedKeys(), true)
+			if m.Item("标签管理").Chosen() {
+				a.openTagManager(nil)
+			}
 			if m.Item("移除所选").Disabled(a.selected.Len() == 0).Chosen() {
 				a.remove(a.selectedKeys())
 			}
@@ -288,6 +295,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	entry := entries[i]
 	key := pathKey(entry.Path)
 	metadata := a.metadataFor(entry.Path)
+	compact := size == 0 && a.state.Preferences.Layout == "compact-list"
 	if size == 0 && a.state.Preferences.Layout != "rack" && a.state.Preferences.Batches && (i == 0 || entries[i-1].Batch != entry.Batch) {
 		batch := ui.Row(c).Key("batch").Height(23).FillWidth().PaddingX(9).AlignItems(ui.Center)
 		batch.Tooltip("拖动此行可拖出整批")
@@ -309,7 +317,11 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	if size > 0 {
 		row = ui.Column(c).Fill().Center().Padding(4).Gap(3)
 	} else {
-		row.FillWidth().Height(44).Padding(3, 6).Gap(7).AlignItems(ui.Center)
+		height := float32(44)
+		if compact {
+			height = 30
+		}
+		row.FillWidth().Height(height).Padding(3, 6).Gap(7).AlignItems(ui.Center)
 	}
 	row.Key(key).
 		Radius(8).Label(filepath.Base(entry.Path)).Tooltip(entry.Path).Cursor(ui.CursorPointer)
@@ -362,6 +374,9 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 		if size == 0 {
 			iconSize = 30
 		}
+		if compact {
+			iconSize = 22
+		}
 		fileIcon(c, entry, metadata, iconSize)
 		name := filepath.Base(entry.Path)
 		if size > 0 {
@@ -374,8 +389,19 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			}
 		} else {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+				if compact {
+					color := c.Theme().Text
+					if metadata.missing {
+						color = c.Theme().Warning
+					}
+					ui.Text(c, name).MaxLines(1).Ellipsis("…").FontSize(12).TextColor(color).PassThrough()
+					return
+				}
 				ui.Text(c, name).MaxLines(1).Ellipsis("…").FontSize(13).FontWeight(600).PassThrough()
 				location := filepath.Dir(entry.Path)
+				if tags := a.state.tagsForPath(key); tags != "" {
+					location = tags + " · " + location
+				}
 				if metadata.missing {
 					location = "位置失效 · " + location
 				}
@@ -486,6 +512,7 @@ func (a *application) relocate(entry shelfEntry, directory bool) {
 				return
 			}
 			a.state.Entries[i].Path = paths[0]
+			a.state.relocateTaggedPath(oldKey, paths[0])
 			a.selected.Remove(oldKey)
 			a.selected.Add(newKey)
 			a.forgetMetadata(oldKey)
@@ -598,6 +625,9 @@ func (a *application) batchMenu(m *ui.Menu, batch uint64) {
 
 func (a *application) selectionMenu(m *ui.Menu, keys map[string]bool, toolbar bool) {
 	empty := len(keys) == 0
+	if m.Item("给所选文件打标签…").Disabled(empty).Chosen() {
+		a.openTagManager(a.paths(keys, false))
+	}
 	if toolbar && m.Item("复制选中文件").Disabled(empty).Chosen() {
 		a.clipboardCopy(keys, false)
 	}

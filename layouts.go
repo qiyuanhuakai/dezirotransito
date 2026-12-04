@@ -14,7 +14,7 @@ var layouts = []struct {
 	id, label  string
 	icon, cell float32
 }{
-	{"list", "列表", 0, 0}, {"large", "大图标", 68, 104}, {"medium", "中图标", 46, 84}, {"small", "小图标", 30, 68}, {"rack", "文件架", 0, 0},
+	{"list", "内容", 0, 0}, {"compact-list", "列表", 0, 0}, {"large", "大图标", 68, 104}, {"medium", "中图标", 46, 84}, {"small", "小图标", 30, 68}, {"rack", "文件架", 0, 0},
 }
 
 func (a *application) drawEntries(c *ui.Context, kit uikit.Kit) {
@@ -36,7 +36,7 @@ func (a *application) drawEntries(c *ui.Context, kit uikit.Kit) {
 		}
 	}
 	a.list.Key, a.list.Label = key, label
-	ui.List(c.Key("shelf-entries"), &a.list, len(entries)).FillWidth().Grow(1).MinHeight(0).Rows(func(row ui.ListRow) {
+	ui.List(c.Key("shelf-entries-"+mode), &a.list, len(entries)).FillWidth().Grow(1).MinHeight(0).Rows(func(row ui.ListRow) {
 		a.drawFile(row.Context, kit, entries, row.Index, 0)
 	})
 }

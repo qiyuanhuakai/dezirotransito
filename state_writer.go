@@ -31,6 +31,12 @@ func newStateWriter(path string, notify func(error)) *stateWriter {
 }
 func (w *stateWriter) save(state shelfState) {
 	state.Entries = slices.Clone(state.Entries)
+	state.Tags = slices.Clone(state.Tags)
+	for i := range state.Tags {
+		state.Tags[i].Paths = slices.Clone(state.Tags[i].Paths)
+	}
+	state.Preferences.ShakeAllow = slices.Clone(state.Preferences.ShakeAllow)
+	state.Preferences.ShakeBlock = slices.Clone(state.Preferences.ShakeBlock)
 	// Published transfer snapshots are immutable.
 	select {
 	case <-w.pending:

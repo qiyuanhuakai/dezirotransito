@@ -1,16 +1,23 @@
-"""Run copy-bench.exe on its local volume with one warm-up and six balanced rounds."""
+"""Run copy-bench.exe on its local volume with one warm-up and six recorded rounds."""
 
+import argparse
 import hashlib
-import itertools
 import os
 from pathlib import Path
 import statistics
 import subprocess
-import sys
 import tempfile
 
-binary = Path(sys.argv[1]).resolve()
-methods = ("copyfile2", "c1m", "c8m")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--size-mib", type=int, default=512)
+parser.add_argument("binary", type=Path)
+parser.add_argument("methods", nargs="*")
+args = parser.parse_args()
+if args.size_mib < 1:
+    parser.error("--size-mib must be positive")
+
+binary = args.binary.resolve()
+methods = tuple(args.methods) or ("copyfile2", "c1m", "async1", "async4", "direct1", "direct4", "direct16")
 samples = {m: [] for m in methods}
 
 def digest(path):
@@ -21,18 +28,26 @@ with tempfile.TemporaryDirectory(prefix="transito-cbench-", dir=binary.parent) a
     root = Path(cwd)
     source = root / "source.bin"
     with source.open("wb") as f:
-        for _ in range(512):
+        for _ in range(args.size_mib):
             f.write(os.urandom(1024 * 1024))
         f.flush()
         os.fsync(f.fileno())
     expected = digest(source)
-    for round_index, order in enumerate(itertools.chain([methods], itertools.permutations(methods))):
+    print(f"Fixture: {args.size_mib} MiB, SHA-256 {expected}", flush=True)
+    # Rotate the starting position and reverse every other round.
+    orders = [methods]
+    for i in range(6):
+        order = methods[i % len(methods):] + methods[:i % len(methods)]
+        orders.append(order if i % 2 == 0 else order[::-1])
+    for round_index, order in enumerate(orders):
         for method in order:
-            assert digest(source) == expected
+            if digest(source) != expected:
+                raise RuntimeError("Source checksum changed")
             target = root / f"dest-{round_index}-{method}.bin"
             result = subprocess.check_output([binary, method, source, target], text=True)
             elapsed, synchronized = map(float, result.strip().split(","))
-            assert digest(target) == expected
+            if digest(target) != expected:
+                raise RuntimeError(f"Destination checksum mismatch for {method}")
             target.unlink()
             if round_index:
                 samples[method].append((elapsed, synchronized))
