@@ -14,6 +14,7 @@ import (
 )
 
 type transferJob struct {
+	ChunkFiles  int64          `json:"chunkFiles,omitempty"`
 	PeakWorkers int            `json:"peakWorkers,omitempty"`
 	Active      bool           `json:"active,omitempty"`
 	Move        bool           `json:"move,omitempty"`
@@ -90,23 +91,27 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 	var groups [][]int
 	names := map[string]int{}
 	selected := map[string]bool{}
-	for _, i := range j.Items {
-		selected[pathKey(i.Source)] = true
+	if j.Move {
+		for _, i := range j.Items {
+			selected[pathKey(i.Source)] = true
+		}
 	}
 	seen := make(map[string]bool)
 	for n, i := range j.Items {
 		if i.finished() {
 			continue
 		}
-		key := pathKey(i.Source)
-		if j.Move && seen[key] {
-			j.Items[n].Status, j.Items[n].Detail = "skipped", "重复选择"
-			continue
-		}
-		seen[key] = true
-		if j.Move && hasSelectedParent(i.Source, selected) {
-			j.Items[n].Status, j.Items[n].Detail = "skipped", "已选择其父目录"
-			continue
+		if j.Move {
+			key := pathKey(i.Source)
+			if seen[key] {
+				j.Items[n].Status, j.Items[n].Detail = "skipped", "重复选择"
+				continue
+			}
+			seen[key] = true
+			if hasSelectedParent(i.Source, selected) {
+				j.Items[n].Status, j.Items[n].Detail = "skipped", "已选择其父目录"
+				continue
+			}
 		}
 		name := pathKey(filepath.Base(i.Source))
 		g, ok := names[name]
@@ -129,7 +134,7 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 		index int
 		item  transferItem
 	}
-	events := make(chan event)
+	events := make(chan event, 2*min(batch.roots, len(groups)))
 	// Workers only read this snapshot. The coordinator owns all visible job state.
 	input := slices.Clone(j.Items)
 	var workers sync.WaitGroup
@@ -172,6 +177,7 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 	go func() { workers.Wait(); close(events) }()
 	report := func() {
 		j.PeakWorkers = batch.peakWorkers()
+		j.ChunkFiles = batch.chunkFiles.Load()
 		if meter != nil {
 			p := meter.sample(time.Now())
 			j.BytesTotal, j.BytesDone, j.Measured = p.Total, p.Done, p.Ready

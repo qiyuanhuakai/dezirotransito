@@ -21,3 +21,7 @@ func sourceIdentity(string) (fileIdentity, error) { return fileIdentity{}, errWi
 func (*transferBatch) cleanMovedTree(context.Context, string, string, map[string]fileIdentity) error {
 	return errWindowsCopy
 }
+
+func (*transferBatch) copyRegular(context.Context, string, string, os.FileInfo) error {
+	return errWindowsCopy
+}

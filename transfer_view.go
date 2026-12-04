@@ -119,7 +119,10 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 			if job.PeakWorkers > 1 {
 				summary += fmt.Sprintf(" · 峰值并发 %d", job.PeakWorkers)
 			}
-			ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(12).TextColor(c.Theme().TextMuted)
+			label := ui.Text(c, summary).Grow(1).MinWidth(0).FontSize(12).TextColor(c.Theme().TextMuted)
+			if job.ChunkFiles > 0 {
+				label.Tooltip(fmt.Sprintf("内核分块复制完成 %d 个文件", job.ChunkFiles))
+			}
 			if running {
 				button(c, kit, "取消", func() {
 					a.cancel()

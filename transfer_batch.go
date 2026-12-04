@@ -11,12 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // One budget for every selected file and every directory walker in the job.
 type transferBatch struct {
+	chunkFiles                        atomic.Int64
 	parent                            string
+	smart                             bool
+	primed                            bool
 	roots, ceiling, limit, largeLimit int
 	mu                                sync.Mutex
 	active, large, peak               int
@@ -36,7 +40,10 @@ func newTransferBatch(parent, engine string) *transferBatch {
 	if strings.HasPrefix(filepath.VolumeName(parent), `\\`) && !strings.HasPrefix(parent, `\\?\`) || strings.HasPrefix(parent, `\\?\UNC\`) {
 		ceiling = 64
 	}
-	b := &transferBatch{parent: parent, roots: ceiling, ceiling: ceiling, limit: 8, largeLimit: 2, changed: make(chan struct{}), rename: publishCopy}
+	b := &transferBatch{parent: parent, smart: engine != "native", roots: ceiling, ceiling: ceiling, limit: 8, largeLimit: 2, rename: publishCopy}
+	if ceiling <= 32 {
+		b.roots = min(12, ceiling)
+	}
 	if engine == "native" {
 		b.roots, b.ceiling, b.limit, b.largeLimit = 1, 4, 4, 4
 	}
@@ -71,6 +78,9 @@ func (b *transferBatch) acquire(ctx context.Context, size int64) (func(), error)
 			b.window = time.Now()
 			b.completions = 0
 		}
+		if b.changed == nil {
+			b.changed = make(chan struct{})
+		}
 		ch := b.changed
 		b.mu.Unlock()
 		select {
@@ -80,6 +90,25 @@ func (b *transferBatch) acquire(ctx context.Context, size int64) (func(), error)
 		}
 	}
 }
+
+// A long queue behind one directory publish can sustain more concurrent
+// creates than loose files, each of which also needs its own final rename.
+func (b *transferBatch) primeDirectory() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.smart || b.primed || b.ceiling > 32 {
+		return
+	}
+	b.primed = true
+	b.limit = b.ceiling
+	b.window = time.Time{}
+	b.lastRate = 0
+	if b.changed != nil {
+		close(b.changed)
+		b.changed = nil
+	}
+}
+
 func (b *transferBatch) release(large bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -103,8 +132,10 @@ func (b *transferBatch) release(large bool) {
 			b.lastRate = rate
 		}
 	}
-	close(b.changed)
-	b.changed = make(chan struct{})
+	if b.changed != nil {
+		close(b.changed)
+		b.changed = nil
+	}
 }
 
 type fileIdentity struct {
@@ -225,7 +256,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			return err
 		}
 		defer release()
-		return copyNativeFile(ctx, source, dest, false)
+		return b.copyRegular(ctx, source, dest, root)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -235,6 +266,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 		mtime time.Time
 	}
 	var dirs []dirTime
+	smallFiles := 0
 	visit := func(path, rel string, info os.FileInfo) error {
 		if err := ctx.Err(); err != nil {
 			return context.Cause(ctx)
@@ -260,6 +292,12 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			dirs = append(dirs, dirTime{target, info.ModTime()})
 			return nil
 		}
+		if smallFiles < 16 && info.Size() <= 256<<10 {
+			smallFiles++
+			if smallFiles == 16 {
+				b.primeDirectory()
+			}
+		}
 		progress.include(info.Size())
 		release, err := b.acquire(ctx, info.Size())
 		if err != nil {
@@ -267,7 +305,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 		}
 		workers.Go(func() {
 			defer release()
-			if err := copyNativeFile(ctx, path, target, false); err != nil {
+			if err := b.copyRegular(ctx, path, target, info); err != nil {
 				cancel(err)
 			}
 		})
