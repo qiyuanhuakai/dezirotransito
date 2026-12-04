@@ -170,7 +170,7 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 	row.Children(func() {
 		fileIcon(c, shelfEntry{Path: path}, metadata, 24)
 		ui.Column(c).Grow(1).MinWidth(0).PassThrough().Children(func() {
-			ui.Text(c, filepath.Base(path)).SingleLine().Ellipsis("…").PassThrough()
+			ui.Text(c, filepath.Base(path)).SingleLine().Ellipsis("…").TextColor(c.Theme().Text).PassThrough()
 			location := filepath.Dir(path)
 			if metadata.missing {
 				location = "位置失效 · " + location
