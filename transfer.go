@@ -74,6 +74,10 @@ func (j transferJob) retryable() bool {
 }
 
 func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
+	j.runWithBatch(ctx, update, newTransferBatch)
+}
+
+func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob), makeBatch func(string, string) *transferBatch) {
 	meter := meterFrom(ctx)
 	parent, err := canonicalDirectory(j.Destination)
 	if err != nil {
@@ -86,7 +90,7 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 		update(j.snapshot())
 		return
 	}
-	batch := newTransferBatch(parent, j.Engine)
+	batch := makeBatch(parent, j.Engine)
 	defer batch.close()
 	// Keep identical target names in input order, even with the skip policy.
 	var groups [][]int
@@ -122,6 +126,9 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 			groups = append(groups, nil)
 		}
 		groups[g] = append(groups[g], n)
+	}
+	if batch.robo != nil && !j.Move {
+		groups = batch.robo.plan(ctx, j.Items, groups, parent, j.Conflict)
 	}
 	if meter != nil {
 		count := 0

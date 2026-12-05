@@ -20,12 +20,23 @@ import (
 
 // Run explicitly: go test -tags transferbench -run '^TestCopyFile2Comparison$' -count=1 -v .
 func TestCopyFile2Comparison(t *testing.T) {
+	runCopyComparison(t, false)
+}
+
+func TestSmartSchedulerComparison(t *testing.T) {
+	runCopyComparison(t, true)
+}
+
+func runCopyComparison(t *testing.T, matched bool) {
 	for _, tc := range []struct {
 		name              string
 		files, size, dirs int
 	}{
-		{"selection", 64, 256 << 10, 0}, {"tree", 512, 4096, 16}, {"media", 8, 16 << 20, 0}, {"single64", 1, 64 << 20, 0}, {"single512", 1, 512 << 20, 0}, {"sparse512", 1, 512 << 20, 0}, {"zeroTail512", 1, 512 << 20, 0},
+		{"selection", 64, 256 << 10, 0}, {"tree", 512, 4096, 16}, {"media", 8, 16 << 20, 0}, {"single64", 1, 64 << 20, 0}, {"single512", 1, 512 << 20, 0}, {"sparse512", 1, 512 << 20, 0}, {"zeroTail512", 1, 512 << 20, 0}, {"mixed-roots", 36, 64 << 10, 0},
 	} {
+		if tc.name == "mixed-roots" && !matched {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			src := t.TempDir()
 			var paths, names []string
@@ -37,6 +48,15 @@ func TestCopyFile2Comparison(t *testing.T) {
 					name = filepath.Join(fmt.Sprint(i%tc.dirs), name)
 				}
 				path := filepath.Join(src, name)
+				size := tc.size
+				if tc.name == "mixed-roots" {
+					parent := i % 2
+					if i >= 32 {
+						parent += 2
+						size = 16 << 20
+					}
+					path = filepath.Join(src, fmt.Sprint(parent), name)
+				}
 				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -59,7 +79,7 @@ func TestCopyFile2Comparison(t *testing.T) {
 						_, err = out.Write(zeros)
 					}
 				} else {
-					_, err = io.CopyN(io.MultiWriter(f, h), rng, int64(tc.size))
+					_, err = io.CopyN(io.MultiWriter(f, h), rng, int64(size))
 				}
 				if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 					t.Fatal(err)
@@ -75,19 +95,25 @@ func TestCopyFile2Comparison(t *testing.T) {
 			if tc.name == "sparse512" || tc.name == "zeroTail512" {
 				engines = append(engines, "direct-sparse")
 			}
+			rounds := 2 * len(engines)
+			if matched {
+				engines = []string{"smart-copyfile2", "matched-c", "parallel", "robocopy", "robocopy-mt8", "smart-copyfile2-sparse"}
+				rounds = 2 * len(engines)
+			}
+			peaks := map[string][]int{}
 			times := map[string][]float64{}
 			durable := map[string][]float64{}
-			if gate := os.Getenv("DEZIRO_COPY_PERF_BASELINE"); gate != "" && (!slices.Contains(engines, gate) || gate == "parallel") {
+			if gate := os.Getenv("DEZIRO_COPY_PERF_BASELINE"); !matched && gate != "" && (!slices.Contains(engines, gate) || gate == "parallel") {
 				t.Fatalf("unavailable baseline %q", gate)
 			}
 			var chunkFiles, zeroTails int64
 			// A rotation followed by its reverse balances position and carryover.
-			for round := -1; round < 2*len(engines); round++ {
+			for round := -1; round < rounds; round++ {
 				order := slices.Clone(engines)
 				if round >= 0 {
 					k := round % len(order)
 					order = append(slices.Clone(order[k:]), order[:k]...)
-					if round >= len(engines) {
+					if (round/len(engines))%2 == 1 {
 						slices.Reverse(order)
 					}
 				}
@@ -143,7 +169,14 @@ func TestCopyFile2Comparison(t *testing.T) {
 							selected = []string{src}
 						}
 						job := newTransferJob(selected, dest, engine, "rename")
-						job.run(context.WithValue(t.Context(), progressKey{}, &copyMeter{}), func(j *transferJob) { job = *j })
+						makeBatch := newTransferBatch
+						if matched {
+							makeBatch = smartComparisonBatch
+						}
+						job.runWithBatch(context.WithValue(t.Context(), progressKey{}, &copyMeter{}), func(j *transferJob) { job = *j }, makeBatch)
+						if matched && round >= 0 {
+							peaks[engine] = append(peaks[engine], job.PeakWorkers)
+						}
 						if round >= 0 && engine == "parallel" {
 							chunkFiles += job.ChunkFiles
 							zeroTails += job.ZeroTailFiles
@@ -173,6 +206,13 @@ func TestCopyFile2Comparison(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
+						if matched && tc.name == "sparse512" && engine != "smart-copyfile2" {
+							info, err := os.Lstat(filepath.Join(out, name))
+							if err != nil || !sparseSource(info) {
+								f.Close()
+								t.Fatalf("%s did not preserve sparse output: %v", engine, err)
+							}
+						}
 						h := sha256.New()
 						_, err = io.Copy(h, f)
 						if err := errors.Join(err, f.Close()); err != nil {
@@ -192,20 +232,29 @@ func TestCopyFile2Comparison(t *testing.T) {
 				t.Logf("%s ms %.2f", engine, times[engine])
 				t.Logf("%s including target FlushFileBuffers ms %.2f", engine, durable[engine])
 			}
+			if matched {
+				for _, engine := range engines {
+					t.Logf("%s peak active copies %v", engine, peaks[engine])
+				}
+				baseline := "smart-copyfile2"
+				if tc.name == "sparse512" {
+					baseline = "smart-copyfile2-sparse"
+				}
+				for _, pair := range [][2]string{{"matched-c", baseline}, {"parallel", baseline}, {"robocopy", baseline}, {"robocopy", "robocopy-mt8"}, {"smart-copyfile2-sparse", "smart-copyfile2"}} {
+					for _, endpoint := range []struct {
+						name   string
+						values map[string][]float64
+					}{{"return", times}, {"flush", durable}} {
+						gain, wins := pairedSavings(endpoint.values[pair[0]], endpoint.values[pair[1]])
+						t.Logf("%s vs %s %s: paired median %.1f%%; wins %d/%d", pair[0], pair[1], endpoint.name, gain, wins, rounds)
+					}
+				}
+				return
+			}
 			for _, engine := range engines {
 				if engine != "parallel" {
-					var gains []float64
-					wins := 0
-					for i, v := range times["parallel"] {
-						gain := 100 * (1 - v/times[engine][i])
-						gains = append(gains, gain)
-						if gain > 0 {
-							wins++
-						}
-					}
-					slices.Sort(gains)
-					n := len(gains)
-					median := (gains[(n-1)/2] + gains[n/2]) / 2
+					median, wins := pairedSavings(times["parallel"], times[engine])
+					n := len(times[engine])
 					t.Logf("smart vs %s: paired median %.1f%%; wins %d/%d", engine, median, wins, n)
 					if os.Getenv("DEZIRO_COPY_PERF_BASELINE") == engine && (median < 10 || wins*4 < n*3) {
 						t.Errorf("performance threshold missed against %s", engine)
@@ -214,6 +263,49 @@ func TestCopyFile2Comparison(t *testing.T) {
 			}
 		})
 	}
+}
+
+func smartComparisonBatch(parent, engine string) *transferBatch {
+	if engine == "robocopy" || engine == "robocopy-mt8" {
+		b := newTransferBatch(parent, "robocopy")
+		if engine == "robocopy-mt8" {
+			b.robo.fixedThreads = 8
+		}
+		return b
+	}
+	b := newTransferBatch(parent, "parallel")
+	switch engine {
+	case "parallel":
+		return b
+	case "matched-c":
+	case "smart-copyfile2", "smart-copyfile2-sparse":
+		b.copyEntry = func(ctx context.Context, src, dst string, dir bool, _ int64) error {
+			var flags uint32
+			if !dir && engine == "smart-copyfile2-sparse" {
+				flags = 0x20000000 // COPY_FILE_ENABLE_SPARSE_COPY
+			}
+			return copyNativeFileWithFlags(ctx, src, dst, dir, flags)
+		}
+	default:
+		panic("unknown benchmark engine: " + engine)
+	}
+	// Both matched arms stage into the same private directory and publish by rename.
+	b.copySibling = nil
+	return b
+}
+
+func pairedSavings(candidate, baseline []float64) (float64, int) {
+	gains := make([]float64, len(candidate))
+	wins := 0
+	for i, v := range candidate {
+		gains[i] = 100 * (1 - v/baseline[i])
+		if gains[i] > 0 {
+			wins++
+		}
+	}
+	slices.Sort(gains)
+	n := len(gains)
+	return (gains[(n-1)/2] + gains[n/2]) / 2, wins
 }
 
 func directCopySelection(src, dst string, names []string, workers int) error {

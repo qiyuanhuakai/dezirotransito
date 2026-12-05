@@ -1,0 +1,35 @@
+=== RUN   TestSmartSchedulerComparison
+=== RUN   TestSmartSchedulerComparison/mixed-roots
+    copyfile2_comparison_windows_test.go:223: kernel chunks or clones: 48; verified zero tails: 0
+    copyfile2_comparison_windows_test.go:225: smart-copyfile2 ms [35.58 33.71 38.50 39.21 32.51 33.05 39.53 33.88 51.45 57.52 41.45 37.19]
+    copyfile2_comparison_windows_test.go:226: smart-copyfile2 including target FlushFileBuffers ms [127.62 127.37 134.60 136.63 129.68 131.18 149.23 126.22 173.52 171.04 130.46 138.26]
+    copyfile2_comparison_windows_test.go:225: matched-c ms [53.96 35.50 39.54 38.69 34.07 31.66 34.75 34.13 36.16 90.55 43.00 58.99]
+    copyfile2_comparison_windows_test.go:226: matched-c including target FlushFileBuffers ms [153.61 138.58 151.59 138.51 127.75 133.73 129.60 130.58 134.40 213.41 146.37 171.46]
+    copyfile2_comparison_windows_test.go:225: parallel ms [23.68 24.17 25.71 35.81 23.19 24.50 26.50 27.00 25.99 24.59 28.50 36.39]
+    copyfile2_comparison_windows_test.go:226: parallel including target FlushFileBuffers ms [136.20 117.01 122.69 157.01 115.49 123.15 105.93 122.30 125.28 118.62 137.41 184.30]
+    copyfile2_comparison_windows_test.go:225: robocopy ms [117.07 118.45 139.31 138.12 134.90 115.74 139.85 130.11 116.60 192.44 127.17 125.33]
+    copyfile2_comparison_windows_test.go:226: robocopy including target FlushFileBuffers ms [214.76 213.27 193.98 227.24 235.47 209.88 229.62 223.65 326.08 318.70 233.61 237.39]
+    copyfile2_comparison_windows_test.go:225: robocopy-mt8 ms [107.33 131.47 167.90 120.09 126.57 108.67 133.67 142.86 116.28 139.55 145.54 154.97]
+    copyfile2_comparison_windows_test.go:226: robocopy-mt8 including target FlushFileBuffers ms [209.39 233.21 268.67 214.67 226.97 200.67 236.72 239.02 216.06 238.29 240.57 277.40]
+    copyfile2_comparison_windows_test.go:225: smart-copyfile2-sparse ms [36.03 35.40 36.01 35.45 36.68 38.29 33.40 41.54 38.83 45.28 36.48 41.26]
+    copyfile2_comparison_windows_test.go:226: smart-copyfile2-sparse including target FlushFileBuffers ms [130.25 130.11 129.08 128.59 133.19 139.30 126.22 136.27 132.44 146.79 130.74 143.98]
+    copyfile2_comparison_windows_test.go:230: smart-copyfile2 peak active copies [8 8 8 8 8 8 8 8 8 8 8 8]
+    copyfile2_comparison_windows_test.go:230: matched-c peak active copies [8 8 8 8 8 8 8 8 8 8 8 8]
+    copyfile2_comparison_windows_test.go:230: parallel peak active copies [8 8 8 8 8 8 8 8 8 8 8 8]
+    copyfile2_comparison_windows_test.go:230: robocopy peak active copies [2 2 2 2 2 2 2 2 2 2 2 2]
+    copyfile2_comparison_windows_test.go:230: robocopy-mt8 peak active copies [2 2 2 2 2 2 2 2 2 2 2 2]
+    copyfile2_comparison_windows_test.go:230: smart-copyfile2-sparse peak active copies [8 8 8 8 8 8 8 8 8 8 8 8]
+    copyfile2_comparison_windows_test.go:242: matched-c vs smart-copyfile2 return: paired median -3.2%; wins 4/12
+    copyfile2_comparison_windows_test.go:242: matched-c vs smart-copyfile2 flush: paired median -6.1%; wins 3/12
+    copyfile2_comparison_windows_test.go:242: parallel vs smart-copyfile2 return: paired median 30.0%; wins 12/12
+    copyfile2_comparison_windows_test.go:242: parallel vs smart-copyfile2 flush: paired median 7.1%; wins 8/12
+    copyfile2_comparison_windows_test.go:242: robocopy vs smart-copyfile2 return: paired median -250.8%; wins 0/12
+    copyfile2_comparison_windows_test.go:242: robocopy vs smart-copyfile2 flush: paired median -70.0%; wins 0/12
+    copyfile2_comparison_windows_test.go:242: robocopy vs robocopy-mt8 return: paired median -2.5%; wins 5/12
+    copyfile2_comparison_windows_test.go:242: robocopy vs robocopy-mt8 flush: paired median 0.2%; wins 6/12
+    copyfile2_comparison_windows_test.go:242: smart-copyfile2-sparse vs smart-copyfile2 return: paired median 2.6%; wins 6/12
+    copyfile2_comparison_windows_test.go:242: smart-copyfile2-sparse vs smart-copyfile2 flush: paired median -1.1%; wins 5/12
+--- PASS: TestSmartSchedulerComparison (21.15s)
+    --- PASS: TestSmartSchedulerComparison/mixed-roots (21.15s)
+PASS
+ok  	github.com/qiyuanhuakai/dezirotransito	21.883s

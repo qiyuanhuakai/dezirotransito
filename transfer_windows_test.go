@@ -10,7 +10,7 @@ import (
 )
 
 func TestWindowsCopyPreservesExistingFileAndOnlyCopiesChosenPaths(t *testing.T) {
-	for _, engine := range []string{"native", "parallel"} {
+	for _, engine := range []string{"native", "parallel", "robocopy"} {
 		t.Run(engine, func(t *testing.T) {
 			source, dest := t.TempDir(), t.TempDir()
 			writeFile(t, filepath.Join(source, "报告.txt"), "selected")
@@ -33,7 +33,7 @@ func TestWindowsCopyPreservesExistingFileAndOnlyCopiesChosenPaths(t *testing.T) 
 }
 
 func TestWindowsCopyOfDirectoryAndCanceledJob(t *testing.T) {
-	for _, engine := range []string{"native", "parallel"} {
+	for _, engine := range []string{"native", "parallel", "robocopy"} {
 		t.Run(engine, func(t *testing.T) {
 			root, target := t.TempDir(), t.TempDir()
 			source := filepath.Join(root, "batch")
@@ -77,7 +77,7 @@ func checkFile(t *testing.T, path, want string) {
 }
 
 func TestWindowsEnginesSupplyByteTelemetry(t *testing.T) {
-	for _, engine := range []string{"native", "parallel"} {
+	for _, engine := range []string{"native", "parallel", "robocopy"} {
 		t.Run(engine, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "payload.bin")
 			f, err := os.Create(src)

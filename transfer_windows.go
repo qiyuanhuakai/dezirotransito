@@ -51,10 +51,7 @@ func publishCopy(source, dest string) error {
 	return nil
 }
 
-func (b *transferBatch) copyEntry(ctx context.Context, source, dest string, directory bool, size int64) error {
-	if !b.smart {
-		return copyNativeFile(ctx, source, dest, directory)
-	}
+func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest string, directory bool, size int64) error {
 	from, err := winPath(source)
 	if err != nil {
 		return err

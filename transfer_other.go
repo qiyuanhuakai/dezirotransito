@@ -22,7 +22,7 @@ func (*transferBatch) cleanMovedTree(context.Context, string, string, map[string
 	return errWindowsCopy
 }
 
-func (*transferBatch) copyEntry(context.Context, string, string, bool, int64) error {
+func (*transferBatch) copyIndependentEntry(context.Context, string, string, bool, int64) error {
 	return errWindowsCopy
 }
 

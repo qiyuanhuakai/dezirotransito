@@ -137,10 +137,11 @@ func TestTransferOptionsHaveRoomAtDefaultWidth(t *testing.T) {
 	a.transferPaths = []string{filepath.Join(t.TempDir(), "sample.pdf")}
 	v := ui.NewTester(a.draw, 420, 480)
 	engine, hasEngine := v.Find("CopyFile2")
+	robo, hasRobo := v.Find("Robocopy 智能")
 	conflict, hasConflict := v.Find("遇到同名项目")
 	skip, hasSkip := v.Find("跳过")
 	start, hasStart := v.Find("开始复制")
-	if !hasEngine || !hasConflict || !hasSkip || !hasStart {
+	if !hasEngine || !hasRobo || robo.X+robo.W > 420 || !hasConflict || !hasSkip || !hasStart {
 		t.Fatal(v.Texts())
 	}
 	if conflict.Y < engine.Y+engine.H+8 || start.Y < skip.Y+skip.H+8 || start.Y+start.H > 480 {

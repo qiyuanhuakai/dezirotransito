@@ -51,6 +51,13 @@ func (p *itemProgress) add(n int64) {
 	m.active += delta
 	m.written += n
 }
+
+// Credit only the remaining bytes after a backend has reported partial I/O.
+func (p *itemProgress) completeData() {
+	if p != nil {
+		p.add(p.size - p.done)
+	}
+}
 func (m *copyMeter) sample(now time.Time) byteProgress {
 	m.mu.Lock()
 	defer m.mu.Unlock()

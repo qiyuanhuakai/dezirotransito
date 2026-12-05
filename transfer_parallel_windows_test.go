@@ -13,7 +13,12 @@ import (
 
 func runTestTransfer(t *testing.T, paths []string, dest, conflict string, move bool) *transferJob {
 	t.Helper()
-	job := newTransferJob(paths, dest, "parallel", conflict)
+	return runEngineTransfer(t, paths, dest, "parallel", conflict, move)
+}
+
+func runEngineTransfer(t *testing.T, paths []string, dest, engine, conflict string, move bool) *transferJob {
+	t.Helper()
+	job := newTransferJob(paths, dest, engine, conflict)
 	job.Move = move
 	ctx := context.WithValue(t.Context(), progressKey{}, &copyMeter{})
 	job.run(ctx, func(j *transferJob) { job = *j })
@@ -196,7 +201,7 @@ func TestTransferMigrationAndInterruptedMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := loaded.Transfer
-	if job.Engine != "parallel" || loaded.Preferences.Engine != "parallel" || job.Active || job.retryable() || job.Items[0].Status != "interrupted" || job.Items[1].Status != "moved" {
+	if job.Engine != "robocopy" || loaded.Preferences.Engine != "robocopy" || job.Active || job.retryable() || job.Items[0].Status != "interrupted" || job.Items[1].Status != "moved" {
 		t.Fatal(job, loaded.Preferences.Engine)
 	}
 }
@@ -282,50 +287,54 @@ func TestMoveBetweenVolumes(t *testing.T) {
 		}
 	})
 	local := t.TempDir()
-	for _, pair := range [][2]string{{local, remote}, {remote, local}} {
-		for _, tree := range []bool{false, true} {
-			name := "payload.bin"
-			if tree {
-				name = "folder"
-			}
-			src := filepath.Join(pair[0], name)
-			rel := "."
-			if tree {
-				rel = "a.bin"
-				if err := os.MkdirAll(filepath.Join(src, "empty"), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			writeFile(t, filepath.Join(src, rel), "verified bytes")
-			if !tree {
-				copyJob := runTestTransfer(t, []string{src}, pair[1], "rename", false)
-				if item := copyJob.Items[0]; item.Status != "copied" {
-					t.Fatalf("cross-volume copy %+v", item)
-				} else {
-					checkFile(t, item.Destination, "verified bytes")
-					if err := os.Remove(item.Destination); err != nil {
+	for _, engine := range []string{"parallel", "robocopy"} {
+		t.Run(engine, func(t *testing.T) {
+			for _, pair := range [][2]string{{local, remote}, {remote, local}} {
+				for _, tree := range []bool{false, true} {
+					name := "payload.bin"
+					if tree {
+						name = "folder"
+					}
+					src := filepath.Join(pair[0], name)
+					rel := "."
+					if tree {
+						rel = "a.bin"
+						if err := os.MkdirAll(filepath.Join(src, "empty"), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					writeFile(t, filepath.Join(src, rel), "verified bytes")
+					if !tree {
+						copyJob := runEngineTransfer(t, []string{src}, pair[1], engine, "rename", false)
+						if item := copyJob.Items[0]; item.Status != "copied" {
+							t.Fatalf("cross-volume copy %+v", item)
+						} else {
+							checkFile(t, item.Destination, "verified bytes")
+							if err := os.Remove(item.Destination); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					job := runEngineTransfer(t, []string{src}, pair[1], engine, "rename", true)
+					item := job.Items[0]
+					if item.Status != "moved" || job.BytesTotal <= 0 {
+						t.Fatalf("cross-volume move %+v; copied bytes %d", item, job.BytesTotal)
+					}
+					checkFile(t, filepath.Join(item.Destination, rel), "verified bytes")
+					if tree {
+						if stat, err := os.Stat(filepath.Join(item.Destination, "empty")); err != nil || !stat.IsDir() {
+							t.Fatal("missing directory", err)
+						}
+					}
+					if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
+						t.Fatal(src, err)
+					}
+					if err := os.RemoveAll(item.Destination); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			job := runTestTransfer(t, []string{src}, pair[1], "rename", true)
-			item := job.Items[0]
-			if item.Status != "moved" || job.BytesTotal <= 0 {
-				t.Fatalf("cross-volume move %+v; copied bytes %d", item, job.BytesTotal)
-			}
-			checkFile(t, filepath.Join(item.Destination, rel), "verified bytes")
-			if tree {
-				if stat, err := os.Stat(filepath.Join(item.Destination, "empty")); err != nil || !stat.IsDir() {
-					t.Fatal("missing directory", err)
-				}
-			}
-			if _, err := os.Stat(src); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal(src, err)
-			}
-			if err := os.RemoveAll(item.Destination); err != nil {
-				t.Fatal(err)
-			}
-		}
+		})
 	}
 }
 

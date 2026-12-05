@@ -21,7 +21,7 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 					settingsGroup(c, func() {
 						kit.SettingsLabel(c, "传输引擎")
 						kit.SettingsChoices(c, "传输引擎", p.Engine, []uikit.SelectOption{
-							{Value: "native", Label: "CopyFile2"}, {Value: "parallel", Label: "智能并行"},
+							{Value: "native", Label: "CopyFile2"}, {Value: "parallel", Label: "智能并行"}, {Value: "robocopy", Label: "Robocopy 智能"},
 						}, true, false, func(value string) { p.Engine = value; a.save() })
 					})
 					settingsGroup(c, func() {

@@ -103,10 +103,10 @@ func loadShelf(path string) (shelfState, error) {
 	}
 	loaded.Preferences.IdleMinutes = 0
 	loaded.Preferences.IdleSeconds = loaded.Preferences.idleSeconds()
-	if loaded.Preferences.Engine != "native" {
+	if loaded.Preferences.Engine != "native" && loaded.Preferences.Engine != "robocopy" {
 		loaded.Preferences.Engine = "parallel"
 	}
-	if loaded.Transfer != nil && loaded.Transfer.Engine != "native" {
+	if loaded.Transfer != nil && loaded.Transfer.Engine != "native" && loaded.Transfer.Engine != "robocopy" {
 		loaded.Transfer.Engine = "parallel"
 	}
 	if job := loaded.Transfer; job != nil && job.Move && job.Active {

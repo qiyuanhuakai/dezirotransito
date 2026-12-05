@@ -55,6 +55,10 @@ var copyProgress = syscall.NewCallback(func(msg *chunkFinished, id uintptr) uint
 })
 
 func copyNativeFile(ctx context.Context, source, dest string, directory bool) error {
+	return copyNativeFileWithFlags(ctx, source, dest, directory, 0)
+}
+
+func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory bool, flags uint32) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -68,7 +72,7 @@ func copyNativeFile(ctx context.Context, source, dest string, directory bool) er
 	}
 	params := copyFileParams{}
 	params.Size = uint32(unsafe.Sizeof(params))
-	params.Flags = 1 // COPY_FILE_FAIL_IF_EXISTS
+	params.Flags = 1 | flags // COPY_FILE_FAIL_IF_EXISTS
 	if directory {
 		params.Flags |= 0x80
 	}

@@ -32,6 +32,9 @@ type transferBatch struct {
 	stageOnce                         sync.Once
 	stage                             string
 	stageErr                          error
+	robo                              *roboScheduler
+	copyEntry                         func(context.Context, string, string, bool, int64) error
+	copySibling                       func(context.Context, string, string, string, int64) (string, string, error)
 	rename                            func(string, string) error
 }
 
@@ -44,8 +47,19 @@ func newTransferBatch(parent, engine string) *transferBatch {
 	if ceiling <= 32 {
 		b.roots = min(12, ceiling)
 	}
+	b.copyEntry = b.copyIndependentEntry
+	b.copySibling = b.copyLoose
 	if engine == "native" {
+		b.copyEntry = func(ctx context.Context, src, dst string, dir bool, _ int64) error {
+			return copyNativeFile(ctx, src, dst, dir)
+		}
+		b.copySibling = nil
 		b.roots, b.ceiling, b.limit, b.largeLimit = 1, 4, 4, 4
+	}
+	if engine == "robocopy" {
+		b.robo = newRoboScheduler(b.ceiling)
+		b.copySibling = nil
+		b.ceiling, b.limit, b.largeLimit = 2, 2, 2
 	}
 	return b
 }
@@ -214,8 +228,8 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 			return dest, "skipped", nil
 		}
 	}
-	if b.smart && !move && !info.IsDir() {
-		return b.copyLoose(ctx, source, name, conflict, info.Size())
+	if b.copySibling != nil && !move && !info.IsDir() {
+		return b.copySibling(ctx, source, name, conflict, info.Size())
 	}
 	b.stageOnce.Do(func() { b.stage, b.stageErr = os.MkdirTemp(b.parent, ".dezirotransito-*") })
 	if b.stageErr != nil {
@@ -226,7 +240,12 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 	if move {
 		manifest = make(map[string]fileIdentity)
 	}
-	if err := b.copyTree(ctx, source, stage, info, manifest); err != nil {
+	if b.robo != nil {
+		stage, err = b.robo.stageItem(ctx, b, source, stage, info, manifest)
+	} else {
+		err = b.copyTree(ctx, source, stage, info, manifest)
+	}
+	if err != nil {
 		return "", "", err
 	}
 	dest, status, err := b.publish(ctx, stage, name, conflict, info.IsDir(), publishCopy)
