@@ -1,0 +1,20 @@
+pkgname={{.Name}}-bin
+pkgver='{{.ArchVersion}}'
+pkgrel=1
+pkgdesc='Native temporary shelf for files and folders'
+arch=('x86_64' 'aarch64')
+url='https://github.com/{{.Repo}}'
+license=('GPL-3.0-or-later')
+depends=('gtk3')
+provides=("{{.Name}}=$pkgver")
+conflicts=('{{.Name}}')
+options=('!strip' '!debug')
+{{range .Debs}}source_{{.Arch}}=('{{.File}}::{{.URL}}')
+sha256sums_{{.Arch}}=('{{.Hash}}')
+{{end}}noextract=("{{.Name}}_${pkgver}_amd64.deb" "{{.Name}}_${pkgver}_arm64.deb")
+package() {
+  local deb_arch=amd64
+  if [[ $CARCH == aarch64 ]]; then deb_arch=arm64; fi
+  bsdtar -xOf "$srcdir/{{.Name}}_${pkgver}_${deb_arch}.deb" data.tar.gz |
+    bsdtar -xf - -C "$pkgdir"
+}

@@ -3,3 +3,5 @@
 *.exe
 .mygo/
 !internal/wincopy/core_windows_*.syso
+/benchmark/
+/benchmarks/

@@ -55,10 +55,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends makepkg pacman-package-manager fakeroot libarchive-tools zstd
-          bash .github/packaging/arch.sh
+          go run ./.github/packaging arch
       - name: Collect installers and signed updater data
         shell: bash
-        run: python3 .github/packaging/collect.py "${{ matrix.target }}"
+        run: go run ./.github/packaging "${{ matrix.target }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: packages-${{ matrix.target }}

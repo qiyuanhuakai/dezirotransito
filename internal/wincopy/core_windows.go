@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:generate python src/generate.py
+//go:generate go run src/generate.go
 
 func entry() uintptr
 

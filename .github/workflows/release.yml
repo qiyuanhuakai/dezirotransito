@@ -20,6 +20,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: packages-*
@@ -28,14 +31,4 @@ jobs:
       - name: Verify and publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version=$(jq -r .version mygo.json)
-          test "$GITHUB_REF_NAME" = "v$version"
-          python3 .github/packaging/collect.py --verify
-          (cd packages && sha256sum * > SHA256SUMS.txt)
-          awk -v heading="## $version" '/^## / { selected = ($0 == heading) } selected { print }' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          test -s "$RUNNER_TEMP/release-notes.md"
-          flags=(--latest)
-          if [[ "${version%%+*}" == *-* ]]; then flags=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" --notes-file "$RUNNER_TEMP/release-notes.md" --title "dezirotransito $GITHUB_REF_NAME" packages/*
+        run: go run ./.github/packaging publish
