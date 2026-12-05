@@ -522,17 +522,22 @@ func TestInteriorZerosPreserveUnprobedBytes(t *testing.T) {
 }
 
 func TestSparseQueueSpansMultipleRangePages(t *testing.T) {
-	dir := chunkTestDir(t)
+	dir := t.TempDir()
 	source := filepath.Join(dir, "fragmented")
 	f, err := os.Create(source)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := localNTFS(windows.Handle(f.Fd())); !ok {
+		f.Close()
+		t.Skip("requires local NTFS sparse files")
+	}
 	var n uint32
 	if err = windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &n, nil); err != nil {
 		t.Fatal(err)
 	}
-	const size = 95<<20 + 217
+	const high = (4 << 30) - (1 << 20)
+	const size = high + (3 << 20) + 217
 	if err = f.Truncate(size); err != nil {
 		t.Fatal(err)
 	}
@@ -541,28 +546,58 @@ func TestSparseQueueSpansMultipleRangePages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The last extent spans both the 32-bit offset boundary and several IOCP slots.
+	tail := make([]byte, size-high)
+	rand.New(rand.NewSource(37)).Read(tail)
+	if _, err = f.WriteAt(tail, high); err != nil {
+		t.Fatal(err)
+	}
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	job := runTestTransfer(t, []string{source}, t.TempDir(), "rename", false)
-	if job.Items[0].Status != "copied" {
-		t.Fatal(job.Items)
-	}
-	in, err := os.Open(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer in.Close()
-	out, err := os.Open(job.Items[0].Destination)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer out.Close()
-	meta, err := readBasic(windows.Handle(out.Fd()))
-	if err != nil || meta.attributes&windows.FILE_ATTRIBUTE_SPARSE_FILE == 0 {
-		t.Fatal("missing sparse attribute", err)
-	}
-	if err = equalData(t.Context(), in, out, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"independent", "kernel"} {
+		t.Run(mode, func(t *testing.T) {
+			job := newTransferJob([]string{source}, t.TempDir(), "parallel", "rename")
+			job.IndependentIO = mode == "independent"
+			job.run(context.WithValue(t.Context(), progressKey{}, &copyMeter{}), func(j *transferJob) { job = *j })
+			if job.Items[0].Status != "copied" || (mode == "independent" && job.IOCPFiles != 1) || job.BytesDone != size {
+				t.Fatalf("items %v, IOCP files %d, bytes %d", job.Items, job.IOCPFiles, job.BytesDone)
+			}
+			in, err := os.Open(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := os.Open(job.Items[0].Destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			meta, err := readBasic(windows.Handle(out.Fd()))
+			if err != nil || meta.attributes&windows.FILE_ATTRIBUTE_SPARSE_FILE == 0 {
+				t.Fatal("missing sparse attribute", err)
+			}
+			// Hash the fragmented prefix and sample the large hole. Verify every byte of
+			// the final extent, including the nonaligned tail, without reading 4 GiB of zeros.
+			for _, span := range []struct{ at, length int64 }{{0, 95 << 20}, {high - (64 << 10), (64 << 10) + int64(len(tail))}} {
+				want, got := sha256.New(), sha256.New()
+				for _, part := range []struct {
+					file *os.File
+					hash io.Writer
+				}{{in, want}, {out, got}} {
+					n, err := io.Copy(part.hash, io.NewSectionReader(part.file, span.at, span.length))
+					if err != nil || n != span.length {
+						t.Fatalf("offset %d: read %d: %v", span.at, n, err)
+					}
+				}
+				if !bytes.Equal(want.Sum(nil), got.Sum(nil)) {
+					t.Fatalf("content differs at offset %d", span.at)
+				}
+			}
+			stat, err := out.Stat()
+			if err != nil || stat.Size() != size {
+				t.Fatalf("incorrect EOF: %v, %v", stat, err)
+			}
+		})
 	}
 }

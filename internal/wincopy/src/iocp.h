@@ -66,13 +66,22 @@ static DWORD rw_submit(const struct api *a, HANDLE h, struct rw_slot *s) {
     return err == ERROR_IO_PENDING ? 0 : err;
 }
 
-static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, LONGLONG credited) {
+static BOOL rw_fallback(DWORD err) {
+    return unavailable(err) || err == ERROR_OUTOFMEMORY || err == ERROR_NOT_ENOUGH_MEMORY ||
+           err == ERROR_NO_SYSTEM_RESOURCES || err == ERROR_NOT_ENOUGH_QUOTA;
+}
+static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, BOOL local, LONGLONG credited,
+                       const struct range_page *first) {
     const struct api *a = t->a;
     HANDLE in = NULL, out = NULL, port = NULL;
     BYTE *blocks[rw_stream_max];
     struct rw_slot slots[rw_stream_max];
-    unsigned depth = 0, reads = 0, writes = 0, ready = 0;
-    LONGLONG next = 0, completed = 0;
+    unsigned reads = 0, writes = 0, ready = 0;
+    struct range_cursor cursor;
+    cursor.page = first;
+    cursor.index = 0;
+    cursor.pos = 0;
+    cursor.end = first ? 0 : length;
     DWORD err = open_copy(a, &in, NULL, t->in, FALSE, FALSE, asynchronous, 0);
     if (err)
         return err;
@@ -86,22 +95,42 @@ static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, LONGLON
         err = a->GetLastError();
         goto done;
     }
+    // Subdivide a shared allocation for short streams and fragmented extents.
+    DWORD chunk = rw_block;
     unsigned want = t->p->batch ? 4 : rw_stream_max;
-    if (length < (LONGLONG)want * rw_block)
-        want = (unsigned)((length + rw_block - 1) / rw_block);
-    depth = borrow_blocks(t, blocks, want);
-    if (!depth) {
+    if (local) {
+        want = 4;
+        if (t->p->batch || length < (256LL << 20)) {
+            chunk = 1u << 20;
+            if (!t->p->batch) want = 8;
+        }
+        if (first && first->count) {
+            DWORD i = 0;
+            while (i < first->count && first->ranges[i].Length.QuadPart <= (256 << 10))
+                ++i;
+            if (i == first->count) {
+                chunk = 256u << 10;
+                want = t->p->batch ? 4 : rw_stream_max;
+            }
+        }
+    }
+    unsigned per_block = rw_block / chunk;
+    if (length < (LONGLONG)want * chunk)
+        want = (unsigned)((length + chunk - 1) / chunk);
+    unsigned held = borrow_blocks(t, blocks, (want + per_block - 1) / per_block);
+    if (!held) {
         err = cancelled(t) ? ERROR_OPERATION_ABORTED : ERROR_OUTOFMEMORY;
         goto done;
     }
-    if (t->p->pool_peak < depth)
-        t->p->pool_peak = depth;
+    if (t->p->pool_peak < held)
+        t->p->pool_peak = held;
+    unsigned depth = held * per_block < want ? held * per_block : want;
     for (unsigned i = 0; i < depth; ++i) {
         slots[i].phase = rw_free;
-        slots[i].data = blocks[i];
+        slots[i].data = blocks[i / per_block] + (i % per_block) * chunk;
     }
     unsigned read_limit = (depth + 1) / 2, write_limit = (depth + 1) / 2;
-    while (completed < length) {
+    while (cursor.pos < length || reads || ready || writes) {
         if (cancelled(t)) { err = ERROR_OPERATION_ABORTED; break; }
         // Oldest ready offsets get write slots first. Pending writes and
         // completed reads both hold blocks, which bounds read-ahead.
@@ -117,18 +146,24 @@ static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, LONGLON
             ++writes;
             ++t->p->write_ops;
         }
-        for (unsigned i = 0; i < depth && next < length && reads < read_limit; ++i) {
+        for (unsigned i = 0; i < depth && cursor.pos < length && reads < read_limit; ++i) {
             struct rw_slot *s = &slots[i];
             if (s->phase != rw_free) continue;
+            if (cursor.pos == cursor.end) {
+                if ((err = next_extent(t, &cursor, length))) goto drain;
+                if (cursor.pos == length) break;
+            }
             s->phase = rw_reading;
-            s->offset = next;
-            s->length = (DWORD)(length - next > rw_block ? rw_block : length - next);
+            s->offset = cursor.pos;
+            LONGLONG left = cursor.end - cursor.pos;
+            s->length = (DWORD)(left > chunk ? chunk : left);
             s->pos = 0;
             if ((err = rw_submit(a, in, s))) goto drain;
             ++reads;
             ++t->p->read_ops;
-            next += s->length;
+            cursor.pos += s->length;
         }
+        if (!reads && !writes) break; // trailing sparse hole, no packet to wait for
         DWORD bytes = 0;
         ULONG_PTR key;
         OVERLAPPED *op = NULL;
@@ -155,7 +190,6 @@ static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, LONGLON
             s->phase = rw_ready;
             if (++ready > t->p->ready_peak) t->p->ready_peak = ready;
         } else {
-            completed += s->length;
             DWORD replay = credited > s->length ? s->length : (DWORD)credited;
             credited -= replay;
             advance(t, s->length - replay);
@@ -175,7 +209,7 @@ drain:
             if (op) --pending;
         }
     }
-    return_blocks(a, blocks, depth);
+    return_blocks(a, blocks, held);
 done:
     if (port) a->CloseHandle(port);
     if (out && out != INVALID_HANDLE_VALUE) a->CloseHandle(out);

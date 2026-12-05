@@ -392,7 +392,7 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 	if err := os.WriteFile(src, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"cancel", "write-fault", "unaligned-retry", "allocation-pressure"} {
+	for _, scenario := range []string{"cancel", "write-fault", "unaligned-retry", "allocation-pressure", "one-allocation"} {
 		t.Run(scenario, func(t *testing.T) {
 			table, err := imports()
 			if err != nil {
@@ -400,7 +400,7 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 			}
 			table = slices.Clone(table)
 			state := counters{independent: 1, batch: 1}
-			if scenario == "unaligned-retry" {
+			if scenario == "unaligned-retry" || scenario == "one-allocation" {
 				state.batch = 0
 			}
 			var pin runtime.Pinner
@@ -433,14 +433,17 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 				}
 				return ok
 			})
-			refused := 0
-			if scenario == "allocation-pressure" {
+			refused, granted := 0, 0
+			if scenario == "allocation-pressure" || scenario == "one-allocation" {
 				alloc := slices.Index(kernelNames[:], "VirtualAlloc")
 				reserve := table[alloc]
 				table[alloc] = syscall.NewCallback(func(at, size, flags, prot uintptr) uintptr {
 					if size == 4<<20 {
-						refused++
-						return 0
+						if scenario == "allocation-pressure" || granted > 0 {
+							refused++
+							return 0
+						}
+						granted++
 					}
 					p, _, _ := syscall.SyscallN(reserve, at, size, flags, prot)
 					return p
@@ -458,6 +461,9 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 			}
 			if scenario == "allocation-pressure" && (refused == 0 || writes != 0) {
 				t.Fatalf("refused %d allocations, observed %d IOCP writes", refused, writes)
+			}
+			if scenario == "one-allocation" && (refused == 0 || state.poolPeak != 1) {
+				t.Fatalf("refused %d allocations, borrowed %d", refused, state.poolPeak)
 			}
 			if scenario != "allocation-pressure" && writes < 2 {
 				t.Fatalf("only %d writes, status %d", writes, r)

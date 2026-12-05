@@ -556,31 +556,55 @@ static DWORD query_ranges(struct transfer *t, LONGLONG cursor, LONGLONG size, st
     page->more = !ok;
     return 0;
 }
-static DWORD sparse_data(struct transfer *t, LONGLONG size, const struct range_page *page,
-                         struct queue *q) {
+// Walk each allocated extent once. The IOCP producer may split one extent
+// across several slots and still have older extents in flight at a page boundary.
+struct range_cursor {
+    const struct range_page *page;
     struct range_page next;
-    LONGLONG cursor = 0;
-    for (;;) {
-        if (cancelled(t))
-            return ERROR_OPERATION_ABORTED;
-        for (DWORD j = 0; j < page->count; ++j) {
-            LONGLONG at = page->ranges[j].FileOffset.QuadPart, len = page->ranges[j].Length.QuadPart;
-            if (at < cursor || at >= size || len <= 0)
-                return ERROR_INVALID_DATA;
-            if (len > size - at)
-                len = size - at;
-            DWORD e = q ? enqueue(t, q, at, at + len) : copy_range(t, at, len);
-            if (e)
-                return e;
-            cursor = at + len;
-        }
-        if (!page->more || cursor == size)
+    DWORD index;
+    LONGLONG pos, end;
+};
+static DWORD next_extent(struct transfer *t, struct range_cursor *c, LONGLONG size) {
+    if (c->index == c->page->count) {
+        if (!c->page->more || c->end == size) {
+            c->pos = c->end = size;
             return 0;
-        DWORD err = query_ranges(t, cursor, size, &next);
+        }
+        DWORD err = query_ranges(t, c->end, size, &c->next);
         if (err)
             return err;
-        page = &next;
+        c->page = &c->next;
+        c->index = 0;
+        if (!c->page->count) {
+            c->pos = c->end = size;
+            return 0;
+        }
     }
+    const FILE_ALLOCATED_RANGE_BUFFER *range = &c->page->ranges[c->index++];
+    LONGLONG at = range->FileOffset.QuadPart, len = range->Length.QuadPart;
+    if (at < c->end || at >= size || len <= 0)
+        return ERROR_INVALID_DATA;
+    c->pos = at;
+    c->end = len > size - at ? size : at + len;
+    return 0;
+}
+static DWORD sparse_data(struct transfer *t, LONGLONG size, const struct range_page *page,
+                         struct queue *q) {
+    struct range_cursor c;
+    c.page = page;
+    c.index = 0;
+    c.pos = c.end = 0;
+    while (c.end < size) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        DWORD err = next_extent(t, &c, size);
+        if (err || c.pos == size)
+            return err;
+        err = q ? enqueue(t, q, c.pos, c.end) : copy_range(t, c.pos, c.end - c.pos);
+        if (err)
+            return err;
+    }
+    return 0;
 }
 typedef unsigned char byte_vector __attribute__((ext_vector_type(16)));
 static BOOL all_zero(const BYTE *buf, DWORD n) {
@@ -841,7 +865,16 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
             BOOL use_queue = first.more || first.count > 8;
             for (DWORD i = 0; !use_queue && i < first.count; ++i)
                 use_queue = first.ranges[i].Length.QuadPart >= (8LL << 20);
-            if (use_queue && size >= (32LL << 20) && t->use_chunk) {
+            if (use_queue && size >= (32LL << 20) && t->p->independent &&
+                local_device(t, t->in) && local_device(t, t->out)) {
+                err = rw_stream(t, size, FALSE, TRUE, 0, &first);
+                if (!err) {
+                    t->p->method = 5;
+                    return 0;
+                }
+                if (!rw_fallback(err) || t->p->done != before)
+                    return err;
+            } else if (use_queue && size >= (32LL << 20) && t->use_chunk) {
                 err = pipeline(t, size, &first, FALSE);
                 if (!unavailable(err) || t->p->done != before)
                     return err;
@@ -881,7 +914,9 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
     }
     LONGLONG prefix = size;
     // Do not add seek-and-read round trips to remote sources.
-    if (size >= (32LL << 20) && local_device(t, t->in)) {
+    BOOL local_source = (size >= (32LL << 20) || (t->p->independent && size >= (8LL << 20))) &&
+                        local_device(t, t->in);
+    if (size >= (32LL << 20) && local_source) {
         if ((err = zero_tail(t, size, &prefix)))
             return err;
         if (prefix == size) {
@@ -892,24 +927,23 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
         }
     }
     if (prefix >= (8 << 20) && t->p->independent) {
-        BOOL direct = !t->p->batch && prefix == size && size >= (64LL << 20) &&
+        BOOL local = local_source && local_device(t, t->out);
+        BOOL direct = local && !t->p->batch && prefix == size && size >= (64LL << 20) &&
                       !(attr & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_INTEGRITY_STREAM)) &&
-                      local_device(t, t->in) && local_device(t, t->out) && is_ntfs(t->a, t->out);
+                      is_ntfs(t->a, t->out);
         LONGLONG bulk = direct ? prefix & ~65535LL : prefix;
-        err = rw_stream(t, bulk, direct, 0);
+        err = rw_stream(t, bulk, direct, local, 0, NULL);
         if (direct && unavailable(err)) {
             // All completions were drained. Replay on the private target and
             // suppress the bytes already credited by the noncached attempt.
             bulk = prefix;
-            err = rw_stream(t, bulk, FALSE, t->p->done - before);
+            err = rw_stream(t, bulk, FALSE, local, t->p->done - before, NULL);
         }
         if (!err && bulk < prefix)
             err = copy_range(t, bulk, prefix - bulk);
         if (!err)
             t->p->method = 5;
-        else if (t->p->done == before &&
-                 (unavailable(err) || err == ERROR_OUTOFMEMORY || err == ERROR_NOT_ENOUGH_MEMORY ||
-                  err == ERROR_NO_SYSTEM_RESOURCES || err == ERROR_NOT_ENOUGH_QUOTA))
+        else if (t->p->done == before && rw_fallback(err))
             err = copy_range(t, 0, prefix);
     } else if (prefix >= (8 << 20) && t->use_chunk) {
         // Keep sustained large writes cached: under storage contention, a noncached
