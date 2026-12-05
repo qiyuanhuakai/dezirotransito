@@ -54,7 +54,7 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends makepkg fakeroot libarchive-tools zstd
+          sudo apt-get install -y --no-install-recommends makepkg pacman-package-manager fakeroot libarchive-tools zstd
           bash .github/packaging/arch.sh
       - name: Collect installers and signed updater data
         shell: bash
