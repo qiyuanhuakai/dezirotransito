@@ -41,6 +41,7 @@ type preferences struct {
 	RemoveAfterDrag bool   `json:"removeAfterDrag"`
 	Engine          string `json:"engine"`
 	KernelChunks    bool   `json:"kernelChunks,omitempty"`
+	AdaptiveIOCP    bool   `json:"adaptiveIOCP,omitempty"`
 	WindowMode      string `json:"largeFileWindow,omitempty"`
 	Conflict        string `json:"conflict"`
 }

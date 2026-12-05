@@ -14,6 +14,8 @@ var kernelNames = [...]string{
 	"GetLastError",
 	"GlobalMemoryStatusEx",
 	"QueryPerformanceCounter",
+	"IsProcessorFeaturePresent",
+	"GetProcessAffinityMask",
 	"CloseHandle",
 	"GetFileInformationByHandleEx",
 	"SetFileInformationByHandle",

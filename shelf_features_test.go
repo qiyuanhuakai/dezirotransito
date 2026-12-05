@@ -215,6 +215,15 @@ func TestCopyWindowSettingsAndHistory(t *testing.T) {
 	a := testApp(t)
 	a.view, a.settingsTab = "settings", "copy"
 	v := ui.NewTester(a.draw, 360, 720)
+	if a.state.Preferences.AdaptiveIOCP {
+		t.Fatal("dynamic IOCP should be opt-in")
+	}
+	if err := v.Click("动态请求"); err != nil || !a.state.Preferences.AdaptiveIOCP {
+		t.Fatal("dynamic IOCP choice", err)
+	}
+	if err := v.Click("固定窗口"); err != nil || a.state.Preferences.AdaptiveIOCP {
+		t.Fatal("fixed IOCP choice", err)
+	}
 	if err := v.Click("内核分块"); err != nil || !a.state.Preferences.KernelChunks {
 		t.Fatal(err)
 	}
@@ -227,14 +236,21 @@ func TestCopyWindowSettingsAndHistory(t *testing.T) {
 		}
 	}
 	job := newTransferJob([]string{"example.bin"}, t.TempDir(), "parallel", "rename")
+	if err := v.Click("独立 IOCP 读写"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Click("动态请求"); err != nil {
+		t.Fatal(err)
+	}
 	job.WindowMode = a.state.Preferences.WindowMode
+	job.AdaptiveIOCP = a.state.Preferences.AdaptiveIOCP
 	a.state.Transfer = &job
 	path := filepath.Join(t.TempDir(), "shelf.json")
 	if err := saveShelf(path, a.state); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := loadShelf(path)
-	if err != nil || loaded.Transfer == nil || loaded.Preferences.WindowMode != "1024" || loaded.Transfer.WindowMode != "1024" {
+	if err != nil || loaded.Transfer == nil || loaded.Preferences.WindowMode != "1024" || loaded.Transfer.WindowMode != "1024" || !loaded.Transfer.AdaptiveIOCP || !loaded.Preferences.AdaptiveIOCP {
 		t.Fatal(loaded.Transfer, err)
 	}
 }

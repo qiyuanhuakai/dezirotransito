@@ -515,3 +515,100 @@ func TestIndependentLargeNamedStream(t *testing.T) {
 		}
 	}
 }
+
+// Samples are deliberately zero. Nonzero bytes elsewhere in a block, including
+// its final vector and the nonaligned EOF, must still reach the ordinary target.
+func TestIndependentZeroBlocks(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "source")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = (128 << 20) + 131
+	const mib = 1 << 20
+	block := make([]byte, mib)
+	want := sha256.New()
+	writer := io.MultiWriter(f, want)
+	for at := 0; at < size; at += mib {
+		clear(block)
+		n := min(mib, size-at)
+		switch at {
+		case 0:
+			block[0] = 1
+		case 7 * mib:
+			block[mib-1] = 2
+		case 12 * mib:
+			block[4095] = 3
+		case 24 * mib:
+			block[64] = 4
+		case 64 * mib:
+			block[33] = 5
+		case 128 * mib:
+			block[n-1] = 6
+		}
+		if _, err := writer.Write(block[:n]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"native-simd", "baseline-simd", "uncertified"} {
+		t.Run(mode, func(t *testing.T) {
+			table, err := imports()
+			if err != nil {
+				t.Fatal(err)
+			}
+			table = slices.Clone(table)
+			if mode == "baseline-simd" {
+				table[slices.Index(kernelNames[:], "IsProcessorFeaturePresent")] = syscall.NewCallback(func(uintptr) uintptr { return 0 })
+			}
+			if mode == "uncertified" {
+				index := slices.Index(kernelNames[:], "DeviceIoControl")
+				real := table[index]
+				table[index] = syscall.NewCallback(func(h, code, input, nIn, output, nOut uintptr, n *uint32, op uintptr) uintptr {
+					if code == 0x90284 { // FSCTL_QUERY_FILE_REGIONS
+						*n = 0
+						return 1
+					}
+					ok, _, _ := syscall.SyscallN(real, h, code, input, nIn, output, nOut, uintptr(unsafe.Pointer(n)), op)
+					return ok
+				})
+			}
+			dst := filepath.Join(dir, mode)
+			from, _ := windows.UTF16PtrFromString(src)
+			to, _ := windows.UTF16PtrFromString(dst)
+			state := counters{independent: 1}
+			var pin runtime.Pinner
+			pin.Pin(&state)
+			defer pin.Unpin()
+			status, _, _ := syscall.SyscallN(entry(), uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), 0, uintptr(unsafe.Pointer(&state)))
+			runtime.KeepAlive(from)
+			runtime.KeepAlive(to)
+			runtime.KeepAlive(table)
+			if status != 0 || state.done.Load() != size {
+				t.Fatalf("status %d, credited %d", status, state.done.Load())
+			}
+			out, err := os.Open(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			got := sha256.New()
+			n, err := io.Copy(got, out)
+			if err != nil || n != size || !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
+				t.Fatalf("%d bytes, hash mismatch or read error %v", n, err)
+			}
+			if mode == "uncertified" {
+				if state.zeroBytes != 0 {
+					t.Fatalf("skipped %d without a certificate", state.zeroBytes)
+				}
+			} else if state.zeroBytes == 0 {
+				t.Skip("target did not certify an empty valid prefix, or volume cloned data")
+			} else if state.zeroBytes < 100*mib || state.readOps <= state.writeOps {
+				t.Fatalf("skipped %d bytes, reads %d, writes %d", state.zeroBytes, state.readOps, state.writeOps)
+			}
+		})
+	}
+}

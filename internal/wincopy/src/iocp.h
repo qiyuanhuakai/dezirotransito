@@ -70,18 +70,188 @@ static BOOL rw_fallback(DWORD err) {
     return unavailable(err) || err == ERROR_OUTOFMEMORY || err == ERROR_NOT_ENOUGH_MEMORY ||
            err == ERROR_NO_SYSTEM_RESOURCES || err == ERROR_NOT_ENOUGH_QUOTA;
 }
-static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, BOOL local, LONGLONG credited,
-                       const struct range_page *first) {
+struct rw_pipe {
+    struct transfer *transfer;
+    HANDLE in, out, port;
+    BYTE **blocks;
+    unsigned held;
+    LONGLONG credited;
+    zero_check check;
+};
+// Return only after both handles have completed every request submitted here.
+// Consecutive spans can then reuse the same leased memory with a different layout.
+static DWORD rw_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, LONGLONG end,
+                     const struct range_page *first) {
+    struct transfer *t = pipe->transfer;
     const struct api *a = t->a;
-    HANDLE in = NULL, out = NULL, port = NULL;
-    BYTE *blocks[rw_stream_max];
+    DWORD err = 0;
     struct rw_slot slots[rw_stream_max];
     unsigned reads = 0, writes = 0, ready = 0;
     struct range_cursor cursor;
     cursor.page = first;
     cursor.index = 0;
-    cursor.pos = 0;
-    cursor.end = first ? 0 : length;
+    cursor.pos = start;
+    cursor.end = first ? 0 : end;
+    unsigned per_block = rw_block / shape.block;
+    unsigned depth = pipe->held * per_block < shape.depth ? pipe->held * per_block : shape.depth;
+    t->p->settled = depth;
+    t->p->block_mib = shape.block >> 20;
+    for (unsigned i = 0; i < depth; ++i) {
+        slots[i].phase = rw_free;
+        slots[i].data = pipe->blocks[i / per_block] + (i % per_block) * shape.block;
+    }
+    unsigned read_limit = (depth + 1) / 2;
+    BOOL lend = !first && !t->p->batch && shape.block < rw_block;
+    while (cursor.pos < end || reads || ready || writes) {
+        if (cancelled(t)) { err = ERROR_OPERATION_ABORTED; break; }
+        // Give the oldest ready buffers to the writer first. In a dense span
+        // a backlog or the final drain can use otherwise idle read capacity.
+        unsigned write_limit = lend && (ready > 1 || cursor.pos == end) ? depth : read_limit;
+        while (ready && writes < write_limit) {
+            struct rw_slot *s = NULL;
+            for (unsigned i = 0; i < depth; ++i)
+                if (slots[i].phase == rw_ready && (!s || slots[i].offset < s->offset))
+                    s = &slots[i];
+            s->phase = rw_writing;
+            s->pos = 0;
+            if ((err = rw_submit(a, pipe->out, s))) goto drain;
+            --ready;
+            ++writes;
+            ++t->p->write_ops;
+        }
+        for (unsigned i = 0; i < depth && cursor.pos < end && reads < read_limit; ++i) {
+            struct rw_slot *s = &slots[i];
+            if (s->phase != rw_free) continue;
+            if (cursor.pos == cursor.end) {
+                if ((err = next_extent(t, &cursor, end))) goto drain;
+                if (cursor.pos == end) break;
+            }
+            s->phase = rw_reading;
+            s->offset = cursor.pos;
+            LONGLONG left = cursor.end - cursor.pos;
+            s->length = (DWORD)(left > shape.block ? shape.block : left);
+            s->pos = 0;
+            if ((err = rw_submit(a, pipe->in, s))) goto drain;
+            if (s->length > t->p->peak_request) t->p->peak_request = s->length;
+            ++reads;
+            ++t->p->read_ops;
+            cursor.pos += s->length;
+        }
+        if (reads + writes > t->p->peak) t->p->peak = reads + writes;
+        if (!reads && !writes) break; // trailing sparse hole, no packet to wait for
+        DWORD bytes = 0;
+        ULONG_PTR key;
+        OVERLAPPED *op = NULL;
+        BOOL ok = a->GetQueuedCompletionStatus(pipe->port, &bytes, &key, &op, 40);
+        if (!op) {
+            err = a->GetLastError();
+            if (err == WAIT_TIMEOUT) { err = 0; continue; }
+            break;
+        }
+        struct rw_slot *s = (struct rw_slot *)op;
+        BOOL reading = s->phase == rw_reading;
+        if (reading) --reads; else --writes;
+        if (!ok) { err = a->GetLastError(); break; }
+        if (!bytes || bytes > s->length - s->pos) {
+            err = reading ? ERROR_HANDLE_EOF : ERROR_WRITE_FAULT;
+            break;
+        }
+        s->pos += bytes;
+        if (s->pos < s->length) {
+            if (cancelled(t)) { err = ERROR_OPERATION_ABORTED; break; }
+            if ((err = rw_submit(a, reading ? pipe->in : pipe->out, s))) break;
+            if (reading) ++reads; else ++writes;
+        } else {
+            if (reading) {
+                // Only a fully read, verified block in a certified-zero target
+                // can complete without a write. Other slots use disjoint offsets.
+                if (!pipe->check || s->data[0] || !pipe->check(s->data, s->length)) {
+                    s->phase = rw_ready;
+                    if (++ready > t->p->ready_peak) t->p->ready_peak = ready;
+                    continue;
+                }
+                t->p->zero_bytes += s->length;
+            }
+            DWORD replay = pipe->credited > s->length ? s->length : (DWORD)pipe->credited;
+            pipe->credited -= replay;
+            advance(t, s->length - replay);
+            s->phase = rw_free;
+        }
+    }
+drain:
+    if (reads || writes) {
+        a->CancelIoEx(pipe->in, NULL);
+        a->CancelIoEx(pipe->out, NULL);
+        unsigned pending = reads + writes;
+        while (pending) {
+            DWORD bytes;
+            ULONG_PTR key;
+            OVERLAPPED *op = NULL;
+            a->GetQueuedCompletionStatus(pipe->port, &bytes, &key, &op, INFINITE);
+            if (op) --pending;
+        }
+    }
+    return err;
+}
+
+static DWORD rw_timed_span(struct rw_pipe *pipe, struct shape shape, LONGLONG *at,
+                           LONGLONG bytes, LONGLONG *ticks) {
+    const struct api *a = pipe->transfer->a;
+    LARGE_INTEGER begin, end;
+    a->QueryPerformanceCounter(&begin);
+    DWORD err = rw_span(pipe, shape, *at, *at + bytes, NULL);
+    a->QueryPerformanceCounter(&end);
+    *ticks = end.QuadPart - begin.QuadPart;
+    if (!err) *at += bytes;
+    return err;
+}
+static BOOL rw_faster(LONGLONG candidate, LONGLONG reference) {
+    return candidate > 0 && candidate < reference - reference / 16;
+}
+static DWORD rw_adaptive(struct rw_pipe *pipe, LONGLONG length) {
+    const struct shape shapes[2] = {{4, rw_block}, {8, rw_block / 2}};
+    const LONGLONG sample = 32LL << 20, window = 512LL << 20;
+    LONGLONG at = 16LL << 20, ticks[2] = {0, 0};
+    DWORD err = rw_span(pipe, shapes[0], 0, at, NULL);
+    // Equal amounts of file data in ABBA order, after an untimed warm-up.
+    for (unsigned i = 0; !err && i < 4; ++i) {
+        unsigned wide = i == 1 || i == 2;
+        LONGLONG elapsed;
+        err = rw_timed_span(pipe, shapes[wide], &at, sample, &elapsed);
+        ticks[wide] += elapsed;
+    }
+    unsigned mode = rw_faster(ticks[1], ticks[0]);
+    LONGLONG reference = ticks[mode]; // ticks per 64 MiB
+    while (!err && length - at >= 2 * window) {
+        LONGLONG elapsed;
+        err = rw_timed_span(pipe, shapes[mode], &at, window, &elapsed);
+        if (err) break;
+        LONGLONG observed = elapsed / 8;
+        if (reference > 0 && observed > reference + reference / 4) {
+            // Startup throughput may no longer reflect storage contention.
+            // Challenge on real data before switching; a slow device alone
+            // is insufficient reason to change shape.
+            err = rw_timed_span(pipe, shapes[1 - mode], &at, 2 * sample, &elapsed);
+            if (err) break;
+            ++pipe->transfer->p->rechecks;
+            if (rw_faster(elapsed, observed)) {
+                mode = 1 - mode;
+                observed = elapsed;
+                ++pipe->transfer->p->switches;
+            }
+            reference = observed;
+        } else {
+            reference += (observed - reference) / 4;
+        }
+    }
+    return err ? err : rw_span(pipe, shapes[mode], at, length, NULL);
+}
+
+static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, BOOL local, LONGLONG credited,
+                       const struct range_page *first, zero_check check) {
+    const struct api *a = t->a;
+    HANDLE in = NULL, out = NULL, port = NULL;
+    BYTE *blocks[rw_stream_max];
     DWORD err = open_copy(a, &in, NULL, t->in, FALSE, FALSE, asynchronous, 0);
     if (err)
         return err;
@@ -100,7 +270,7 @@ static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, BOOL lo
     unsigned want = t->p->batch ? 4 : rw_stream_max;
     if (local) {
         want = 4;
-        if (t->p->batch || length < (256LL << 20)) {
+        if (check || t->p->batch || length < (256LL << 20)) {
             chunk = 1u << 20;
             if (!t->p->batch) want = 8;
         }
@@ -124,91 +294,12 @@ static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, BOOL lo
     }
     if (t->p->pool_peak < held)
         t->p->pool_peak = held;
-    unsigned depth = held * per_block < want ? held * per_block : want;
-    for (unsigned i = 0; i < depth; ++i) {
-        slots[i].phase = rw_free;
-        slots[i].data = blocks[i / per_block] + (i % per_block) * chunk;
-    }
-    unsigned read_limit = (depth + 1) / 2, write_limit = (depth + 1) / 2;
-    while (cursor.pos < length || reads || ready || writes) {
-        if (cancelled(t)) { err = ERROR_OPERATION_ABORTED; break; }
-        // Oldest ready offsets get write slots first. Pending writes and
-        // completed reads both hold blocks, which bounds read-ahead.
-        while (ready && writes < write_limit) {
-            struct rw_slot *s = NULL;
-            for (unsigned i = 0; i < depth; ++i)
-                if (slots[i].phase == rw_ready && (!s || slots[i].offset < s->offset))
-                    s = &slots[i];
-            s->phase = rw_writing;
-            s->pos = 0;
-            if ((err = rw_submit(a, out, s))) goto drain;
-            --ready;
-            ++writes;
-            ++t->p->write_ops;
-        }
-        for (unsigned i = 0; i < depth && cursor.pos < length && reads < read_limit; ++i) {
-            struct rw_slot *s = &slots[i];
-            if (s->phase != rw_free) continue;
-            if (cursor.pos == cursor.end) {
-                if ((err = next_extent(t, &cursor, length))) goto drain;
-                if (cursor.pos == length) break;
-            }
-            s->phase = rw_reading;
-            s->offset = cursor.pos;
-            LONGLONG left = cursor.end - cursor.pos;
-            s->length = (DWORD)(left > chunk ? chunk : left);
-            s->pos = 0;
-            if ((err = rw_submit(a, in, s))) goto drain;
-            ++reads;
-            ++t->p->read_ops;
-            cursor.pos += s->length;
-        }
-        if (!reads && !writes) break; // trailing sparse hole, no packet to wait for
-        DWORD bytes = 0;
-        ULONG_PTR key;
-        OVERLAPPED *op = NULL;
-        BOOL ok = a->GetQueuedCompletionStatus(port, &bytes, &key, &op, 40);
-        if (!op) {
-            err = a->GetLastError();
-            if (err == WAIT_TIMEOUT) { err = 0; continue; }
-            break;
-        }
-        struct rw_slot *s = (struct rw_slot *)op;
-        BOOL reading = s->phase == rw_reading;
-        if (reading) --reads; else --writes;
-        if (!ok) { err = a->GetLastError(); break; }
-        if (!bytes || bytes > s->length - s->pos) {
-            err = reading ? ERROR_HANDLE_EOF : ERROR_WRITE_FAULT;
-            break;
-        }
-        s->pos += bytes;
-        if (s->pos < s->length) {
-            if (cancelled(t)) { err = ERROR_OPERATION_ABORTED; break; }
-            if ((err = rw_submit(a, reading ? in : out, s))) break;
-            if (reading) ++reads; else ++writes;
-        } else if (reading) {
-            s->phase = rw_ready;
-            if (++ready > t->p->ready_peak) t->p->ready_peak = ready;
-        } else {
-            DWORD replay = credited > s->length ? s->length : (DWORD)credited;
-            credited -= replay;
-            advance(t, s->length - replay);
-            s->phase = rw_free;
-        }
-    }
-drain:
-    if (reads || writes) {
-        a->CancelIoEx(in, NULL);
-        a->CancelIoEx(out, NULL);
-        unsigned pending = reads + writes;
-        while (pending) {
-            DWORD bytes;
-            ULONG_PTR key;
-            OVERLAPPED *op = NULL;
-            a->GetQueuedCompletionStatus(port, &bytes, &key, &op, INFINITE);
-            if (op) --pending;
-        }
-    }
+    struct rw_pipe pipe = {t, in, out, port, blocks, held, credited, check};
+    struct shape chosen = {want, chunk};
+    if (direct && t->p->adaptive && held == 4 && length >= (2LL << 30))
+        err = rw_adaptive(&pipe, length);
+    else
+        err = rw_span(&pipe, chosen, 0, length, first);
     return_blocks(a, blocks, held);
 done:
     if (port) a->CloseHandle(port);

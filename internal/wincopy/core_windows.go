@@ -54,6 +54,8 @@ type counters struct {
 	requested, peak, adaptive, settled                  uint32
 	requestMiB, blockMiB, peakRequest                   uint32
 	independent, poolPeak, readyPeak, readOps, writeOps uint32
+	zeroBytes                                           int64
+	rechecks, switches                                  uint32
 }
 
 // StreamWindow reports submitted requests still awaiting collection. The
@@ -66,6 +68,8 @@ type StreamWindow struct {
 	Adaptive                               bool
 	Kernel                                 bool
 	PoolPeak, ReadyPeak, ReadOps, WriteOps uint32
+	ZeroBytes                              int64
+	Rechecks, Switches                     uint32
 }
 
 // Copy creates a staging object. When retained is supplied it returns the opened
@@ -75,6 +79,8 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 	if window != nil {
 		window.Peak, window.Settled, window.BlockMiB, window.PeakRequestMiB = 0, 0, 0, 0
 		window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps = 0, 0, 0, 0
+		window.ZeroBytes = 0
+		window.Rechecks, window.Switches = 0, 0
 	}
 	if retained != nil {
 		*retained = 0
@@ -141,6 +147,8 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 	if window != nil {
 		window.Peak, window.Settled, window.BlockMiB = state.peak, state.settled, state.blockMiB
 		window.PeakRequestMiB = state.peakRequest >> 20
+		window.ZeroBytes = state.zeroBytes
+		window.Rechecks, window.Switches = state.rechecks, state.switches
 		window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps = state.poolPeak, state.readyPeak, state.readOps, state.writeOps
 	}
 	if retained != nil {

@@ -1007,6 +1007,7 @@ func (a *application) startTransfer(retry bool, move bool) {
 		if p.Engine == "parallel" {
 			job.WindowMode = p.WindowMode
 			job.IndependentIO = !p.KernelChunks
+			job.AdaptiveIOCP = job.IndependentIO && p.AdaptiveIOCP
 		}
 		job.Move = move
 	}

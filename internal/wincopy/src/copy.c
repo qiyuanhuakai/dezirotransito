@@ -26,6 +26,8 @@ struct api {
     WIN(GetLastError);
     WIN(GlobalMemoryStatusEx);
     WIN(QueryPerformanceCounter);
+    WIN(IsProcessorFeaturePresent);
+    WIN(GetProcessAffinityMask);
     WIN(CloseHandle);
     WIN(GetFileInformationByHandleEx);
     WIN(SetFileInformationByHandle);
@@ -65,6 +67,8 @@ struct progress {
     HANDLE owned;
     ULONG requested, peak, adaptive, settled, request_mib, block_mib, peak_request;
     ULONG independent, pool_peak, ready_peak, read_ops, write_ops;
+    LONGLONG zero_bytes;
+    ULONG rechecks, switches;
 };
 struct transfer {
     const struct api *a;
@@ -606,21 +610,43 @@ static DWORD sparse_data(struct transfer *t, LONGLONG size, const struct range_p
     }
     return 0;
 }
-typedef unsigned char byte_vector __attribute__((ext_vector_type(16)));
-static BOOL all_zero(const BYTE *buf, DWORD n) {
-    byte_vector bits = {0};
-    DWORD i = 0;
-    for (; n - i >= 16; i += 16) {
-        byte_vector v;
-        __builtin_memcpy(&v, buf + i, 16);
-        bits |= v;
+// Fixed-width loads work with unaligned input. Clang lowers these to SSE2 or
+// NEON in the baseline function and AVX2 in the runtime-selected x64 variant.
+static __attribute__((always_inline)) inline BOOL zero_vectors(const BYTE *buf, DWORD n) {
+    typedef unsigned char cache_line __attribute__((ext_vector_type(64)));
+    while (n >= 64) {
+        DWORD bytes = n < 4096 ? n & ~63u : 4096;
+        cache_line bits = {0};
+        for (DWORD i = 0; i < bytes; i += 64) {
+            cache_line line;
+            __builtin_memcpy(&line, buf + i, sizeof(line));
+            bits |= line;
+        }
+        if (__builtin_reduce_or(bits))
+            return FALSE;
+        buf += bytes;
+        n -= bytes;
     }
-    if (__builtin_reduce_or(bits))
-        return FALSE;
-    for (; i < n; ++i)
+    for (DWORD i = 0; i < n; ++i)
         if (buf[i])
             return FALSE;
     return TRUE;
+}
+static BOOL all_zero(const BYTE *buf, DWORD n) {
+    return zero_vectors(buf, n);
+}
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) static BOOL all_zero_avx2(const BYTE *buf, DWORD n) {
+    return zero_vectors(buf, n);
+}
+#endif
+typedef BOOL (*zero_check)(const BYTE *, DWORD);
+static zero_check zero_checker(const struct api *a) {
+#if defined(__x86_64__)
+    if (a->IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE))
+        return all_zero_avx2;
+#endif
+    return all_zero;
 }
 static BOOL zero_sample(struct transfer *t, LONGLONG at) {
     BYTE sample[256];
@@ -677,6 +703,7 @@ static DWORD scan_range(struct transfer *t, LONGLONG start, LONGLONG size, LONGL
     DWORD err = buffer(t);
     if (err || (err = seek(t, t->in, start)))
         return err;
+    zero_check check = zero_checker(t->a);
     *end_of_data = 0;
     for (LONGLONG pos = start; pos < size;) {
         if (cancelled(t))
@@ -687,7 +714,7 @@ static DWORD scan_range(struct transfer *t, LONGLONG start, LONGLONG size, LONGL
         if (!n)
             return ERROR_HANDLE_EOF;
         pos += n;
-        if (!all_zero(t->buffer, n))
+        if (!check(t->buffer, n))
             *end_of_data = pos;
     }
     return 0;
@@ -721,11 +748,22 @@ static DWORD scan_tail(struct transfer *t, LONGLONG start, LONGLONG size, LONGLO
     }
     // Each reader reopens the locked source object and owns its file pointer.
     // The calling thread scans the remainder and joins every submitted reader.
-    struct scan_job jobs[3];
-    LONGLONG stride = ((size - start) / 4) & ~((LONGLONG)buffer_size - 1);
+    struct scan_job jobs[7];
+    unsigned readers = 4;
+    if (t->p->independent && !t->p->batch && size - start >= (256LL << 20)) {
+        DWORD_PTR affinity, system;
+        if (t->a->GetProcessAffinityMask((HANDLE)(LONG_PTR)-1, &affinity, &system)) {
+            unsigned cpus = 0;
+            while (affinity && cpus < 8) { affinity &= affinity - 1; ++cpus; }
+            LONGLONG spans = (size - start) / (64LL << 20);
+            readers = spans < cpus ? (unsigned)spans : cpus;
+            if (!readers) readers = 1;
+        }
+    }
+    LONGLONG stride = ((size - start) / readers) & ~((LONGLONG)buffer_size - 1);
     LONGLONG cursor = start;
     unsigned n = 0;
-    for (; n < 3; ++n) {
+    for (; n + 1 < readers; ++n) {
         struct scan_job *job = &jobs[n];
         job->transfer = *t;
         job->transfer.buffer = NULL;
@@ -792,6 +830,8 @@ static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
     }
     return 0;
 }
+#include "iocp.h"
+
 // A fresh, ordinary NTFS staging file reads as zero past valid data length.
 // Certify a large interior span before writing either side. Samples only select
 // a candidate; scan_tail reads every byte after last_data in that span.
@@ -827,8 +867,11 @@ static DWORD copy_zero_middle(struct transfer *t, LONGLONG size, BOOL *copied) {
     }
     spans.ranges[spans.count].FileOffset.QuadPart = last;
     spans.ranges[spans.count++].Length.QuadPart = size - last;
-    err = t->use_chunk ? pipeline(t, size, &spans, FALSE) : ERROR_NOT_SUPPORTED;
-    if (unavailable(err) && t->p->done == before) {
+    if (t->p->independent)
+        err = rw_stream(t, size, FALSE, TRUE, 0, &spans, NULL);
+    else
+        err = t->use_chunk ? pipeline(t, size, &spans, FALSE) : ERROR_NOT_SUPPORTED;
+    if ((t->p->independent ? rw_fallback(err) : unavailable(err)) && t->p->done == before) {
         err = copy_range(t, 0, last_data);
         if (!err)
             err = copy_range(t, last, size - last);
@@ -839,7 +882,6 @@ static DWORD copy_zero_middle(struct transfer *t, LONGLONG size, BOOL *copied) {
     }
     return err;
 }
-#include "iocp.h"
 
 static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
     BOOL sparse = (attr & FILE_ATTRIBUTE_SPARSE_FILE) != 0;
@@ -867,7 +909,7 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
                 use_queue = first.ranges[i].Length.QuadPart >= (8LL << 20);
             if (use_queue && size >= (32LL << 20) && t->p->independent &&
                 local_device(t, t->in) && local_device(t, t->out)) {
-                err = rw_stream(t, size, FALSE, TRUE, 0, &first);
+                err = rw_stream(t, size, FALSE, TRUE, 0, &first, NULL);
                 if (!err) {
                     t->p->method = 5;
                     return 0;
@@ -928,16 +970,24 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
     }
     if (prefix >= (8 << 20) && t->p->independent) {
         BOOL local = local_source && local_device(t, t->out);
-        BOOL direct = local && !t->p->batch && prefix == size && size >= (64LL << 20) &&
+        // Samples choose whether full-buffer verification is worth its cost.
+        // Only a complete source check and a certified-zero fresh target allow omission.
+        zero_check check = NULL;
+        if (local && prefix == size && size >= (128LL << 20) &&
+            (size < (2LL << 30) || t->p->batch || t->p->adaptive) &&
+            zero_sample(t, size / 8) && zero_sample(t, (size / 8) * 3) &&
+            valid_prefix(t, t->out, 0, size) == 0)
+            check = zero_checker(t->a);
+        BOOL direct = local && !check && !t->p->batch && prefix == size && size >= (64LL << 20) &&
                       !(attr & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_INTEGRITY_STREAM)) &&
                       is_ntfs(t->a, t->out);
         LONGLONG bulk = direct ? prefix & ~65535LL : prefix;
-        err = rw_stream(t, bulk, direct, local, 0, NULL);
+        err = rw_stream(t, bulk, direct, local, 0, NULL, check);
         if (direct && unavailable(err)) {
             // All completions were drained. Replay on the private target and
             // suppress the bytes already credited by the noncached attempt.
             bulk = prefix;
-            err = rw_stream(t, bulk, FALSE, local, t->p->done - before, NULL);
+            err = rw_stream(t, bulk, FALSE, local, t->p->done - before, NULL, NULL);
         }
         if (!err && bulk < prefix)
             err = copy_range(t, bulk, prefix - bulk);
@@ -1297,6 +1347,7 @@ DWORD deziro_rename(const struct api *a, HANDLE file, const WCHAR *leaf, ULONG c
 // Compare locked handles before a cross-volume move releases its source.
 // The fixed-width loads compile to SSE2 on amd64 and NEON on arm64.
 
+typedef unsigned char byte_vector __attribute__((ext_vector_type(16)));
 static BOOL same_bytes(const BYTE *a, const BYTE *b, DWORD n) {
     DWORD i = 0;
     byte_vector diff = {0};

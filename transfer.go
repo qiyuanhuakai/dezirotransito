@@ -19,6 +19,7 @@ type transferJob struct {
 	ZeroTailFiles int64          `json:"zeroTailFiles,omitempty"`
 	IOCPFiles     int64          `json:"iocpFiles,omitempty"`
 	IndependentIO bool           `json:"independentIO,omitempty"`
+	AdaptiveIOCP  bool           `json:"adaptiveIOCP,omitempty"`
 	ChunkFiles    int64          `json:"chunkFiles,omitempty"`
 	PeakWorkers   int            `json:"peakWorkers,omitempty"`
 	Active        bool           `json:"active,omitempty"`
@@ -103,6 +104,7 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	batch := makeBatch(parent, j.Engine)
 	batch.windowMode = j.WindowMode
 	batch.independentIO = j.IndependentIO
+	batch.adaptiveIOCP = j.AdaptiveIOCP
 
 	// Keep identical target names in input order, even with the skip policy.
 	var groups [][]int
@@ -161,8 +163,12 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	if batch.robo != nil && !j.Move {
 		groups = batch.robo.plan(ctx, j.Items, groups, parent, j.Conflict)
 	}
-	if !j.Move && j.Conflict == "rename" && (batch.native || batch.robo != nil) {
+	if !j.Move && j.Conflict == "rename" && (batch.native || batch.robo != nil || batch.independentIO) {
 		groups = batch.stageNameGroups(groups)
+		if batch.independentIO && !batch.multipleRoots && len(groups) > 1 {
+			batch.multipleRoots = true
+			batch.tuneStorage(false)
+		}
 	}
 	if meter != nil {
 		count := 0

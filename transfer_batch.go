@@ -29,7 +29,7 @@ const (
 
 // One budget for every selected file and every directory walker in the job.
 type transferBatch struct {
-	independentIO                        bool
+	independentIO, adaptiveIOCP          bool
 	chunkFiles, zeroTailFiles, iocpFiles atomic.Int64
 	parent                               string
 	primed, remote, native               bool
@@ -246,6 +246,8 @@ type fileIdentity struct {
 	mtime, size       int64
 }
 
+type nameTurnKey struct{}
+
 // Stage equal-basename selections concurrently, then publish them in input
 // order. A failed staging operation must also pass its predecessor's turn.
 type nameTurn struct {
@@ -368,6 +370,9 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 		}
 	}
 	if b.copySibling != nil && !move && !info.IsDir() {
+		if turn, ok := b.nameTurns[n]; ok {
+			ctx = context.WithValue(ctx, nameTurnKey{}, turn)
+		}
 		return b.copySibling(ctx, source, name, conflict, info.Size())
 	}
 	b.stageOnce.Do(func() { b.stage, b.stageErr = os.MkdirTemp(b.parent, ".dezirotransito-*") })

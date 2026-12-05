@@ -41,6 +41,7 @@ def fixture(base, case):
         "wide": (1024, 4096, 1),
         "eight-roots": (128, 64 << 10, 0),
         "collision-set": (192, 4096, 0),
+        "buried-large": (320, 4096, 0),
         "tree": (512, 4096, 16),
         "media": (8, 16 << 20, 0),
         "large-set": (4, 64 << 20, 0),
@@ -82,6 +83,8 @@ def fixture(base, case):
         if (case == "mixed-heavy-first" and i < 8) or (
             case == "mixed-small-first" and i >= 64
         ):
+            length = 64 << 20
+        if case == "buried-large" and 152 <= i < 160:
             length = 64 << 20
         if case == "collision-set":
             path = src / str(i) / "note.bin"
@@ -213,6 +216,7 @@ def compare(
     window_sweep=False,
     file_window=None,
     request_matrix=None,
+    adaptive_iocp=False,
 ):
     overrides = {}
     if cpus:
@@ -343,18 +347,21 @@ def compare(
                             "Engine": engine,
                             **overrides.get(name, {}),
                         }
+                        if adaptive_iocp and name == "new-parallel":
+                            request["AdaptiveIOCP"] = True
                         if (
                             case in ("late-giant", "skewed-large")
                             and engine == "parallel"
                         ):
                             request["TracePath"] = str(paths[-1])
-                        if name == "new-parallel" and case in (
+                        if name in ("old-parallel", "new-parallel") and case in (
                             "single1g",
                             "single4g",
                             "single10g",
+                            "islands1g",
                         ):
                             request["TraceWindow"] = True
-                            if file_window:
+                            if file_window and name == "new-parallel":
                                 request["WindowMode"] = file_window
                         proc.stdin.write(json.dumps(request) + "\n")
                         proc.stdin.flush()
@@ -451,6 +458,7 @@ if __name__ == "__main__":
         "--request-matrix",
         help="comma-separated request MiB x window MiB, auto, previous-auto, native or robocopy",
     )
+    parser.add_argument("--adaptive-iocp", action="store_true", help="enable dynamic IOCP requests on the new parallel worker")
     parser.add_argument("--window-sweep", action="store_true")
     parser.add_argument("--wide-sweep", action="store_true")
     parser.add_argument("--robo-matrix", action="store_true")
@@ -481,4 +489,5 @@ if __name__ == "__main__":
         args.window_sweep,
         args.file_window,
         args.request_matrix,
+        args.adaptive_iocp,
     )

@@ -32,7 +32,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 			Threads, Processes        int
 			NativeWidth, Width        int
 			Trace, Trial, NativeTrial bool
-			TraceWindow               bool
+			TraceWindow, AdaptiveIOCP bool
 			RequestMiB                uint32
 		}
 		if err := json.Unmarshal(input.Bytes(), &q); err != nil {
@@ -45,6 +45,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 		start := time.Now()
 		job := newTransferJob(q.Paths, q.Destination, q.Engine, "rename")
 		job.Move = q.Move
+		job.AdaptiveIOCP = q.AdaptiveIOCP
 		job.WindowMode = q.WindowMode
 		if q.WindowMode != "" || q.RequestMiB > 0 {
 			job.IndependentIO = false
@@ -180,6 +181,8 @@ func TestEngineComparisonWorker(t *testing.T) {
 		}
 		if q.TraceWindow {
 			result["pool_blocks"], result["ready_peak"], result["read_ops"], result["write_ops"] = window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps
+			result["zero_bytes"] = window.ZeroBytes
+			result["rechecks"], result["switches"] = window.Rechecks, window.Switches
 			result["block_mib"] = window.BlockMiB
 			result["peak_request_mib"] = window.PeakRequestMiB
 			result["pending_peak"] = window.Peak

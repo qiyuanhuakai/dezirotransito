@@ -488,8 +488,8 @@ func TestSettingsCopyFile2UsesOwnAdmissionPolicy(t *testing.T) {
 	}
 }
 
-func TestSystemEngineMissingNamePredecessor(t *testing.T) {
-	for _, engine := range []string{"native", "robocopy"} {
+func TestMissingNamePredecessor(t *testing.T) {
+	for _, engine := range []string{"parallel", "native", "robocopy"} {
 		t.Run(engine, func(t *testing.T) {
 			var paths []string
 			for i := range 3 {
@@ -549,4 +549,69 @@ func TestRobocopyIsolatesLockedMember(t *testing.T) {
 		}
 	}
 	t.Logf("started %d Robocopy processes", launches.Load())
+}
+
+// A staged sibling waiting for its name must leave the only I/O permit
+// available to an earlier input. Cancellation must discard its private file.
+func TestOrderedSiblingReleasesPermit(t *testing.T) {
+	for _, cancelBeforePublish := range []bool{false, true} {
+		t.Run(fmt.Sprint(cancelBeforePublish), func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "note.bin")
+			dst := t.TempDir()
+			writeFile(t, src, "data")
+			b := newTransferBatch(dst, "parallel")
+			b.independentIO = true
+			b.limit = 1
+			previous := make(chan struct{})
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			ctx = context.WithValue(ctx, nameTurnKey{}, nameTurn{previous: previous})
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := b.copyLoose(ctx, src, "note.bin", "rename", 4)
+				done <- err
+			}()
+			for {
+				files, err := os.ReadDir(dst)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(files) > 0 {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("returned before staging: %v", err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(time.Millisecond):
+				}
+			}
+			release, err := b.acquire(ctx, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release()
+			if cancelBeforePublish {
+				cancel()
+			} else {
+				close(previous)
+			}
+			err = <-done
+			if cancelBeforePublish {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+				files, e := os.ReadDir(dst)
+				if e != nil || len(files) != 0 {
+					t.Fatalf("remaining files %v, error %v", files, e)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkFile(t, filepath.Join(dst, "note.bin"), "data")
+			}
+		})
+	}
 }

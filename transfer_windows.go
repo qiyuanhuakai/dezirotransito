@@ -153,11 +153,6 @@ func (b *transferBatch) copyLooseWithWindow(ctx context.Context, source, name, c
 	progress := progressFrom(ctx)
 	progress.include(size)
 	progress.endEnumeration()
-	release, e := b.acquire(ctx, size)
-	if e != nil {
-		return "", "", e
-	}
-	defer release()
 	from, e := winPath(source)
 	if e != nil {
 		return "", "", e
@@ -167,8 +162,24 @@ func (b *transferBatch) copyLooseWithWindow(ctx context.Context, source, name, c
 	if e != nil {
 		return "", "", e
 	}
+	if b.independentIO && b.adaptiveIOCP && !b.multipleRoots && size >= 2<<30 && b.storage() == seekFast {
+		if window == nil {
+			window = &wincopy.StreamWindow{}
+		}
+		window.Adaptive = true
+	}
+	release, e := b.acquire(ctx, size)
+	if e != nil {
+		return "", "", e
+	}
 	var owned windows.Handle
 	method, e := wincopy.Copy(ctx, from, to, false, b.multipleRoots, size, progress.add, &owned, b.streamOptions(window))
+	turn, ordered := ctx.Value(nameTurnKey{}).(nameTurn)
+	if ordered {
+		release() // The earlier input may still need an I/O permit to finish.
+	} else {
+		defer release()
+	}
 	published := false
 	defer func() {
 		if owned == 0 {
@@ -181,6 +192,11 @@ func (b *transferBatch) copyLooseWithWindow(ctx context.Context, source, name, c
 	}()
 	if e != nil {
 		return "", "", &fs.PathError{Op: "传输", Path: source, Err: e}
+	}
+	if ordered {
+		if e := turn.wait(ctx); e != nil {
+			return "", "", e
+		}
 	}
 	b.recordMethod(method)
 	dest, status, err = b.publishSibling(ctx, stage, name, conflict, false, func(_, final string) error {
