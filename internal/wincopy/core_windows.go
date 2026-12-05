@@ -55,7 +55,7 @@ type counters struct {
 	requestMiB, blockMiB, peakRequest                   uint32
 	independent, poolPeak, readyPeak, readOps, writeOps uint32
 	zeroBytes                                           int64
-	rechecks, switches                                  uint32
+	rechecks, switches, pendingBytesPeak                uint32
 }
 
 // StreamWindow reports submitted requests still awaiting collection. The
@@ -70,6 +70,8 @@ type StreamWindow struct {
 	PoolPeak, ReadyPeak, ReadOps, WriteOps uint32
 	ZeroBytes                              int64
 	Rechecks, Switches                     uint32
+	// Peak bytes submitted to IOCP for which completion has yet to be collected.
+	PendingBytesPeak uint32
 }
 
 // Copy creates a staging object. When retained is supplied it returns the opened
@@ -80,7 +82,7 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 		window.Peak, window.Settled, window.BlockMiB, window.PeakRequestMiB = 0, 0, 0, 0
 		window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps = 0, 0, 0, 0
 		window.ZeroBytes = 0
-		window.Rechecks, window.Switches = 0, 0
+		window.Rechecks, window.Switches, window.PendingBytesPeak = 0, 0, 0
 	}
 	if retained != nil {
 		*retained = 0
@@ -148,7 +150,7 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 		window.Peak, window.Settled, window.BlockMiB = state.peak, state.settled, state.blockMiB
 		window.PeakRequestMiB = state.peakRequest >> 20
 		window.ZeroBytes = state.zeroBytes
-		window.Rechecks, window.Switches = state.rechecks, state.switches
+		window.Rechecks, window.Switches, window.PendingBytesPeak = state.rechecks, state.switches, state.pendingBytesPeak
 		window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps = state.poolPeak, state.readyPeak, state.readOps, state.writeOps
 	}
 	if retained != nil {

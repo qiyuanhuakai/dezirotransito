@@ -392,7 +392,7 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 	if err := os.WriteFile(src, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"cancel", "write-fault", "unaligned-retry", "allocation-pressure", "one-allocation"} {
+	for _, scenario := range []string{"cancel", "write-fault", "unaligned-retry", "allocation-pressure", "one-allocation", "wide-retry", "wide-allocation"} {
 		t.Run(scenario, func(t *testing.T) {
 			table, err := imports()
 			if err != nil {
@@ -400,7 +400,11 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 			}
 			table = slices.Clone(table)
 			state := counters{independent: 1, batch: 1}
-			if scenario == "unaligned-retry" || scenario == "one-allocation" {
+			wide := scenario == "wide-retry" || scenario == "wide-allocation"
+			if wide {
+				state.requested, state.requestMiB = 4, 8
+			}
+			if scenario == "unaligned-retry" || scenario == "one-allocation" || wide {
 				state.batch = 0
 			}
 			var pin runtime.Pinner
@@ -426,7 +430,7 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 							state.cancel.Store(1)
 						case "write-fault":
 							*n = 0
-						case "unaligned-retry":
+						case "unaligned-retry", "wide-retry":
 							*n = 1 // the direct handle rejects the resulting unaligned remainder
 						}
 					}
@@ -434,11 +438,15 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 				return ok
 			})
 			refused, granted := 0, 0
-			if scenario == "allocation-pressure" || scenario == "one-allocation" {
+			if scenario == "allocation-pressure" || scenario == "one-allocation" || scenario == "wide-allocation" {
 				alloc := slices.Index(kernelNames[:], "VirtualAlloc")
 				reserve := table[alloc]
 				table[alloc] = syscall.NewCallback(func(at, size, flags, prot uintptr) uintptr {
-					if size == 4<<20 {
+					if size == 32<<20 && scenario == "wide-allocation" {
+						refused++
+						return 0
+					}
+					if size == 4<<20 && scenario != "wide-allocation" {
 						if scenario == "allocation-pressure" || granted > 0 {
 							refused++
 							return 0
@@ -458,6 +466,12 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 			runtime.KeepAlive(to)
 			if state.method == 2 {
 				t.Skip("volume completed a block clone")
+			}
+			if scenario == "wide-retry" && (state.peakRequest != 8<<20 || state.blockMiB != 4 || drained == 0 || state.method != 5) {
+				t.Fatalf("wide retry failed: peak %d, settled %d MiB, drained %d, method %d", state.peakRequest, state.blockMiB, drained, state.method)
+			}
+			if scenario == "wide-allocation" && (refused != 1 || state.poolPeak != 2 || state.peakRequest != 1<<20 || state.method != 5) {
+				t.Fatalf("wide lease fallback failed: refused %d, held %d, peak %d, method %d", refused, state.poolPeak, state.peakRequest, state.method)
 			}
 			if scenario == "allocation-pressure" && (refused == 0 || writes != 0) {
 				t.Fatalf("refused %d allocations, observed %d IOCP writes", refused, writes)

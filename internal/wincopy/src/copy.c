@@ -68,7 +68,7 @@ struct progress {
     ULONG requested, peak, adaptive, settled, request_mib, block_mib, peak_request;
     ULONG independent, pool_peak, ready_peak, read_ops, write_ops;
     LONGLONG zero_bytes;
-    ULONG rechecks, switches;
+    ULONG rechecks, switches, pending_bytes_peak;
 };
 struct transfer {
     const struct api *a;

@@ -151,7 +151,7 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 						kit.SettingsChoices(c, "单个大文件", window, []uikit.SelectOption{
 							{Value: "fixed", Label: "固定窗口"}, {Value: "adaptive", Label: "动态请求"},
 						}, true, false, func(v string) { p.AdaptiveIOCP = v == "adaptive"; a.save() })
-						ui.Text(c, "单独复制至少 2 GiB 的普通文件到快速本地 NTFS 卷时，动态请求会实测并调整请求大小。").FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+						ui.Text(c, "单独复制至少 2 GiB 的普通文件到快速本地 NTFS 卷时，动态请求会实测并调整请求大小。文件达到 8 GiB 时可试用 64 MiB 在途窗口。").FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
 						return
 					}
 					settingsGroup(c, func() {

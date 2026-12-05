@@ -33,7 +33,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 			NativeWidth, Width        int
 			Trace, Trial, NativeTrial bool
 			TraceWindow, AdaptiveIOCP bool
-			RequestMiB                uint32
+			RequestMiB, IOCPDepth     uint32
 		}
 		if err := json.Unmarshal(input.Bytes(), &q); err != nil {
 			t.Fatal(err)
@@ -47,7 +47,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 		job.Move = q.Move
 		job.AdaptiveIOCP = q.AdaptiveIOCP
 		job.WindowMode = q.WindowMode
-		if q.WindowMode != "" || q.RequestMiB > 0 {
+		if q.WindowMode != "" || (q.RequestMiB > 0 && q.IOCPDepth == 0) {
 			job.IndependentIO = false
 		}
 		update := func(j *transferJob) { job = *j }
@@ -85,6 +85,9 @@ func TestEngineComparisonWorker(t *testing.T) {
 						window = *planned
 					}
 					window.RequestMiB = q.RequestMiB
+					if q.IOCPDepth != 0 {
+						window.Limit = q.IOCPDepth
+					}
 					return b.copyLooseWithWindow(ctx, src, name, conflict, size, &window)
 				}
 				return b
@@ -183,6 +186,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 			result["pool_blocks"], result["ready_peak"], result["read_ops"], result["write_ops"] = window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps
 			result["zero_bytes"] = window.ZeroBytes
 			result["rechecks"], result["switches"] = window.Rechecks, window.Switches
+			result["pending_bytes_peak"] = window.PendingBytesPeak
 			result["block_mib"] = window.BlockMiB
 			result["peak_request_mib"] = window.PeakRequestMiB
 			result["pending_peak"] = window.Peak

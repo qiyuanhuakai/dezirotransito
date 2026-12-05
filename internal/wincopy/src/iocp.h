@@ -1,6 +1,7 @@
 // An outstanding slot owns its buffer until its write completion is dequeued.
 // All independent streams share the aligned blocks; idle processes retain none.
 enum { rw_block = 4u << 20, rw_pool_max = 64, rw_stream_max = 16 };
+static const struct shape rw_large_shape = {4, 16u << 20};
 static SRWLOCK rw_lock;
 static CONDITION_VARIABLE rw_available;
 static void *rw_idle;
@@ -26,10 +27,25 @@ static unsigned borrow_blocks(struct transfer *t, BYTE **blocks, unsigned want) 
     a->ReleaseSRWLockExclusive(&rw_lock);
     return n;
 }
-static void return_blocks(const struct api *a, BYTE **blocks, unsigned n) {
+// A wide stream needs contiguous space per request. Only start a wide lease
+// when the shared pool is idle. Charge it in the same 4 MiB units.
+static BYTE *try_wide_buffer(const struct api *a, unsigned units) {
+    BYTE *buffer = NULL;
+    a->AcquireSRWLockExclusive(&rw_lock);
+    if (!rw_checked_out) {
+        buffer = a->VirtualAlloc(NULL, (SIZE_T)units * rw_block,
+                                 MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (buffer) rw_checked_out = units;
+    }
+    a->ReleaseSRWLockExclusive(&rw_lock);
+    return buffer;
+}
+
+static void return_blocks(const struct api *a, BYTE **blocks, unsigned n, BYTE *wide) {
     a->AcquireSRWLockExclusive(&rw_lock);
     rw_checked_out -= n;
-    for (unsigned i = 0; i < n; ++i) {
+    if (wide) a->VirtualFree(wide, 0, MEM_RELEASE);
+    for (unsigned i = 0; !wide && i < n; ++i) {
         *(void **)blocks[i] = rw_idle;
         rw_idle = blocks[i];
     }
@@ -77,28 +93,33 @@ struct rw_pipe {
     unsigned held;
     LONGLONG credited;
     zero_check check;
+    BYTE *wide;
+    BOOL narrow_only;
 };
 // Return only after both handles have completed every request submitted here.
 // Consecutive spans can then reuse the same leased memory with a different layout.
-static DWORD rw_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, LONGLONG end,
+static DWORD rw_submit_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, LONGLONG end,
                      const struct range_page *first) {
     struct transfer *t = pipe->transfer;
     const struct api *a = t->a;
     DWORD err = 0;
     struct rw_slot slots[rw_stream_max];
     unsigned reads = 0, writes = 0, ready = 0;
+    DWORD pending_bytes = 0;
     struct range_cursor cursor;
     cursor.page = first;
     cursor.index = 0;
     cursor.pos = start;
     cursor.end = first ? 0 : end;
     unsigned per_block = rw_block / shape.block;
-    unsigned depth = pipe->held * per_block < shape.depth ? pipe->held * per_block : shape.depth;
+    unsigned capacity = pipe->wide ? (pipe->held * rw_block) / shape.block : pipe->held * per_block;
+    unsigned depth = capacity < shape.depth ? capacity : shape.depth;
     t->p->settled = depth;
     t->p->block_mib = shape.block >> 20;
     for (unsigned i = 0; i < depth; ++i) {
         slots[i].phase = rw_free;
-        slots[i].data = pipe->blocks[i / per_block] + (i % per_block) * shape.block;
+        slots[i].data = pipe->wide ? pipe->wide + (SIZE_T)i * shape.block
+                                   : pipe->blocks[i / per_block] + (i % per_block) * shape.block;
     }
     unsigned read_limit = (depth + 1) / 2;
     BOOL lend = !first && !t->p->batch && shape.block < rw_block;
@@ -115,6 +136,7 @@ static DWORD rw_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, L
             s->phase = rw_writing;
             s->pos = 0;
             if ((err = rw_submit(a, pipe->out, s))) goto drain;
+            pending_bytes += s->length;
             --ready;
             ++writes;
             ++t->p->write_ops;
@@ -134,9 +156,11 @@ static DWORD rw_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, L
             if ((err = rw_submit(a, pipe->in, s))) goto drain;
             if (s->length > t->p->peak_request) t->p->peak_request = s->length;
             ++reads;
+            pending_bytes += s->length;
             ++t->p->read_ops;
             cursor.pos += s->length;
         }
+        if (pending_bytes > t->p->pending_bytes_peak) t->p->pending_bytes_peak = pending_bytes;
         if (reads + writes > t->p->peak) t->p->peak = reads + writes;
         if (!reads && !writes) break; // trailing sparse hole, no packet to wait for
         DWORD bytes = 0;
@@ -156,6 +180,7 @@ static DWORD rw_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, L
             err = reading ? ERROR_HANDLE_EOF : ERROR_WRITE_FAULT;
             break;
         }
+        pending_bytes -= bytes;
         s->pos += bytes;
         if (s->pos < s->length) {
             if (cancelled(t)) { err = ERROR_OPERATION_ABORTED; break; }
@@ -194,6 +219,24 @@ drain:
     return err;
 }
 
+static DWORD rw_span(struct rw_pipe *pipe, struct shape shape, LONGLONG start, LONGLONG end,
+                     const struct range_page *first) {
+    const struct shape narrow = {4, rw_block};
+    if (pipe->narrow_only) shape = narrow;
+    if (!pipe->wide || (shape.block <= rw_block && shape.depth * shape.block <= 4 * rw_block))
+        return rw_submit_span(pipe, shape, start, end, first);
+
+    LONGLONG before = pipe->transfer->p->done, credit = pipe->credited;
+    DWORD err = rw_submit_span(pipe, shape, start, end, first);
+    if (!rw_fallback(err) && err != ERROR_INVALID_USER_BUFFER) return err;
+
+    // The rejected span has drained. Replay its disjoint writes at the same
+    // offsets with smaller requests and suppress progress already reported.
+    pipe->credited = credit + (pipe->transfer->p->done - before);
+    pipe->narrow_only = TRUE;
+    return rw_submit_span(pipe, narrow, start, end, first);
+}
+
 static DWORD rw_timed_span(struct rw_pipe *pipe, struct shape shape, LONGLONG *at,
                            LONGLONG bytes, LONGLONG *ticks) {
     const struct api *a = pipe->transfer->a;
@@ -209,24 +252,31 @@ static BOOL rw_faster(LONGLONG candidate, LONGLONG reference) {
     return candidate > 0 && candidate < reference - reference / 16;
 }
 static DWORD rw_adaptive(struct rw_pipe *pipe, LONGLONG length) {
-    const struct shape shapes[2] = {{4, rw_block}, {8, rw_block / 2}};
-    const LONGLONG sample = 32LL << 20, window = 512LL << 20;
+    struct shape shapes[2] = {{4, rw_block}, {8, rw_block / 2}};
+    LONGLONG sample = 32LL << 20, window = 512LL << 20;
     LONGLONG at = 16LL << 20, ticks[2] = {0, 0};
-    DWORD err = rw_span(pipe, shapes[0], 0, at, NULL);
+    if (pipe->wide) {
+        shapes[1] = rw_large_shape;
+        // Touch the whole lease with useful data before either timed mode.
+        at = (LONGLONG)shapes[1].depth * shapes[1].block;
+        sample = 2 * at;
+        window = 1LL << 30;
+    }
+    DWORD err = rw_span(pipe, shapes[pipe->wide != NULL], 0, at, NULL);
     // Equal amounts of file data in ABBA order, after an untimed warm-up.
-    for (unsigned i = 0; !err && i < 4; ++i) {
+    for (unsigned i = 0; !err && !pipe->narrow_only && i < 4; ++i) {
         unsigned wide = i == 1 || i == 2;
         LONGLONG elapsed;
         err = rw_timed_span(pipe, shapes[wide], &at, sample, &elapsed);
         ticks[wide] += elapsed;
     }
     unsigned mode = rw_faster(ticks[1], ticks[0]);
-    LONGLONG reference = ticks[mode]; // ticks per 64 MiB
-    while (!err && length - at >= 2 * window) {
+    LONGLONG reference = ticks[mode]; // ticks per two samples
+    while (!err && !pipe->narrow_only && length - at >= 2 * window) {
         LONGLONG elapsed;
         err = rw_timed_span(pipe, shapes[mode], &at, window, &elapsed);
         if (err) break;
-        LONGLONG observed = elapsed / 8;
+        LONGLONG observed = elapsed / (window / (2 * sample));
         if (reference > 0 && observed > reference + reference / 4) {
             // Startup throughput may no longer reflect storage contention.
             // Challenge on real data before switching; a slow device alone
@@ -287,20 +337,37 @@ static DWORD rw_stream(struct transfer *t, LONGLONG length, BOOL direct, BOOL lo
     unsigned per_block = rw_block / chunk;
     if (length < (LONGLONG)want * chunk)
         want = (unsigned)((length + chunk - 1) / chunk);
-    unsigned held = borrow_blocks(t, blocks, (want + per_block - 1) / per_block);
+    BYTE *wide = NULL;
+    unsigned held = 0;
+    struct shape expanded = {0, 0};
+    if (direct && t->p->adaptive && length >= (8LL << 30))
+        expanded = rw_large_shape;
+    // Explicit shapes are supplied by the independent-engine benchmark.
+    if (direct && t->p->request_mib >= 4 && t->p->request_mib <= 64 &&
+        t->p->requested >= 2 && t->p->requested <= rw_stream_max &&
+        (t->p->request_mib & (t->p->request_mib - 1)) == 0)
+        expanded = (struct shape){t->p->requested, t->p->request_mib << 20};
+    unsigned units = expanded.depth * (expanded.block / rw_block);
+    if (units && units <= rw_pool_max && (wide = try_wide_buffer(a, units))) {
+        held = units;
+        want = expanded.depth;
+        chunk = expanded.block;
+    }
+    if (!wide) held = borrow_blocks(t, blocks, (want + per_block - 1) / per_block);
     if (!held) {
         err = cancelled(t) ? ERROR_OPERATION_ABORTED : ERROR_OUTOFMEMORY;
         goto done;
     }
     if (t->p->pool_peak < held)
         t->p->pool_peak = held;
-    struct rw_pipe pipe = {t, in, out, port, blocks, held, credited, check};
+    struct rw_pipe pipe = {t, in, out, port, blocks, held, credited, check, wide, FALSE};
     struct shape chosen = {want, chunk};
-    if (direct && t->p->adaptive && held == 4 && length >= (2LL << 30))
+    if (direct && t->p->adaptive && !t->p->request_mib && length >= (2LL << 30) &&
+        (wide || (length < (8LL << 30) && held == 4)))
         err = rw_adaptive(&pipe, length);
     else
         err = rw_span(&pipe, chosen, 0, length, first);
-    return_blocks(a, blocks, held);
+    return_blocks(a, blocks, held, wide);
 done:
     if (port) a->CloseHandle(port);
     if (out && out != INVALID_HANDLE_VALUE) a->CloseHandle(out);
