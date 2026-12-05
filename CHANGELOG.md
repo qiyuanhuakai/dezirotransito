@@ -1,3 +1,9 @@
+## 0.3.5
+
+- Windows 复制设置改用下拉栏选择传输引擎。智能并行、CopyFile2 和 Robocopy 调整了混合任务的调度，让排在大量小文件后面的大文件更早开始复制。
+- 「智能并行」新增独立 IOCP 读写管线，按数据段大小和稀疏区段调整请求。批量保留同名文件时可并行复制，再按输入顺序发布。普通文件中的大片零数据经完整校验后可省去相应写入。
+- 单独复制普通大文件到快速本地 NTFS 卷时，默认使用固定窗口。开启「动态请求」后，达到 8 GiB 的文件可实测 16 MiB 单次请求和 64 MiB 在途窗口。同卷热源的 10 GiB 八轮复测中，动态模式有三轮快于原固定窗口，两轮快于 CopyFile2。[测试条件与逐轮数据](https://github.com/qiyuanhuakai/dezirotransito/blob/v0.3.5/benchmarks/windows-parallel/dense-iocp.md)
+
 ## 0.3.2
 
 - Windows 的智能并行、CopyFile2 和 Robocopy 引擎会根据小文件、大文件和混合任务调整并发。混合多选会穿插启动大小文件，任务详情新增已用时间。
