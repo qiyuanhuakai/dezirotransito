@@ -14,7 +14,7 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 	running := a.cancel != nil
 	p := &a.state.Preferences
 	ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(0, 4, 0, 0).Gap(12).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Padding(4, 4, 10, 4).Gap(14).Children(func() {
 			if !running {
 				settingsCard(c, kit, "复制或移动", nil, func() {
 					a.drawDestination(c, kit)
@@ -22,7 +22,7 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 						kit.SettingsLabel(c, "传输引擎")
 						kit.SettingsChoices(c, "传输引擎", p.Engine, []uikit.SelectOption{
 							{Value: "native", Label: "CopyFile2 智能"}, {Value: "parallel", Label: "智能并行"}, {Value: "robocopy", Label: "Robocopy 智能"},
-						}, true, false, func(value string) { p.Engine = value; a.save() })
+						}, false, false, func(value string) { p.Engine = value; a.save() })
 					})
 					settingsGroup(c, func() {
 						kit.SettingsLabel(c, "遇到同名项目")
@@ -132,6 +132,9 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 				button(c, kit, "重试未完成项", func() { a.startTransfer(true, false) })
 			}
 		})
+		if !running && job.Elapsed > 0 {
+			ui.Text(c, "耗时 "+transferDuration(job.Elapsed)).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
+		}
 		ui.Text(c, job.Destination).FillWidth().MaxLines(1).Ellipsis("…").FontSize(11).
 			TextColor(c.Theme().TextMuted).Tooltip(job.Destination)
 		for i, item := range job.Items {
@@ -166,6 +169,20 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 			}
 		}
 	})
+}
+
+func transferDuration(d time.Duration) string {
+	if d < time.Second {
+		return fmt.Sprintf("%d 毫秒", max(1, d.Milliseconds()))
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%.1f 秒", d.Seconds())
+	}
+	seconds := int64(d / time.Second)
+	if seconds >= 3600 {
+		return fmt.Sprintf("%d 小时 %d 分 %d 秒", seconds/3600, seconds/60%60, seconds%60)
+	}
+	return fmt.Sprintf("%d 分 %d 秒", seconds/60, seconds%60)
 }
 
 // Apply only newly completed moves, including shelf and tag paths below a moved folder.

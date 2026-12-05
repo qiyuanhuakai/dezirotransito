@@ -124,3 +124,51 @@ func copyEntry(ctx context.Context, source, directory, engine, conflict string) 
 	dest, status, err := batch.entry(ctx, source, 0, conflict, false)
 	return dest, status == "skipped", err
 }
+
+func TestMixedTransferOrderPreservesConflicts(t *testing.T) {
+	dir := t.TempDir()
+	var items []transferItem
+	for _, name := range []string{"a", "b", "c", "d"} {
+		path := filepath.Join(dir, name)
+		writeFile(t, path, "small")
+		if name == "a" || name == "c" {
+			if err := os.Truncate(path, largeTransferSize); err != nil {
+				t.Fatal(err)
+			}
+		}
+		items = append(items, transferItem{Source: path})
+	}
+	items = append(items, items[0])
+	groups := [][]int{{0, 4}, {2}, {1}, {3}}
+	prioritizeMixedRoots(t.Context(), items, groups, 1)
+	if len(groups[0]) != 2 || groups[0][0] != 0 || groups[0][1] != 4 || groups[1][0] != 1 || groups[2][0] != 3 || groups[3][0] != 2 {
+		t.Fatal(groups)
+	}
+}
+
+func TestTransferRetryPersistsActiveDuration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file.txt")
+	dir := t.TempDir()
+	job := newTransferJob([]string{path}, filepath.Join(dir, "missing"), "native", "rename")
+	job.run(t.Context(), func(current *transferJob) { job = *current })
+	if job.Elapsed <= 0 || job.Items[0].Status != "failed" {
+		t.Fatal(job)
+	}
+	prior := job.Elapsed
+	writeFile(t, path, "sample")
+	job.Destination = dir
+	job.run(t.Context(), func(current *transferJob) { job = *current })
+	if job.Elapsed <= prior || job.Items[0].Status != "copied" {
+		t.Fatal(job)
+	}
+	state := testApp(t).state
+	state.Transfer = &job
+	saved := filepath.Join(t.TempDir(), "shelf.json")
+	if err := saveShelf(saved, state); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadShelf(saved)
+	if err != nil || loaded.Transfer == nil || loaded.Transfer.Elapsed != job.Elapsed {
+		t.Fatal(loaded.Transfer, err)
+	}
+}

@@ -50,7 +50,7 @@ struct api {
 struct progress {
     LONG cancel, method;
     LONGLONG done;
-    ULONG retain;
+    ULONG retain, batch;
     HANDLE owned;
 };
 struct transfer {
@@ -295,7 +295,7 @@ static DWORD pipeline(struct transfer *t, LONGLONG size, const struct range_page
         return ERROR_NOT_SUPPORTED;
     }
     const unsigned depth = direct || size >= (128LL << 20) ? 4 : 16;
-    const ULONG block = direct ? (4u << 20) : (size < (128LL << 20) ? (1u << 20) : (8u << 20));
+    const ULONG block = direct ? (4u << 20) : (size < (128LL << 20) ? (1u << 20) : (16u << 20));
     struct queue q;
     q.in = in;
     q.out = out;
@@ -688,7 +688,7 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
     if (prefix >= (8 << 20) && t->use_chunk) {
         // Keep sustained large writes cached: under storage contention, a noncached
         // stream puts the entire device write latency on the foreground copy.
-        BOOL direct = prefix == size && size >= (64LL << 20) && size < (256LL << 20) &&
+        BOOL direct = !t->p->batch && prefix == size && size >= (64LL << 20) && size < (256LL << 20) &&
                       local_device(t, t->out) &&
                       !(attr & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED |
                                 FILE_ATTRIBUTE_INTEGRITY_STREAM)) &&

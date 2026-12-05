@@ -496,7 +496,7 @@ func TestInteriorZerosPreserveUnprobedBytes(t *testing.T) {
 	}
 	from, _ := winPath(src)
 	to, _ := winPath(dst)
-	method, err := wincopy.Copy(t.Context(), from, to, false, size, func(int64) {}, nil)
+	method, err := wincopy.Copy(t.Context(), from, to, false, false, size, func(int64) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

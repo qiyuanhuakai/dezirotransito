@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const largeTransferSize = 32 << 20
+
 type seekProfile uint8
 
 const (
@@ -30,6 +32,7 @@ type transferBatch struct {
 	chunkFiles, zeroTailFiles         atomic.Int64
 	parent                            string
 	primed, remote, native            bool
+	multipleRoots                     bool
 	storage                           func() seekProfile
 	roots, ceiling, limit, largeLimit int
 	mu                                sync.Mutex
@@ -119,7 +122,7 @@ func (b *transferBatch) close() {
 }
 
 func (b *transferBatch) acquire(ctx context.Context, size int64) (func(), error) {
-	large := size >= 32<<20
+	large := size >= largeTransferSize
 	for {
 		b.mu.Lock()
 		if err := ctx.Err(); err != nil {
@@ -167,6 +170,7 @@ func (b *transferBatch) tuneStorage(widen bool) bool {
 	case seekUnknown, seekRemote:
 		return false
 	}
+	b.largeLimit = min(4, max(1, runtime.GOMAXPROCS(0)/2))
 	if !widen {
 		return false
 	}

@@ -448,11 +448,7 @@ func (a *application) openDetail(view string) {
 		}
 		a.window.SetMinimumSize(360, 300)
 		if a.view == "" {
-			width := 396
-			if view == "transfer" {
-				width = 420
-			}
-			a.window.SetSize(width, max(480, min(h, 620)))
+			a.window.SetSize(396, max(480, min(h, 620)))
 		}
 	}
 	a.view = view

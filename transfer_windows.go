@@ -104,7 +104,7 @@ func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest s
 	if err != nil {
 		return err
 	}
-	method, err := wincopy.Copy(ctx, from, to, directory, size, progressFrom(ctx).add, nil)
+	method, err := wincopy.Copy(ctx, from, to, directory, true, size, progressFrom(ctx).add, nil)
 	if err != nil {
 		return &fs.PathError{Op: "传输", Path: source, Err: err}
 	}
@@ -133,7 +133,7 @@ func (b *transferBatch) copyLoose(ctx context.Context, source, name, conflict st
 		return "", "", e
 	}
 	var owned windows.Handle
-	method, e := wincopy.Copy(ctx, from, to, false, size, progress.add, &owned)
+	method, e := wincopy.Copy(ctx, from, to, false, b.multipleRoots, size, progress.add, &owned)
 	published := false
 	defer func() {
 		if owned == 0 {

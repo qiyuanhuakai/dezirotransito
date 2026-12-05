@@ -152,6 +152,35 @@ func TestTransferOptionsHaveRoomAtDefaultWidth(t *testing.T) {
 	}
 }
 
+func TestTransferEngineLabelsAndHistoryFit(t *testing.T) {
+	a := testApp(t)
+	a.view = "transfer"
+	job := newTransferJob([]string{"sample.bin"}, t.TempDir(), "native", "rename")
+	job.Items[0].Status = "copied"
+	job.Elapsed = 3200 * time.Millisecond
+	a.state.Transfer = &job
+	for _, width := range []int{360, 396, 900} {
+		v := ui.NewTester(a.draw, width, 760)
+		expectedMargin := float32(max(0, width-settingsCardWidth)) / 2
+		for _, text := range []string{"复制或移动", "CopyFile2 智能", "智能并行", "Robocopy 智能", "最近的复制任务", "耗时 3.2 秒"} {
+			r, ok := v.Find(text)
+			if !ok || r.X < expectedMargin-1 || r.X+r.W > float32(width)-expectedMargin+1 {
+				t.Fatalf("%d: %s outside centered content: %+v", width, text, r)
+			}
+			if strings.Contains(text, "智能") && r.H > 36 {
+				t.Fatalf("%d: engine label took more than one row: %s %+v", width, text, r)
+			}
+		}
+	}
+	job.Elapsed = 0
+	v := ui.NewTester(a.draw, 360, 760)
+	for _, label := range v.Texts() {
+		if strings.HasPrefix(label, "耗时") {
+			t.Fatal("duration shown for legacy history", label)
+		}
+	}
+}
+
 func TestRestoreSettingsKeepsSavedFilesAndTags(t *testing.T) {
 	a := testApp(t)
 	dir := t.TempDir()

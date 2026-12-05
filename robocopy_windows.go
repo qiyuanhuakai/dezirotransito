@@ -66,7 +66,11 @@ func newRoboScheduler(cpus int) *roboScheduler {
 // Plan only distinct loose selections. Equal destination names keep their original order.
 func (r *roboScheduler) plan(ctx context.Context, items []transferItem, groups [][]int, dest, conflict string) [][]int {
 	var leaders, followers [][]int
-	current := make(map[string]*roboGroup)
+	type batchKey struct {
+		parent string
+		large  bool
+	}
+	current := make(map[batchKey]*roboGroup)
 	for _, indices := range groups {
 		if ctx.Err() != nil {
 			return groups
@@ -89,11 +93,12 @@ func (r *roboScheduler) plan(ctx context.Context, items []transferItem, groups [
 				continue
 			}
 		}
-		g := current[parent]
+		key := batchKey{parent, len(groups) >= 8 && info.Size() >= largeTransferSize}
+		g := current[key]
 		// Leave room below CreateProcessW's UTF-16 command-line limit for paths and switches.
 		if g == nil || g.argSize+len(name)+3 > 16000 || len(g.names) >= 256 {
 			g = &roboGroup{source: parent}
-			current[parent] = g
+			current[key] = g
 		} else {
 			leaders = leaders[:len(leaders)-1]
 			followers = append(followers, indices)
@@ -273,7 +278,10 @@ func (r *roboScheduler) run(ctx context.Context, b *transferBatch, src, dst stri
 	}
 	args := append([]string{src, dst}, selection...)
 	threads := r.threads(files, size)
-	args = append(args, fmt.Sprintf("/MT:%d", threads), "/XJ", "/SL", "/R:0", "/W:0", "/COPY:DAT", "/DCOPY:DAT", "/NP", "/NFL", "/NDL", "/NJH", "/NJS")
+	if threads > 1 || r.overrideThreads != nil {
+		args = append(args, fmt.Sprintf("/MT:%d", threads))
+	}
+	args = append(args, "/XJ", "/SL", "/R:0", "/W:0", "/COPY:DAT", "/DCOPY:DAT", "/NP", "/NFL", "/NDL", "/NJH", "/NJS")
 	if sparse && roboHasSparseSwitch() {
 		args = append(args, "/SPARSE:Y")
 	}

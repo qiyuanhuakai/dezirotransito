@@ -49,12 +49,14 @@ type counters struct {
 	method uint32
 	done   atomic.Int64
 	retain uint32
+	batch  uint32
 	owned  windows.Handle
 }
 
 // Copy creates a staging object. When retained is supplied it returns the opened
 // destination handle even after an error. The caller owns disposal and publication.
-func Copy(ctx context.Context, from, to *uint16, directory bool, size int64, advance func(int64), retained *windows.Handle) (uint32, error) {
+// Batch copies share the system write cache across independent streams.
+func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int64, advance func(int64), retained *windows.Handle) (uint32, error) {
 	if retained != nil {
 		*retained = 0
 	}
@@ -66,6 +68,9 @@ func Copy(ctx context.Context, from, to *uint16, directory bool, size int64, adv
 		return 0, err
 	}
 	var state counters
+	if batch {
+		state.batch = 1
+	}
 	if retained != nil {
 		state.retain = 1
 	}

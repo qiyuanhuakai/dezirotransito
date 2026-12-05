@@ -43,6 +43,30 @@ func TestRobocopyBatchSelection(t *testing.T) {
 	}
 }
 
+func TestRobocopySeparatesLargeStreamsFromSmallFiles(t *testing.T) {
+	dir, dst := t.TempDir(), t.TempDir()
+	var groups [][]int
+	var paths []string
+	for i, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		p := filepath.Join(dir, name)
+		writeFile(t, p, "small")
+		if i < 2 {
+			if err := os.Truncate(p, largeTransferSize); err != nil {
+				t.Fatal(err)
+			}
+		}
+		paths = append(paths, p)
+		groups = append(groups, []int{i})
+	}
+	r := newRoboScheduler(8)
+	job := newTransferJob(paths, dst, "robocopy", "rename")
+	order := r.plan(t.Context(), job.Items, groups, dst, "rename")
+	big, small := r.groups[paths[0]], r.groups[paths[2]]
+	if big == small || len(big.names) != 2 || len(small.names) != 6 || r.concurrentGroups != 2 || order[0][0] != 0 || order[1][0] != 2 {
+		t.Fatal("both size classes must have an independent leader", order)
+	}
+}
+
 func TestRobocopyCpuAndBatchLimits(t *testing.T) {
 	for _, tc := range []struct {
 		cpus, groups, files int

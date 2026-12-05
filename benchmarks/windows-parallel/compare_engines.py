@@ -46,6 +46,10 @@ def fixture(base, case):
         "large-set": (4, 64 << 20, 0),
         "single64": (1, 64 << 20, 0),
         "single512": (1, 512 << 20, 0),
+        "single1g": (1, (1 << 30) + 331, 0),
+        "mixed-heavy-first": (72, 64 << 10, 0),
+        "mixed-small-first": (72, 64 << 10, 0),
+        "eight-large": (8, 64 << 20, 0),
         "odd173": (1, (173 << 20) + 333, 0),
         "sparse512": (1, 512 << 20, 0),
         "fragmented512": (1, 512 << 20, 0),
@@ -62,6 +66,10 @@ def fixture(base, case):
         relative = Path(str(i % dirs), f"f{i}.bin") if dirs else Path(f"f{i}.bin")
         path = src / relative
         length = size
+        if (case == "mixed-heavy-first" and i < 8) or (
+            case == "mixed-small-first" and i >= 64
+        ):
+            length = 64 << 20
         if case == "collision-set":
             path = src / str(i) / "note.bin"
             relative = Path("note.bin" if i == 0 else f"note ({i + 1}).bin")
@@ -179,6 +187,7 @@ def compare(
     native_matrix=False,
     robo_policy=False,
     native_policy=False,
+    stream_engines=None,
 ):
     overrides = {}
     if cpus:
@@ -186,7 +195,14 @@ def compare(
     with contextlib.ExitStack() as stack:
         current = stack.enter_context(worker(new))
         modes = [("copyfile2", current, "native")]
-        if matrix:
+        if stream_engines:
+            prior = stack.enter_context(worker(old))
+            modes = [
+                (f"{version}-{engine}", proc, engine)
+                for engine in stream_engines.split(",")
+                for version, proc in (("old", prior), ("new", current))
+            ]
+        elif matrix:
             modes = [("auto", current, "robocopy")]
             overrides["auto"] = {"Trial": True}
             for procs in (1, 2, 4):
@@ -230,9 +246,9 @@ def compare(
                 selected, paths, expected = fixture(base, case)
                 samples = {name: [] for name, _, _ in modes}
                 for r in range(-1, rounds):
-                    k = max(0, r) % len(modes)
+                    k = (max(0, r) // 2 if stream_engines else max(0, r)) % len(modes)
                     order = modes[k:] + modes[:k]
-                    if r >= 0 and (r // len(modes)) % 2:
+                    if r >= 0 and (r if stream_engines else r // len(modes)) % 2:
                         order.reverse()
                     for name, proc, engine in order:
                         for path in paths:
@@ -317,6 +333,9 @@ if __name__ == "__main__":
         help="also time the C engine with the same staging as CopyFile2 in each round",
     )
     parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument(
+        "--stream-engines", help="paired old/new product engines, comma-separated"
+    )
     parser.add_argument("--robo-matrix", action="store_true")
     parser.add_argument("--native-matrix", action="store_true")
     parser.add_argument("--native-policy", action="store_true")
@@ -340,4 +359,5 @@ if __name__ == "__main__":
         args.native_matrix,
         args.robo_policy,
         args.native_policy,
+        args.stream_engines,
     )
