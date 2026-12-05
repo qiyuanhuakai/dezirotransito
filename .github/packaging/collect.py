@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import sys
 
-config = json.loads(Path("mygo.json").read_text())
+config = json.loads(Path("mygo.json").read_text(encoding="utf-8"))
 version = config["version"]
 slug = config["name"]
 out = Path("packages")
@@ -72,7 +72,7 @@ def collect(group):
     for target in groups[group]:
         stage = Path("dist") / target
         manifest_name = f"update-{target}.json"
-        manifest = json.loads((stage / manifest_name).read_text())
+        manifest = json.loads((stage / manifest_name).read_text(encoding="utf-8"))
         archive = stage / f"{slug}-{version}-{target}.tar.gz"
         validate(target, manifest, archive)
         payload = payload_name(target)
@@ -81,7 +81,9 @@ def collect(group):
         manifest["url"] = (
             f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{version}/{payload}"
         )
-        (out / manifest_name).write_text(json.dumps(manifest, indent=2) + "\n")
+        (out / manifest_name).write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+        )
 
 
 def verify():
@@ -92,7 +94,7 @@ def verify():
             name = f"update-{target}.json"
             payload = payload_name(target)
             expected.update((name, payload))
-            manifest = json.loads((out / name).read_text())
+            manifest = json.loads((out / name).read_text(encoding="utf-8"))
             validate(target, manifest, out / payload)
             if manifest["url"].rsplit("/", 1)[-1] != payload:
                 raise ValueError(f"Invalid update URL in {name}")
