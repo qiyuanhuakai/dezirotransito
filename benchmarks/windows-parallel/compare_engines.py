@@ -38,14 +38,19 @@ def fixture(base, case):
     # count, bytes per ordinary file, number of nested source directories
     config = {
         "selection": (64, 256 << 10, 0),
+        "wide": (1024, 4096, 1),
+        "eight-roots": (128, 64 << 10, 0),
+        "collision-set": (192, 4096, 0),
         "tree": (512, 4096, 16),
         "media": (8, 16 << 20, 0),
+        "large-set": (4, 64 << 20, 0),
         "single64": (1, 64 << 20, 0),
         "single512": (1, 512 << 20, 0),
         "odd173": (1, (173 << 20) + 333, 0),
         "sparse512": (1, 512 << 20, 0),
         "fragmented512": (1, 512 << 20, 0),
         "zeroTail512": (1, 512 << 20, 0),
+        "zeroMiddle512": (1, 512 << 20, 0),
         "mixed-roots": (36, 64 << 10, 0),
         "preallocated512": (1, 512 << 20, 0),
     }
@@ -57,6 +62,11 @@ def fixture(base, case):
         relative = Path(str(i % dirs), f"f{i}.bin") if dirs else Path(f"f{i}.bin")
         path = src / relative
         length = size
+        if case == "collision-set":
+            path = src / str(i) / "note.bin"
+            relative = Path("note.bin" if i == 0 else f"note ({i + 1}).bin")
+        if case == "eight-roots":
+            path = src / str(i % 8) / relative
         if case == "mixed-roots":
             path = src / str(i % 2 + (2 if i >= 32 else 0)) / relative
             length = 16 << 20 if i >= 32 else size
@@ -77,7 +87,7 @@ def fixture(base, case):
             else:
                 remaining = (
                     min(32 << 20, length)
-                    if case in ("zeroTail512", "preallocated512")
+                    if case in ("zeroTail512", "zeroMiddle512", "preallocated512")
                     else length
                 )
                 while remaining:
@@ -88,6 +98,12 @@ def fixture(base, case):
                     zeros = bytes(1 << 20)
                     while out.tell() < length:
                         out.write(zeros)
+                elif case == "zeroMiddle512":
+                    zeros = bytes(1 << 20)
+                    while out.tell() < length - (32 << 20):
+                        out.write(zeros)
+                    for _ in range(32):
+                        out.write(data.randbytes(1 << 20))
                 elif case == "preallocated512":
                     extend(out, length)
             out.flush()
@@ -131,11 +147,75 @@ def worker(binary):
             )
 
 
-def compare(old, new, cases, rounds, previous_engine, same_staging, include_matched):
+def pin_cpus(count):
+    # Children inherit the mask. Restrict both Go and the actual Robocopy processes.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    process = ctypes.c_void_p(-1)
+    allowed, system = ctypes.c_size_t(), ctypes.c_size_t()
+    if not kernel.GetProcessAffinityMask(
+        process, ctypes.byref(allowed), ctypes.byref(system)
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    bits = [
+        1 << i for i in range(allowed.value.bit_length()) if allowed.value & (1 << i)
+    ]
+    if not 1 <= count <= len(bits):
+        raise ValueError(f"requested {count} logical CPUs, available {len(bits)}")
+    if not kernel.SetProcessAffinityMask(process, ctypes.c_size_t(sum(bits[:count]))):
+        raise ctypes.WinError(ctypes.get_last_error())
+    os.environ["GOMAXPROCS"] = str(count)
+
+
+def compare(
+    old,
+    new,
+    cases,
+    rounds,
+    previous_engine,
+    same_staging,
+    include_matched,
+    matrix=False,
+    cpus=None,
+    native_matrix=False,
+    robo_policy=False,
+    native_policy=False,
+):
+    overrides = {}
+    if cpus:
+        pin_cpus(cpus)
     with contextlib.ExitStack() as stack:
         current = stack.enter_context(worker(new))
         modes = [("copyfile2", current, "native")]
-        if same_staging:
+        if matrix:
+            modes = [("auto", current, "robocopy")]
+            overrides["auto"] = {"Trial": True}
+            for procs in (1, 2, 4):
+                for threads in (0, 1, 8, 16):
+                    label = f"p{procs}-" + (f"mt{threads}" if threads else "auto")
+                    overrides[label] = {
+                        "Threads": threads,
+                        "Processes": procs,
+                        "Trial": True,
+                    }
+                    modes.append((label, current, "robocopy"))
+        elif robo_policy:
+            prior = stack.enter_context(worker(old))
+            modes = [("auto", current, "robocopy"), ("previous", prior, "robocopy")]
+            overrides["auto"] = {"Trace": True}
+            for width in (4, 8):
+                name = f"mt{width}"
+                overrides[name] = {"Trace": True, "Threads": width}
+                modes.append((name, current, "robocopy"))
+        elif native_matrix or native_policy:
+            prior = stack.enter_context(worker(old))
+            modes = [("auto", current, "native"), ("previous", prior, "native")]
+            if native_matrix:
+                overrides["auto"] = {"NativeTrial": True}
+            for width in (1, 2, 4, 8, 16, 32) if native_matrix else (1,):
+                label = f"width{width}"
+                overrides[label] = {"NativeWidth": width}
+                modes.append((label, current, "native"))
+        elif same_staging:
             modes.insert(0, ("matched-c", current, "matched-c"))
         else:
             prior = stack.enter_context(worker(old))
@@ -165,6 +245,7 @@ def compare(old, new, cases, rounds, previous_engine, same_staging, include_matc
                             "Paths": list(map(str, selected)),
                             "Destination": str(dest),
                             "Engine": engine,
+                            **overrides.get(name, {}),
                         }
                         proc.stdin.write(json.dumps(request) + "\n")
                         proc.stdin.flush()
@@ -183,7 +264,8 @@ def compare(old, new, cases, rounds, previous_engine, same_staging, include_matc
                         )
                         for relative, digest in expected.items():
                             if (
-                                case in ("zeroTail512", "preallocated512")
+                                case
+                                in ("zeroTail512", "zeroMiddle512", "preallocated512")
                                 and (dest / relative).stat().st_file_attributes & 512
                             ):
                                 raise ValueError(
@@ -201,7 +283,16 @@ def compare(old, new, cases, rounds, previous_engine, same_staging, include_matc
                         shutil.rmtree(dest)
                         if r >= 0:
                             samples[name].append(result)
-                print(json.dumps({"case": case, "samples": samples}), flush=True)
+                print(
+                    json.dumps(
+                        {
+                            "case": case,
+                            "samples": samples,
+                            **({"cpus": cpus} if cpus else {}),
+                        }
+                    ),
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":
@@ -226,6 +317,15 @@ if __name__ == "__main__":
         help="also time the C engine with the same staging as CopyFile2 in each round",
     )
     parser.add_argument("--rounds", type=int, default=12)
+    parser.add_argument("--robo-matrix", action="store_true")
+    parser.add_argument("--native-matrix", action="store_true")
+    parser.add_argument("--native-policy", action="store_true")
+    parser.add_argument("--robo-policy", action="store_true")
+    parser.add_argument(
+        "--cpus",
+        type=int,
+        help="pin this driver and all children to N available logical CPUs",
+    )
     args = parser.parse_args()
     compare(
         args.previous,
@@ -235,4 +335,9 @@ if __name__ == "__main__":
         args.previous_engine,
         args.same_staging,
         args.include_matched,
+        args.robo_matrix,
+        args.cpus,
+        args.native_matrix,
+        args.robo_policy,
+        args.native_policy,
     )

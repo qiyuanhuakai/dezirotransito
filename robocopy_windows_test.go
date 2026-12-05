@@ -27,7 +27,7 @@ func TestRobocopyBatchSelection(t *testing.T) {
 		t.Fatal("unexpected batching of distinct or colliding names")
 	}
 	sizing := newRoboScheduler(32)
-	if sizing.threads(1, 512<<20) != 1 || sizing.threads(8, 128<<20) != 4 || sizing.threads(512, 2<<20) != 16 {
+	if sizing.threads(1, 512<<20) != 1 || sizing.threads(8, 128<<20) != 4 || sizing.threads(512, 2<<20) != 8 {
 		t.Fatal("unexpected thread allocation")
 	}
 	result := runEngineTransfer(t, paths, dst, "robocopy", "rename", false)
@@ -43,6 +43,22 @@ func TestRobocopyBatchSelection(t *testing.T) {
 	}
 }
 
+func TestRobocopyCpuAndBatchLimits(t *testing.T) {
+	for _, tc := range []struct {
+		cpus, groups, files int
+		bytes               int64
+		want                int
+	}{
+		{2, 1, 512, 2 << 20, 4}, {8, 1, 512, 2 << 20, 16}, {24, 1, 512, 2 << 20, 32}, {24, 4, 128, 8 << 20, 8},
+		{2, 4, 128, 8 << 20, 4}, {24, 1, 2, 128 << 20, 2}, {24, 1, 0, 0, 1},
+	} {
+		r := newRoboScheduler(tc.cpus)
+		r.concurrentGroups = tc.groups
+		if got := r.threads(tc.files, tc.bytes); got != tc.want {
+			t.Fatalf("%+v got %d", tc, got)
+		}
+	}
+}
 func TestRobocopyCanceledBeforePublish(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "file")
 	writeFile(t, source, "original")
@@ -50,20 +66,21 @@ func TestRobocopyCanceledBeforePublish(t *testing.T) {
 	b := newTransferBatch(dest, "robocopy")
 	ctx, cancel := context.WithCancel(t.Context())
 	// Stop an admitted item before its child process starts.
-	one, err := b.acquire(ctx, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	two, err := b.acquire(ctx, 0)
-	if err != nil {
-		t.Fatal(err)
+	var releases []func()
+	for range b.limit {
+		one, err := b.acquire(ctx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, one)
 	}
 	done := make(chan error, 1)
 	go func() { _, _, err := b.entry(ctx, source, 0, "rename", false); done <- err }()
 	cancel()
-	err = <-done
-	one()
-	two()
+	err := <-done
+	for _, release := range releases {
+		release()
+	}
 	b.close()
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)

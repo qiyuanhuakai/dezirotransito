@@ -30,4 +30,4 @@ func (*transferBatch) copyLoose(context.Context, string, string, string, int64) 
 	return "", "", errWindowsCopy
 }
 
-func noSeekPenalty(string) bool { return false }
+func volumeSeekProfile(string) seekProfile { return seekUnknown }

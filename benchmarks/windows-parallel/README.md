@@ -1,6 +1,8 @@
 # Windows 并行传输基准
 
-## 交付版智能 CopyFile2 与改进后的 C 引擎
+[当前版调度实验与完整逐轮数据](scheduler-policy.md)
+
+## e73fcce 版本的智能 CopyFile2 与 C 引擎
 
 Windows 11 Insider Preview 29712，Core Ultra 9 275HX，Go 1.27.4，2026-12-05。测试在本机同一 NTFS 卷上运行，卷报告无寻道惩罚。旧版取自提交 `cfdd7f0`。文件架设置中的 `native` 对应「CopyFile2 智能」，已保存的设置和重试任务会自动走新的调度。
 

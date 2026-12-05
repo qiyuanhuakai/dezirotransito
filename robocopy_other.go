@@ -7,9 +7,9 @@ import (
 	"os"
 )
 
-type roboScheduler struct{}
+type roboScheduler struct{ processes int }
 
-func newRoboScheduler(int) *roboScheduler { return &roboScheduler{} }
+func newRoboScheduler(int) *roboScheduler { return &roboScheduler{processes: 1} }
 func (*roboScheduler) plan(_ context.Context, _ []transferItem, groups [][]int, _, _ string) [][]int {
 	return groups
 }

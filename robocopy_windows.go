@@ -41,9 +41,10 @@ func sparseSource(info os.FileInfo) bool {
 }
 
 type roboScheduler struct {
-	fixedThreads int // Set only by the fixed-width benchmark control.
-	perProcess   int
-	groups       map[string]*roboGroup
+	observeProcess                         func(started bool, threads int) // Optional benchmark observer, set before dispatch.
+	overrideThreads                        func(files int, size int64) int // Set only by benchmark controls.
+	cpuBudget, processes, concurrentGroups int
+	groups                                 map[string]*roboGroup
 }
 
 type roboGroup struct {
@@ -56,8 +57,10 @@ type roboGroup struct {
 	err         error
 }
 
-func newRoboScheduler(ceiling int) *roboScheduler {
-	return &roboScheduler{perProcess: max(1, ceiling/2), groups: make(map[string]*roboGroup)}
+func newRoboScheduler(cpus int) *roboScheduler {
+	// Independent children can overlap process startup and filesystem waits even on a small CPU set.
+	processes := min(4, max(1, cpus*2))
+	return &roboScheduler{cpuBudget: min(32, max(2, cpus*2)), processes: processes, concurrentGroups: processes, groups: make(map[string]*roboGroup)}
 }
 
 // Plan only distinct loose selections. Equal destination names keep their original order.
@@ -102,17 +105,18 @@ func (r *roboScheduler) plan(ctx context.Context, items []transferItem, groups [
 		r.groups[path] = g
 	}
 	// Admit independent batches before workers start waiting on the same process.
+	r.concurrentGroups = min(r.processes, max(1, len(leaders)))
 	return append(leaders, followers...)
 }
 
 func (r *roboScheduler) threads(files int, size int64) int {
-	if r.fixedThreads > 0 {
-		return r.fixedThreads
+	if r.overrideThreads != nil {
+		return r.overrideThreads(files, size)
 	}
 	if files < 2 {
 		return 1
 	}
-	limit := r.perProcess
+	limit := max(4, r.cpuBudget/r.concurrentGroups)
 	if size/int64(files) >= 8<<20 {
 		limit = min(limit, 4)
 	}
@@ -268,7 +272,8 @@ func (r *roboScheduler) run(ctx context.Context, b *transferBatch, src, dst stri
 		return err
 	}
 	args := append([]string{src, dst}, selection...)
-	args = append(args, fmt.Sprintf("/MT:%d", r.threads(files, size)), "/XJ", "/SL", "/R:0", "/W:0", "/COPY:DAT", "/DCOPY:DAT", "/NP", "/NFL", "/NDL", "/NJH", "/NJS")
+	threads := r.threads(files, size)
+	args = append(args, fmt.Sprintf("/MT:%d", threads), "/XJ", "/SL", "/R:0", "/W:0", "/COPY:DAT", "/DCOPY:DAT", "/NP", "/NFL", "/NDL", "/NJH", "/NJS")
 	if sparse && roboHasSparseSwitch() {
 		args = append(args, "/SPARSE:Y")
 	}
@@ -278,6 +283,9 @@ func (r *roboScheduler) run(ctx context.Context, b *transferBatch, src, dst stri
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
 		return err
+	}
+	if r.observeProcess != nil {
+		r.observeProcess(true, threads)
 	}
 	// One tree or one file has an unambiguous progress owner. Batched loose files
 	// credit each item when its private staging file has been validated.
@@ -307,6 +315,9 @@ func (r *roboScheduler) run(ctx context.Context, b *transferBatch, src, dst stri
 		}
 	}
 	err = cmd.Wait()
+	if r.observeProcess != nil {
+		r.observeProcess(false, threads)
+	}
 	close(done)
 	watch.Wait()
 	if ctx.Err() != nil {

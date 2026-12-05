@@ -22,24 +22,29 @@ var (
 
 // Query the destination volume itself so directories mounted below a drive root
 // get their own storage policy. An unavailable property keeps the default budget.
-func noSeekPenalty(parent string) bool {
+func volumeSeekProfile(parent string) seekProfile {
 	path, err := winPath(parent)
 	if err != nil {
-		return false
+		return seekUnknown
 	}
 	mount := make([]uint16, 32768)
 	var guid [64]uint16
-	if windows.GetVolumePathName(path, &mount[0], uint32(len(mount))) != nil ||
-		windows.GetVolumeNameForVolumeMountPoint(&mount[0], &guid[0], uint32(len(guid))) != nil {
-		return false
+	if windows.GetVolumePathName(path, &mount[0], uint32(len(mount))) != nil {
+		return seekUnknown
+	}
+	if windows.GetDriveType(&mount[0]) == windows.DRIVE_REMOTE {
+		return seekRemote
+	}
+	if windows.GetVolumeNameForVolumeMountPoint(&mount[0], &guid[0], uint32(len(guid))) != nil {
+		return seekUnknown
 	}
 	name, err := windows.UTF16PtrFromString(strings.TrimSuffix(windows.UTF16ToString(guid[:]), string(filepath.Separator)))
 	if err != nil {
-		return false
+		return seekUnknown
 	}
 	h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return false
+		return seekUnknown
 	}
 	defer windows.CloseHandle(h)
 	query := [3]uint32{7, 0, 0} // StorageDeviceSeekPenaltyProperty, PropertyStandardQuery
@@ -50,7 +55,13 @@ func noSeekPenalty(parent string) bool {
 	}
 	var n uint32
 	err = windows.DeviceIoControl(h, 0x002d1400, (*byte)(unsafe.Pointer(&query[0])), uint32(unsafe.Sizeof(query)), (*byte)(unsafe.Pointer(&out)), uint32(unsafe.Sizeof(out)), &n, nil)
-	return err == nil && n >= 9 && out.Size >= 9 && out.Incurs == 0
+	if err != nil || n < 9 || out.Size < 9 {
+		return seekUnknown
+	}
+	if out.Incurs != 0 {
+		return seekRotational
+	}
+	return seekFast
 }
 
 func copyable(info os.FileInfo, path string) bool {

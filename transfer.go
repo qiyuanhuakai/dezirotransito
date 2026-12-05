@@ -127,7 +127,9 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 		}
 		groups[g] = append(groups[g], n)
 	}
-	if len(groups) >= 24 && !j.Move && batch.widenForStorage() {
+	if batch.native && len(groups) > 1 {
+		batch.prepareNative()
+	} else if !batch.native && batch.robo == nil && len(groups) > 1 && batch.tuneStorage(len(groups) >= 24 && !j.Move) {
 		batch.roots = min(batch.ceiling, len(groups))
 		batch.limit = batch.roots
 	}
@@ -237,24 +239,59 @@ func canonicalDirectory(path string) (string, error) {
 	return canonical, nil
 }
 
-func collisionPath(parent, name string, directory bool, conflict string) (string, bool, error) {
-	dest := filepath.Join(parent, name)
+func collisionPath(ctx context.Context, parent, name string, directory bool, conflict string) (string, bool, error) {
 	extension := filepath.Ext(name)
 	if directory || extension == name {
 		extension = ""
 	}
 	base := strings.TrimSuffix(name, extension)
+	leaf := name
+	var known map[string]bool
 	for number := 2; ; number++ {
-		_, err := os.Lstat(dest)
-		if errors.Is(err, fs.ErrNotExist) {
-			return dest, false, nil
-		}
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return "", false, err
 		}
-		if conflict == "skip" {
-			return dest, true, nil
+		dest := filepath.Join(parent, leaf)
+		if !known[leaf] {
+			_, err := os.Lstat(dest)
+			if errors.Is(err, fs.ErrNotExist) {
+				return dest, false, nil
+			}
+			if err != nil {
+				return "", false, err
+			}
+			if conflict == "skip" {
+				return dest, true, nil
+			}
 		}
-		dest = filepath.Join(parent, fmt.Sprintf("%s (%d)%s", base, number, extension))
+		if number == 18 {
+			known = collisionNames(ctx, parent, base+" (", ")"+extension)
+		}
+		leaf = fmt.Sprintf("%s (%d)%s", base, number, extension)
 	}
+}
+
+// Replace long runs of failed path lookups with a bounded directory read.
+// Exact names are hints. Always probe a missing candidate, including on a
+// case-insensitive filesystem or when listing the directory is disallowed.
+func collisionNames(ctx context.Context, parent, prefix, suffix string) map[string]bool {
+	dir, err := os.Open(parent)
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	names := make(map[string]bool)
+	for read := 0; read < 4096 && ctx.Err() == nil; {
+		batch, err := dir.Readdirnames(128)
+		for _, name := range batch {
+			if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, suffix) {
+				names[name] = true
+			}
+		}
+		read += len(batch)
+		if err != nil || len(batch) == 0 {
+			break
+		}
+	}
+	return names
 }

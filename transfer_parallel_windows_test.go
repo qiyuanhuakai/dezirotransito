@@ -371,15 +371,70 @@ func TestCancellationBeforePublish(t *testing.T) {
 	}
 }
 
-func TestSettingsCopyFile2UsesSharedAdaptiveBudget(t *testing.T) {
+func TestDenseCollisionUsesFirstAvailableSuffix(t *testing.T) {
+	dst := t.TempDir()
+	for i := 1; i <= 84; i++ {
+		if i == 37 {
+			continue
+		}
+		name := fmt.Sprintf("note (%d).bin", i)
+		if i == 1 {
+			name = "note.bin"
+		}
+		writeFile(t, filepath.Join(dst, name), "existing")
+	}
+	src := filepath.Join(t.TempDir(), "note.bin")
+	writeFile(t, src, "new")
+	job := runEngineTransfer(t, []string{src}, dst, "parallel", "rename", false)
+	item := job.Items[0]
+	if item.Status != "copied" || filepath.Base(item.Destination) != "note (37).bin" {
+		t.Fatal(item)
+	}
+	checkFile(t, item.Destination, "new")
+	checkFile(t, filepath.Join(dst, "note (38).bin"), "existing")
+}
+
+func TestSeekPenaltyConstrainsSelfCopy(t *testing.T) {
+	b := newTransferBatch(t.TempDir(), "parallel")
+	b.storage = func() seekProfile { return seekRotational }
+	b.primeDirectory()
+	if b.limit > 4 || b.ceiling > 4 || b.largeLimit != 1 {
+		t.Fatal("rotational device exceeded budget", b.limit, b.ceiling, b.largeLimit)
+	}
+}
+
+func TestSingleCopyFile2SubmitsOnce(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "one.bin")
+	writeFile(t, src, "one system copy")
+	dest := t.TempDir()
+	job := newTransferJob([]string{src}, dest, "native", "rename")
+	calls := 0
+	job.runWithBatch(t.Context(), func(j *transferJob) { job = *j }, func(parent, engine string) *transferBatch {
+		b := newTransferBatch(parent, engine)
+		b.storage = func() seekProfile { t.Error("unexpected storage query for one file"); return seekUnknown }
+		copyEntry := b.copyEntry
+		b.copyEntry = func(ctx context.Context, src, dst string, info os.FileInfo) error {
+			calls++
+			return copyEntry(ctx, src, dst, info)
+		}
+		return b
+	})
+	if calls != 1 || job.PeakWorkers != 1 || job.Items[0].Status != "copied" {
+		t.Fatal(calls, job)
+	}
+	checkFile(t, job.Items[0].Destination, "one system copy")
+}
+
+func TestSettingsCopyFile2UsesOwnAdmissionPolicy(t *testing.T) {
 	dir, dest := t.TempDir(), t.TempDir()
 	b := newTransferBatch(dest, "native")
-	if b.roots < 2 || b.ceiling < 8 || b.copySibling != nil {
+	if b.roots < 2 || b.ceiling != 1 || b.copySibling != nil {
 		t.Fatalf("unexpected CopyFile2 policy: roots %d, ceiling %d", b.roots, b.ceiling)
 	}
-	b.primeDirectory()
-	if b.limit != b.ceiling {
-		t.Fatal("directory budget did not grow")
+	b.storage = func() seekProfile { return seekRotational }
+	b.prepareNative()
+	if b.limit != 2 || b.largeLimit != 1 {
+		t.Fatal("unexpected disk budget", b.limit, b.largeLimit)
 	}
 	var paths []string
 	for i := range 48 {
@@ -389,7 +444,7 @@ func TestSettingsCopyFile2UsesSharedAdaptiveBudget(t *testing.T) {
 	}
 	j := runEngineTransfer(t, paths, dest, "native", "rename", false)
 	copied, _, _ := j.counts()
-	if copied != len(paths) || j.PeakWorkers < 2 {
+	if copied != len(paths) || j.PeakWorkers < 2 || j.PeakWorkers > b.roots {
 		t.Fatal(j)
 	}
 	for _, p := range paths {

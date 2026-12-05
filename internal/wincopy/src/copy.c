@@ -405,6 +405,11 @@ static BOOL is_ntfs(const struct api *a, HANDLE h) {
     return a->GetVolumeInformationByHandleW(h, NULL, 0, NULL, NULL, NULL, name, 16) && name[0] == 'N' &&
            name[1] == 'T' && name[2] == 'F' && name[3] == 'S' && !name[4];
 }
+static BOOL local_device(struct transfer *t, HANDLE h) {
+    struct { ULONG device, flags; } info;
+    IO_STATUS_BLOCK io;
+    return t->a->query_volume(h, &io, &info, sizeof(info), 4) == 0 && !(info.flags & 0x10);
+}
 // NTFS returns zeros between valid data length and EOF. Require a complete
 // contiguous reply under the source or destination handle's lock.
 static LONGLONG valid_prefix(struct transfer *t, HANDLE h, LONGLONG start, LONGLONG length) {
@@ -528,13 +533,7 @@ static DWORD scan_tail(struct transfer *t, LONGLONG start, LONGLONG size, LONGLO
 // scan every byte in any remaining candidate before omitting destination writes.
 static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
     *prefix = size;
-    if (size < (32LL << 20) || !zero_sample(t, size - 256) || !zero_sample(t, size - size / 8))
-        return 0;
-    struct {
-        ULONG device, flags;
-    } volume;
-    IO_STATUS_BLOCK io;
-    if (t->a->query_volume(t->in, &io, &volume, sizeof(volume), 4) < 0 || (volume.flags & 0x10))
+    if (!zero_sample(t, size - 256) || !zero_sample(t, size - size / 8))
         return 0;
     LONGLONG valid = valid_prefix(t, t->in, 0, size);
     if (valid < size && size - valid >= (8LL << 20) &&
@@ -564,6 +563,53 @@ static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
             *prefix = end_of_data;
     }
     return 0;
+}
+// A fresh, ordinary NTFS staging file reads as zero past valid data length.
+// Certify a large interior span before writing either side. Samples only select
+// a candidate; scan_tail reads every byte after last_data in that span.
+static DWORD copy_zero_middle(struct transfer *t, LONGLONG size, BOOL *copied) {
+    *copied = FALSE;
+    if (size < (128LL << 20))
+        return 0;
+    LONGLONG step = (size / 16) & ~65535LL;
+    LONGLONG first = step * 8, last = first;
+    if (!zero_sample(t, first))
+        return 0;
+    if (!is_ntfs(t->a, t->in) || !local_device(t, t->out))
+        return 0;
+    while (first >= step && zero_sample(t, first - step))
+        first -= step;
+    while (last <= size - step - 256 && zero_sample(t, last + step))
+        last += step;
+    if (last - first < (64LL << 20) || valid_prefix(t, t->out, first, last - first) != first)
+        return 0;
+    LONGLONG last_data;
+    DWORD err = scan_tail(t, first, last, &last_data);
+    if (err || last - last_data < (64LL << 20))
+        return err;
+    *copied = TRUE;
+    LONGLONG before = t->p->done;
+    struct range_page spans;
+    spans.count = 0;
+    spans.more = FALSE;
+    if (last_data) {
+        spans.ranges[0].FileOffset.QuadPart = 0;
+        spans.ranges[0].Length.QuadPart = last_data;
+        spans.count++;
+    }
+    spans.ranges[spans.count].FileOffset.QuadPart = last;
+    spans.ranges[spans.count++].Length.QuadPart = size - last;
+    err = t->use_chunk ? pipeline(t, size, &spans, FALSE) : ERROR_NOT_SUPPORTED;
+    if (unavailable(err) && t->p->done == before) {
+        err = copy_range(t, 0, last_data);
+        if (!err)
+            err = copy_range(t, last, size - last);
+    }
+    if (!err) {
+        advance(t, last - last_data);
+        t->p->method = 4; // verified interior zero span
+    }
+    return err;
 }
 static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
     BOOL sparse = (attr & FILE_ATTRIBUTE_SPARSE_FILE) != 0;
@@ -627,19 +673,23 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
             return copy_range(t, cloned, size - cloned);
         }
     }
-    LONGLONG prefix;
-    if ((err = zero_tail(t, size, &prefix)))
-        return err;
+    LONGLONG prefix = size;
+    // Do not add seek-and-read round trips to remote sources.
+    if (size >= (32LL << 20) && local_device(t, t->in)) {
+        if ((err = zero_tail(t, size, &prefix)))
+            return err;
+        if (prefix == size) {
+            BOOL copied;
+            err = copy_zero_middle(t, size, &copied);
+            if (err || copied)
+                return err;
+        }
+    }
     if (prefix >= (8 << 20) && t->use_chunk) {
-        struct {
-            ULONG device, flags;
-        } volume;
-        IO_STATUS_BLOCK io;
         // Keep sustained large writes cached: under storage contention, a noncached
         // stream puts the entire device write latency on the foreground copy.
         BOOL direct = prefix == size && size >= (64LL << 20) && size < (256LL << 20) &&
-                      t->a->query_volume(t->out, &io, &volume, sizeof(volume), 4) == 0 &&
-                      !(volume.flags & 0x10) &&
+                      local_device(t, t->out) &&
                       !(attr & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED |
                                 FILE_ATTRIBUTE_INTEGRITY_STREAM)) &&
                       is_ntfs(t->a, t->out);

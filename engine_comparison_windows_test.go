@@ -6,8 +6,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,20 +23,91 @@ func TestEngineComparisonWorker(t *testing.T) {
 	input.Buffer(make([]byte, 4096), 16<<20)
 	for input.Scan() {
 		var q struct {
-			Paths               []string
-			Destination, Engine string
-			Move                bool
+			Paths                     []string
+			Destination, Engine       string
+			Move                      bool
+			Threads, Processes        int
+			NativeWidth               int
+			Trace, Trial, NativeTrial bool
 		}
 		if err := json.Unmarshal(input.Bytes(), &q); err != nil {
 			t.Fatal(err)
 		}
 		ctx := context.WithValue(t.Context(), progressKey{}, &copyMeter{})
+		var mu sync.Mutex
+		live, peak := 0, 0
+		histogram := map[int]int{}
 		start := time.Now()
 		job := newTransferJob(q.Paths, q.Destination, q.Engine, "rename")
 		job.Move = q.Move
 		update := func(j *transferJob) { job = *j }
 		if q.Engine == "matched-c" {
 			job.runWithBatch(ctx, update, smartComparisonBatch)
+		} else if (q.NativeWidth > 0 || q.NativeTrial) && q.Engine == "native" {
+			job.runWithBatch(ctx, update, func(parent, engine string) *transferBatch {
+				b := newTransferBatch(parent, engine)
+				b.nativeOnce.Do(func() {
+					if q.NativeTrial {
+						// The first NTFS sweep used a single 16-file budget with two large slots.
+						b.roots = min(16, max(2, runtime.GOMAXPROCS(0)))
+						width, large := 4, 1
+						switch b.storage() {
+						case seekRemote:
+							width = 8
+						case seekRotational:
+							width = 2
+						case seekFast:
+							width, large = 16, 2
+						}
+						b.limit = min(width, b.roots)
+						b.ceiling, b.largeLimit = b.limit, min(b.limit, large)
+					} else {
+						b.roots, b.ceiling, b.limit, b.largeLimit = q.NativeWidth, q.NativeWidth, q.NativeWidth, q.NativeWidth
+					}
+				})
+				return b
+			})
+		} else if (q.Processes > 0 || q.Trace || q.Trial) && q.Engine == "robocopy" {
+			job.runWithBatch(ctx, update, func(parent, engine string) *transferBatch {
+				b := newTransferBatch(parent, engine)
+				if q.Trial && q.Processes == 0 {
+					q.Processes = min(4, max(1, runtime.GOMAXPROCS(0)/4))
+				}
+				if q.Processes > 0 {
+					b.robo.processes = q.Processes
+					b.robo.concurrentGroups = q.Processes
+					b.limit, b.largeLimit, b.ceiling = q.Processes, q.Processes, q.Processes
+				}
+				if q.Threads > 0 {
+					b.robo.overrideThreads = func(int, int64) int { return q.Threads }
+				} else if q.Trial {
+					// Reproduce the original sweep with an unclamped per-group CPU share.
+					b.robo.overrideThreads = func(files int, size int64) int {
+						if files < 2 {
+							return 1
+						}
+						limit := max(1, b.robo.cpuBudget/b.robo.concurrentGroups)
+						if size/int64(files) >= 8<<20 {
+							limit = min(4, limit)
+						}
+						return min(files, limit)
+					}
+				}
+				if q.Trace {
+					b.robo.observeProcess = func(started bool, threads int) {
+						mu.Lock()
+						defer mu.Unlock()
+						if started {
+							live++
+							peak = max(peak, live)
+							histogram[threads]++
+						} else {
+							live--
+						}
+					}
+				}
+				return b
+			})
 		} else {
 			job.run(ctx, update)
 		}
@@ -44,7 +116,13 @@ func TestEngineComparisonWorker(t *testing.T) {
 		if count != len(q.Paths) {
 			t.Fatal(job.Items)
 		}
-		fmt.Printf("{\"ms\":%.6f,\"peak\":%d}\n", float64(elapsed)/float64(time.Millisecond), job.PeakWorkers)
+		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers}
+		if q.Trace {
+			result["live_peak"], result["threads"] = peak, histogram
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := input.Err(); err != nil {
 		t.Fatal(err)

@@ -269,7 +269,7 @@ func smartComparisonBatch(parent, engine string) *transferBatch {
 	if engine == "robocopy" || engine == "robocopy-mt8" {
 		b := newTransferBatch(parent, "robocopy")
 		if engine == "robocopy-mt8" {
-			b.robo.fixedThreads = 8
+			b.robo.overrideThreads = func(int, int64) int { return 8 }
 		}
 		return b
 	}

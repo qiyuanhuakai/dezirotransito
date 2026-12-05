@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/qiyuanhuakai/dezirotransito/internal/wincopy"
 	"golang.org/x/sys/windows"
 )
 
@@ -468,6 +469,55 @@ func TestParallelZeroScanPreservesDataAcrossStripes(t *testing.T) {
 	defer z.Close()
 	if err := equalData(t.Context(), a, z, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInteriorZerosPreserveUnprobedBytes(t *testing.T) {
+	dir := chunkTestDir(t)
+	src, dst := filepath.Join(dir, "source"), filepath.Join(dir, "copy")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 192 << 20
+	zeros := make([]byte, 1<<20)
+	for range 192 {
+		if _, err = f.Write(zeros); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, offset := range []int64{37, 55<<20 + 913, size - 37} {
+		if _, err = f.WriteAt([]byte("live bytes"), offset); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	from, _ := winPath(src)
+	to, _ := winPath(dst)
+	method, err := wincopy.Copy(t.Context(), from, to, false, size, func(int64) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if err = equalData(t.Context(), in, out, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if info, e := out.Stat(); e != nil || sparseSource(info) {
+		t.Fatal("ordinary file expected", e)
+	}
+	if method != 4 && method != 2 {
+		t.Fatal("expected verified interior or block clone", method)
 	}
 }
 
