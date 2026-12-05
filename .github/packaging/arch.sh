@@ -35,9 +35,9 @@ done
 cat >> PKGBUILD <<'EOF'
 noextract=("dezirotransito_${pkgver}_amd64.deb" "dezirotransito_${pkgver}_arm64.deb")
 package() {
-  local arch=amd64
-  if [[ $CARCH == aarch64 ]]; then arch=arm64; fi
-  bsdtar -xOf "$srcdir/dezirotransito_${pkgver}_${arch}.deb" data.tar.gz |
+  local deb_arch=amd64
+  if [[ $CARCH == aarch64 ]]; then deb_arch=arm64; fi
+  bsdtar -xOf "$srcdir/dezirotransito_${pkgver}_${deb_arch}.deb" data.tar.gz |
     bsdtar -xf - -C "$pkgdir"
 }
 EOF
