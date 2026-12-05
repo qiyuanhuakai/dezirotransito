@@ -118,6 +118,93 @@ func TestChunkWindowBacksOffWithoutRepeatingData(t *testing.T) {
 	}
 }
 
+// Reject the second large range both at submission and after it goes pending.
+// Each offset has distinct contents, including the nonaligned final range.
+func TestLargeChunkRetriesAtOriginalOffset(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "src")
+	f, err := os.Create(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.New()
+	writer := io.MultiWriter(f, want)
+	block := bytes.Repeat([]byte{0xa5}, 1<<20)
+	for i := range 129 {
+		block[0] = byte(i)
+		if _, err := writer.Write(block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.Write(block[:333]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"immediate", "pending"} {
+		t.Run(name, func(t *testing.T) {
+			table, err := imports()
+			if err != nil {
+				t.Fatal(err)
+			}
+			table = slices.Clone(table)
+			real := table[len(table)-1]
+			if real == 0 {
+				t.Skip("NtCopyFileChunk is unavailable")
+			}
+			var rejected, retried bool
+			type ioStatus struct{ status, information uintptr }
+			table[len(table)-1] = syscall.NewCallback(func(src, dst, event uintptr, ios *ioStatus, n uintptr, at *int64, to, k1, k2, flags uintptr) uintptr {
+				if *at == 32<<20 {
+					if !rejected && n == 32<<20 {
+						rejected = true
+						if name == "pending" {
+							ios.status, ios.information = 0xc000000d, 0
+							if windows.SetEvent(windows.Handle(event)) != nil {
+								return 0xc0000001
+							}
+							return 0x103
+						}
+						return 0xc000000d
+					}
+					retried = n == 16<<20
+				}
+				r, _, _ := syscall.SyscallN(real, src, dst, event, uintptr(unsafe.Pointer(ios)), n, uintptr(unsafe.Pointer(at)), to, k1, k2, flags)
+				return r
+			})
+			dest := filepath.Join(dir, name)
+			from, _ := windows.UTF16PtrFromString(source)
+			to, _ := windows.UTF16PtrFromString(dest)
+			state := counters{batch: 1, requestMiB: 32}
+			// The injected Go callback may grow its goroutine stack while C
+			// still holds the original pointer to these counters.
+			var pin runtime.Pinner
+			pin.Pin(&state)
+			defer pin.Unpin()
+			r, _, _ := syscall.SyscallN(entry(), uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), 0, uintptr(unsafe.Pointer(&state)))
+			runtime.KeepAlive(table)
+			runtime.KeepAlive(from)
+			runtime.KeepAlive(to)
+			if state.method == 2 {
+				t.Skip("volume completed a block clone")
+			}
+			if r != 0 || !rejected || !retried || state.blockMiB != 16 || state.done.Load() != (129<<20)+333 {
+				t.Fatalf("status %d, rejected %v, retried %v, block %d, credited %d", r, rejected, retried, state.blockMiB, state.done.Load())
+			}
+			out, err := os.Open(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			got := sha256.New()
+			if _, err := io.Copy(got, out); err != nil || !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
+				t.Fatalf("output digest mismatch, read error %v", err)
+			}
+		})
+	}
+}
+
 func TestBufferedFallbackWithoutNtCopyFileChunk(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "src")
 	target := filepath.Join(t.TempDir(), "dst")

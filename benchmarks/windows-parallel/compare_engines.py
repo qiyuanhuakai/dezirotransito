@@ -206,6 +206,7 @@ def compare(
     wide_sweep=False,
     window_sweep=False,
     file_window=None,
+    request_matrix=None,
 ):
     overrides = {}
     if cpus:
@@ -213,7 +214,41 @@ def compare(
     with contextlib.ExitStack() as stack:
         current = stack.enter_context(worker(new))
         modes = [("copyfile2", current, "native")]
-        if window_sweep:
+        if request_matrix:
+            modes = []
+            prior = (
+                stack.enter_context(worker(old))
+                if "previous-auto" in request_matrix.split(",")
+                else None
+            )
+            for name in request_matrix.split(","):
+                if name in ("auto", "previous-auto"):
+                    modes.append(
+                        (
+                            name,
+                            prior if name == "previous-auto" else current,
+                            "parallel",
+                        )
+                    )
+                    overrides[name] = {"WindowMode": "adaptive", "TraceWindow": True}
+                    continue
+                if name in ("native", "robocopy"):
+                    modes.append((name, current, name))
+                    continue
+                block, budget = map(int, name.split("x"))
+                if (
+                    block not in (16, 32, 64, 128, 256)
+                    or budget not in (64, 256, 512, 1024)
+                    or block > budget
+                ):
+                    raise ValueError("expected request MiB x window MiB")
+                modes.append((name, current, "parallel"))
+                overrides[name] = {
+                    "RequestMiB": block,
+                    "WindowMode": str(budget),
+                    "TraceWindow": True,
+                }
+        elif window_sweep:
             modes = []
             for width in (4, 16, 32, 64):
                 name = f"window-{width}"
@@ -276,7 +311,9 @@ def compare(
                 modes.insert(1, ("current", current, "parallel"))
                 if include_matched:
                     modes.append(("matched-c", current, "matched-c"))
-        paired_order = bool(stream_engines or wide_sweep or window_sweep)
+        paired_order = bool(
+            stream_engines or wide_sweep or window_sweep or request_matrix
+        )
         for case in cases:
             with tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -316,6 +353,14 @@ def compare(
                                 f"{name} returned an invalid worker reply: {reply!r}"
                             )
                         result = json.loads(reply)
+                        if "RequestMiB" in request:
+                            actual = result.get(
+                                "peak_request_mib", result.get("block_mib")
+                            )
+                            if actual != request["RequestMiB"]:
+                                raise ValueError(
+                                    f"{name}: requested {request['RequestMiB']} MiB, exercised {actual} MiB"
+                                )
                         start = time.perf_counter_ns()
                         for relative in expected:
                             with (dest / relative).open("r+b") as f:
@@ -391,6 +436,10 @@ if __name__ == "__main__":
         choices=["64", "256", "512", "1024", "adaptive"],
         help="window setting for the new C worker in paired single-file cases",
     )
+    parser.add_argument(
+        "--request-matrix",
+        help="comma-separated request MiB x window MiB, auto, previous-auto, native or robocopy",
+    )
     parser.add_argument("--window-sweep", action="store_true")
     parser.add_argument("--wide-sweep", action="store_true")
     parser.add_argument("--robo-matrix", action="store_true")
@@ -420,4 +469,5 @@ if __name__ == "__main__":
         args.wide_sweep,
         args.window_sweep,
         args.file_window,
+        args.request_matrix,
     )

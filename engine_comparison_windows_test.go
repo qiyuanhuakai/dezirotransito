@@ -33,6 +33,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 			NativeWidth, Width        int
 			Trace, Trial, NativeTrial bool
 			TraceWindow               bool
+			RequestMiB                uint32
 		}
 		if err := json.Unmarshal(input.Bytes(), &q); err != nil {
 			t.Fatal(err)
@@ -58,6 +59,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 						defer b.wideStream.Store(false)
 						window = *planned
 					}
+					window.RequestMiB = q.RequestMiB
 					return b.copyLooseWithWindow(ctx, src, name, conflict, size, &window)
 				}
 				return b
@@ -146,6 +148,8 @@ func TestEngineComparisonWorker(t *testing.T) {
 		}
 		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers}
 		if q.TraceWindow {
+			result["block_mib"] = window.BlockMiB
+			result["peak_request_mib"] = window.PeakRequestMiB
 			result["pending_peak"] = window.Peak
 			result["settled_depth"] = window.Settled
 		}
