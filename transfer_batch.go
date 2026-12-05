@@ -19,8 +19,8 @@ import (
 type transferBatch struct {
 	chunkFiles, zeroTailFiles         atomic.Int64
 	parent                            string
-	smart                             bool
-	primed                            bool
+	primed, remote                    bool
+	fastVolume                        func() bool
 	roots, ceiling, limit, largeLimit int
 	mu                                sync.Mutex
 	active, large, peak               int
@@ -28,33 +28,34 @@ type transferBatch struct {
 	window                            time.Time
 	completions                       int
 	lastRate                          float64
-	publishMu                         sync.Mutex
+	publishMu                         sync.RWMutex
 	stageOnce                         sync.Once
 	stage                             string
 	stageErr                          error
 	robo                              *roboScheduler
-	copyEntry                         func(context.Context, string, string, bool, int64) error
+	copyEntry                         func(context.Context, string, string, os.FileInfo) error
 	copySibling                       func(context.Context, string, string, string, int64) (string, string, error)
 	rename                            func(string, string) error
 }
 
 func newTransferBatch(parent, engine string) *transferBatch {
 	ceiling := min(32, max(8, 2*runtime.GOMAXPROCS(0)))
-	if strings.HasPrefix(filepath.VolumeName(parent), `\\`) && !strings.HasPrefix(parent, `\\?\`) || strings.HasPrefix(parent, `\\?\UNC\`) {
+	remote := strings.HasPrefix(filepath.VolumeName(parent), `\\`) && !strings.HasPrefix(parent, `\\?\`) || strings.HasPrefix(parent, `\\?\UNC\`)
+	fast := sync.OnceValue(func() bool { return !remote && engine != "robocopy" && noSeekPenalty(parent) })
+	if remote {
 		ceiling = 64
 	}
-	b := &transferBatch{parent: parent, smart: engine != "native", roots: ceiling, ceiling: ceiling, limit: 8, largeLimit: 2, rename: publishCopy}
-	if ceiling <= 32 {
+	b := &transferBatch{parent: parent, remote: remote, fastVolume: fast, roots: ceiling, ceiling: ceiling, limit: 8, largeLimit: 2, rename: publishCopy}
+	if !remote {
 		b.roots = min(12, ceiling)
 	}
-	b.copyEntry = b.copyIndependentEntry
+	b.copyEntry = func(ctx context.Context, src, dst string, info os.FileInfo) error {
+		return b.copyIndependentEntry(ctx, src, dst, info.IsDir(), info.Size())
+	}
 	b.copySibling = b.copyLoose
 	if engine == "native" {
-		b.copyEntry = func(ctx context.Context, src, dst string, dir bool, _ int64) error {
-			return copyNativeFile(ctx, src, dst, dir)
-		}
+		b.copyEntry = copyNativeEntry
 		b.copySibling = nil
-		b.roots, b.ceiling, b.limit, b.largeLimit = 1, 4, 4, 4
 	}
 	if engine == "robocopy" {
 		b.robo = newRoboScheduler(b.ceiling)
@@ -107,13 +108,23 @@ func (b *transferBatch) acquire(ctx context.Context, size int64) (func(), error)
 
 // A long queue behind one directory publish can sustain more concurrent
 // creates than loose files, each of which also needs its own final rename.
+// Called before dispatch or under b.mu. A single loose file needs no storage query.
+func (b *transferBatch) widenForStorage() bool {
+	if !b.fastVolume() {
+		return false
+	}
+	b.ceiling = min(48, max(8, 2*runtime.GOMAXPROCS(0)))
+	return true
+}
+
 func (b *transferBatch) primeDirectory() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.smart || b.primed || b.ceiling > 32 {
+	if b.primed || b.remote {
 		return
 	}
 	b.primed = true
+	b.widenForStorage()
 	b.limit = b.ceiling
 	b.window = time.Time{}
 	b.lastRate = 0
@@ -278,7 +289,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			return err
 		}
 		defer release()
-		return b.copyEntry(ctx, source, dest, false, root.Size())
+		return b.copyEntry(ctx, source, dest, root)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -288,10 +299,17 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 		mtime time.Time
 	}
 	var dirs []dirTime
-	smallFiles := 0
-	visit := func(path, rel string, info os.FileInfo) error {
+	var mu sync.Mutex
+	var smallFiles atomic.Int32
+	var walkers sync.WaitGroup
+	walkSlots := make(chan struct{}, 7)
+	var walk func(path, rel string, info os.FileInfo) error
+	walk = func(path, rel string, info os.FileInfo) error {
 		if err := ctx.Err(); err != nil {
 			return context.Cause(ctx)
+		}
+		if !copyable(info, path) {
+			return fmt.Errorf("不支持传输此链接或特殊文件：%s", path)
 		}
 		target := filepath.Join(dest, rel)
 		if manifest != nil {
@@ -299,61 +317,75 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			if err != nil {
 				return err
 			}
+			mu.Lock()
 			manifest[rel] = id
+			mu.Unlock()
 		}
-		if info.IsDir() {
-			release, err := b.acquire(ctx, 0)
-			if err != nil {
-				return err
-			}
-			err = b.copyEntry(ctx, path, target, true, 0)
-			release()
-			if err != nil {
-				return err
-			}
-			dirs = append(dirs, dirTime{target, info.ModTime()})
-			return nil
-		}
-		if smallFiles < 16 && info.Size() <= 256<<10 {
-			smallFiles++
-			if smallFiles == 16 {
+		if !info.IsDir() {
+			if info.Size() <= 256<<10 && smallFiles.Load() < 16 && smallFiles.Add(1) == 16 {
 				b.primeDirectory()
 			}
+			progress.include(info.Size())
+			release, err := b.acquire(ctx, info.Size())
+			if err != nil {
+				return err
+			}
+			workers.Go(func() {
+				defer release()
+				if err := b.copyEntry(ctx, path, target, info); err != nil {
+					cancel(err)
+				}
+			})
+			return nil
 		}
-		progress.include(info.Size())
-		release, err := b.acquire(ctx, info.Size())
+		release, err := b.acquire(ctx, 0)
 		if err != nil {
 			return err
 		}
-		workers.Go(func() {
-			defer release()
-			if err := b.copyEntry(ctx, path, target, false, info.Size()); err != nil {
-				cancel(err)
+		err = b.copyEntry(ctx, path, target, info)
+		release()
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		dirs = append(dirs, dirTime{target, info.ModTime()})
+		mu.Unlock()
+		children, err := os.ReadDir(path)
+		if err != nil {
+			return err
+		}
+		for _, entry := range children {
+			child, err := entry.Info()
+			if err != nil {
+				return err
 			}
-		})
+			name := entry.Name()
+			childPath, childRel := filepath.Join(path, name), filepath.Join(rel, name)
+			if child.IsDir() {
+				select {
+				case walkSlots <- struct{}{}:
+					walkers.Go(func() {
+						defer func() { <-walkSlots }()
+						if err := walk(childPath, childRel, child); err != nil {
+							cancel(err)
+						}
+					})
+					continue
+				default:
+				}
+			}
+			if err := walk(childPath, childRel, child); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
-	err := filepath.WalkDir(source, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if !copyable(info, path) {
-			return fmt.Errorf("不支持传输此链接或特殊文件：%s", path)
-		}
-		rel, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-		return visit(path, rel, info)
-	})
-	progress.endEnumeration()
+	err := walk(source, ".", root)
 	if err != nil {
 		cancel(err)
 	}
+	walkers.Wait()
+	progress.endEnumeration()
 	workers.Wait()
 	if err := context.Cause(ctx); err != nil {
 		return err
@@ -366,10 +398,31 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 	return nil
 }
 
+func (b *transferBatch) publishSibling(ctx context.Context, from, name, conflict string, directory bool, rename func(string, string) error) (string, string, error) {
+	dest := filepath.Join(b.parent, name)
+	// No-replace rename resolves the common case atomically. Collision naming
+	// still has one coordinator, including names generated by different groups.
+	b.publishMu.RLock()
+	err := ctx.Err()
+	if err == nil {
+		err = rename(from, dest)
+	}
+	b.publishMu.RUnlock()
+	if err == nil {
+		return dest, "", nil
+	}
+	if !errors.Is(err, fs.ErrExist) {
+		if _, statErr := os.Lstat(dest); statErr != nil {
+			return "", "", err
+		}
+	}
+	return b.publish(ctx, from, name, conflict, directory, rename)
+}
+
 func (b *transferBatch) publish(ctx context.Context, from, name, conflict string, directory bool, rename func(string, string) error) (string, string, error) {
+	dest := filepath.Join(b.parent, name)
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
-	dest := filepath.Join(b.parent, name)
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", "", err

@@ -17,6 +17,8 @@ import (
 
 func entry() uintptr
 
+var ntNames = [...]string{"NtCreateFile", "RtlDosPathNameToNtPathName_U_WithStatus", "RtlFreeUnicodeString", "NtQueryEaFile", "NtSetEaFile", "NtSetInformationFile", "NtWriteFile", "NtQueryVolumeInformationFile", "NtQueryInformationFile", "RtlNtStatusToDosError", "NtCopyFileChunk"}
+
 var imports = sync.OnceValues(func() ([]uintptr, error) {
 	kernel := windows.NewLazySystemDLL("kernel32.dll")
 	nt := windows.NewLazySystemDLL("ntdll.dll")
@@ -28,7 +30,7 @@ var imports = sync.OnceValues(func() ([]uintptr, error) {
 		}
 		table = append(table, p.Addr())
 	}
-	for _, name := range []string{"NtCreateFile", "RtlDosPathNameToNtPathName_U_WithStatus", "RtlFreeUnicodeString", "NtQueryEaFile", "NtSetEaFile", "NtSetInformationFile", "NtQueryVolumeInformationFile", "NtQueryInformationFile", "RtlNtStatusToDosError", "NtCopyFileChunk"} {
+	for _, name := range ntNames {
 		p := nt.NewProc(name)
 		if err := p.Find(); err != nil {
 			if name == "NtCopyFileChunk" {

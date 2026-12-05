@@ -20,6 +20,39 @@ var (
 	moveFileEx = kernel32.NewProc("MoveFileExW")
 )
 
+// Query the destination volume itself so directories mounted below a drive root
+// get their own storage policy. An unavailable property keeps the default budget.
+func noSeekPenalty(parent string) bool {
+	path, err := winPath(parent)
+	if err != nil {
+		return false
+	}
+	mount := make([]uint16, 32768)
+	var guid [64]uint16
+	if windows.GetVolumePathName(path, &mount[0], uint32(len(mount))) != nil ||
+		windows.GetVolumeNameForVolumeMountPoint(&mount[0], &guid[0], uint32(len(guid))) != nil {
+		return false
+	}
+	name, err := windows.UTF16PtrFromString(strings.TrimSuffix(windows.UTF16ToString(guid[:]), string(filepath.Separator)))
+	if err != nil {
+		return false
+	}
+	h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	query := [3]uint32{7, 0, 0} // StorageDeviceSeekPenaltyProperty, PropertyStandardQuery
+	var out struct {
+		Version, Size uint32
+		Incurs        byte
+		Padding       [3]byte
+	}
+	var n uint32
+	err = windows.DeviceIoControl(h, 0x002d1400, (*byte)(unsafe.Pointer(&query[0])), uint32(unsafe.Sizeof(query)), (*byte)(unsafe.Pointer(&out)), uint32(unsafe.Sizeof(out)), &n, nil)
+	return err == nil && n >= 9 && out.Size >= 9 && out.Incurs == 0
+}
+
 func copyable(info os.FileInfo, path string) bool {
 	attrs, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	return ok && attrs.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0 && (info.IsDir() || info.Mode().IsRegular())
@@ -104,7 +137,7 @@ func (b *transferBatch) copyLoose(ctx context.Context, source, name, conflict st
 		return "", "", &fs.PathError{Op: "传输", Path: source, Err: e}
 	}
 	b.recordMethod(method)
-	dest, status, err = b.publish(ctx, stage, name, conflict, false, func(_, final string) error {
+	dest, status, err = b.publishSibling(ctx, stage, name, conflict, false, func(_, final string) error {
 		return wincopy.Rename(owned, filepath.Base(final))
 	})
 	published = err == nil && status != "skipped"

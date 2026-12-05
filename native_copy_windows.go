@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
-// Used only by the explicitly selected Windows compatibility engine.
+// Used only by the explicitly selected Windows CopyFile2 engine.
 var copyFile2 = kernel32.NewProc("CopyFile2")
 
 type copyFileParams struct {
@@ -54,8 +57,19 @@ var copyProgress = syscall.NewCallback(func(msg *chunkFinished, id uintptr) uint
 	return 0
 })
 
-func copyNativeFile(ctx context.Context, source, dest string, directory bool) error {
-	return copyNativeFileWithFlags(ctx, source, dest, directory, 0)
+var nativeSparseFlag = sync.OnceValue(func() uint32 {
+	if windows.RtlGetVersion().BuildNumber >= 22621 {
+		return 0x20000000 // COPY_FILE_ENABLE_SPARSE_COPY
+	}
+	return 0
+})
+
+func copyNativeEntry(ctx context.Context, source, dest string, info os.FileInfo) error {
+	var flags uint32
+	if !info.IsDir() && sparseSource(info) {
+		flags = nativeSparseFlag()
+	}
+	return copyNativeFileWithFlags(ctx, source, dest, info.IsDir(), flags)
 }
 
 func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory bool, flags uint32) error {

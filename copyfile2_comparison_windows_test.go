@@ -279,7 +279,8 @@ func smartComparisonBatch(parent, engine string) *transferBatch {
 		return b
 	case "matched-c":
 	case "smart-copyfile2", "smart-copyfile2-sparse":
-		b.copyEntry = func(ctx context.Context, src, dst string, dir bool, _ int64) error {
+		b.copyEntry = func(ctx context.Context, src, dst string, info os.FileInfo) error {
+			dir := info.IsDir()
 			var flags uint32
 			if !dir && engine == "smart-copyfile2-sparse" {
 				flags = 0x20000000 // COPY_FILE_ENABLE_SPARSE_COPY

@@ -127,6 +127,10 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 		}
 		groups[g] = append(groups[g], n)
 	}
+	if len(groups) >= 24 && !j.Move && batch.widenForStorage() {
+		batch.roots = min(batch.ceiling, len(groups))
+		batch.limit = batch.roots
+	}
 	if batch.robo != nil && !j.Move {
 		groups = batch.robo.plan(ctx, j.Items, groups, parent, j.Conflict)
 	}

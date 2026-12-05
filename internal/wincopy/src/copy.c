@@ -29,6 +29,8 @@ struct api {
     WIN(CreateEventW);
     WIN(WaitForSingleObject);
     WIN(CancelIoEx);
+    WIN(TrySubmitThreadpoolCallback);
+    WIN(SetEventWhenCallbackReturns);
 #undef WIN
     __typeof__(&NtCreateFile) NtCreateFile;
     NTSTATUS(NTAPI *dos_path)(const WCHAR *, UNICODE_STRING *, WCHAR **, void *);
@@ -37,6 +39,8 @@ struct api {
                               BOOLEAN);
     NTSTATUS(NTAPI *set_ea)(HANDLE, PIO_STATUS_BLOCK, void *, ULONG);
     __typeof__(&NtSetInformationFile) set_info;
+    NTSTATUS(NTAPI *write_at)(HANDLE, HANDLE, PIO_APC_ROUTINE, void *, PIO_STATUS_BLOCK, void *, ULONG,
+                              PLARGE_INTEGER, ULONG *);
     query_fn query_volume;
     query_fn NtQueryInformationFile;
     error_fn RtlNtStatusToDosError;
@@ -77,10 +81,21 @@ static BOOL unavailable(DWORD e) {
     return e == ERROR_INVALID_FUNCTION || e == ERROR_INVALID_PARAMETER || e == ERROR_NOT_SUPPORTED ||
            e == ERROR_NOT_SAME_DEVICE || e == ERROR_CALL_NOT_IMPLEMENTED;
 }
+static DWORD set_length(struct transfer *t, LONGLONG size) {
+    FILE_END_OF_FILE_INFO end;
+    end.EndOfFile.QuadPart = size;
+    if (t->a->SetFileInformationByHandle(t->out, FileEndOfFileInfo, &end, sizeof(end)))
+        return 0;
+    DWORD err = t->a->GetLastError();
+    if (!unavailable(err) || (err = seek(t, t->out, size)))
+        return err;
+    return t->a->SetEndOfFile(t->out) ? 0 : t->a->GetLastError();
+}
 // NtCreateFile records source/destination copy intent on supporting kernels.
 // Empty relative names reopen the already locked object for asynchronous I/O.
+enum open_mode { synchronous, asynchronous, unbuffered_async };
 static DWORD open_copy(const struct api *a, HANDLE *result, const WCHAR *path, HANDLE object, BOOL dest,
-                       BOOL dir, BOOL async, DWORD attributes) {
+                       BOOL dir, enum open_mode mode, DWORD attributes) {
     UNICODE_STRING name = {0};
     NTSTATUS status;
     if (path && (status = a->dos_path(path, &name, NULL, NULL)) < 0)
@@ -95,7 +110,9 @@ static DWORD open_copy(const struct api *a, HANDLE *result, const WCHAR *path, H
     } extended = {dest ? 2 : 1, NULL, 0, NULL};
     ULONG options = FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT |
                     (dir ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE) |
-                    (async ? 0 : FILE_SYNCHRONOUS_IO_NONALERT);
+                    (mode == synchronous ? FILE_SYNCHRONOUS_IO_NONALERT : 0);
+    if (mode == unbuffered_async)
+        options |= FILE_NO_INTERMEDIATE_BUFFERING;
     IO_STATUS_BLOCK io;
     ACCESS_MASK access =
         SYNCHRONIZE | GENERIC_READ | (dest ? GENERIC_WRITE : 0) | (dest == 2 ? DELETE : 0);
@@ -174,7 +191,7 @@ struct slot {
     HANDLE event;
     IO_STATUS_BLOCK io;
     LARGE_INTEGER at;
-    ULONG length;
+    ULONG length, logical;
     BOOL pending;
 };
 static DWORD finish(struct transfer *t, struct slot *s) {
@@ -194,59 +211,116 @@ static DWORD finish(struct transfer *t, struct slot *s) {
         return t->a->RtlNtStatusToDosError(s->io.Status);
     if (s->io.Information != s->length)
         return ERROR_HANDLE_EOF;
-    advance(t, s->length);
+    advance(t, s->logical);
     s->length = 0;
     return 0;
 }
-static DWORD pipeline(struct transfer *t, LONGLONG size) {
+struct queue {
+    HANDLE in, out;
+    struct slot slots[16];
+    ULONG block;
+    unsigned depth, next;
+};
+static DWORD enqueue(struct transfer *t, struct queue *q, LONGLONG start, LONGLONG end) {
+    DWORD err;
+    for (LONGLONG at = start; at < end;) {
+        struct slot *s = &q->slots[q->next];
+        if ((err = finish(t, s)))
+            return err;
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        if (!s->event) {
+            s->event = t->a->CreateEventW(NULL, FALSE, FALSE, NULL);
+            if (!s->event)
+                return t->a->GetLastError();
+        }
+        s->at.QuadPart = at;
+        s->length = (ULONG)(end - at > q->block ? q->block : end - at);
+        s->logical = s->length;
+        NTSTATUS status = t->a->NtCopyFileChunk(q->in, q->out, s->event, &s->io, s->length, &s->at,
+                                                &s->at, NULL, NULL, 0);
+        if (status < 0)
+            return t->a->RtlNtStatusToDosError(status);
+        s->pending = status == 0x103;
+        at += s->length;
+        if (s->pending)
+            q->next = (q->next + 1) % q->depth;
+    }
+    return 0;
+}
+// Send the last short range through the same noncached handle, then trim the
+// private staging stream. Switching to cached data I/O here can flush the bulk.
+static DWORD unaligned_tail(struct transfer *t, struct queue *q, LONGLONG at, DWORD logical) {
+    enum { alignment = 65536 };
+    DWORD err = buffer(t);
+    if (err || (err = seek(t, t->in, at)))
+        return err;
+    for (DWORD pos = 0; pos < logical;) {
+        DWORD n;
+        if (!t->a->ReadFile(t->in, t->buffer + pos, logical - pos, &n, NULL))
+            return t->a->GetLastError();
+        if (!n)
+            return ERROR_HANDLE_EOF;
+        pos += n;
+    }
+    for (DWORD i = logical; i < alignment; ++i)
+        t->buffer[i] = 0;
+    if (cancelled(t))
+        return ERROR_OPERATION_ABORTED;
+    struct slot *s = &q->slots[0];
+    s->at.QuadPart = at;
+    s->length = alignment;
+    s->logical = logical;
+    NTSTATUS st =
+        t->a->write_at(q->out, s->event, NULL, NULL, &s->io, t->buffer, alignment, &s->at, NULL);
+    if (st < 0)
+        return t->a->RtlNtStatusToDosError(st);
+    s->pending = st == 0x103;
+    return finish(t, s);
+}
+struct range_page {
+    FILE_ALLOCATED_RANGE_BUFFER ranges[32];
+    DWORD count;
+    BOOL more;
+};
+static DWORD sparse_data(struct transfer *t, LONGLONG size, const struct range_page *page,
+                         struct queue *q);
+static DWORD pipeline(struct transfer *t, LONGLONG size, const struct range_page *page, BOOL direct) {
     const struct api *a = t->a;
     HANDLE in, out;
-    if (open_copy(a, &in, NULL, t->in, FALSE, FALSE, TRUE, 0))
+    if (open_copy(a, &in, NULL, t->in, FALSE, FALSE, asynchronous, 0))
         return ERROR_NOT_SUPPORTED;
-    if (open_copy(a, &out, NULL, t->out, TRUE, FALSE, TRUE, 0)) {
+    if (open_copy(a, &out, NULL, t->out, TRUE, FALSE, direct ? unbuffered_async : asynchronous, 0)) {
         a->CloseHandle(in);
         return ERROR_NOT_SUPPORTED;
     }
-    const unsigned depth = size < (128LL << 20) ? 16 : 4;
-    const ULONG block = size < (128LL << 20) ? (1u << 20) : (8u << 20);
-    struct slot slots[16];
+    const unsigned depth = direct || size >= (128LL << 20) ? 4 : 16;
+    const ULONG block = direct ? (4u << 20) : (size < (128LL << 20) ? (1u << 20) : (8u << 20));
+    struct queue q;
+    q.in = in;
+    q.out = out;
+    q.depth = depth;
+    q.block = block;
+    q.next = 0;
+    struct slot *slots = q.slots;
     for (unsigned j = 0; j < depth; ++j) {
         slots[j].event = NULL;
         slots[j].pending = FALSE;
         slots[j].length = 0;
     }
     DWORD err = 0;
-    for (unsigned i = 0; i < depth; ++i) {
-        slots[i].event = a->CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (!slots[i].event) {
-            err = a->GetLastError();
-            goto drain;
-        }
-    }
-    unsigned i = 0;
-    for (LONGLONG at = 0; at < size;) {
-        struct slot *s = &slots[i];
-        if ((err = finish(t, s)))
-            goto drain;
-        if (cancelled(t)) {
-            err = ERROR_OPERATION_ABORTED;
-            goto drain;
-        }
-        s->at.QuadPart = at;
-        s->length = (ULONG)(size - at > block ? block : size - at);
-        NTSTATUS status =
-            a->NtCopyFileChunk(in, out, s->event, &s->io, s->length, &s->at, &s->at, NULL, NULL, 0);
-        if (status < 0) {
-            err = a->RtlNtStatusToDosError(status);
-            goto drain;
-        }
-        s->pending = status == 0x103;
-        at += s->length;
-        i = (i + 1) % depth;
-    }
+    LONGLONG bulk = direct ? size & ~65535LL : size;
+    err = page ? sparse_data(t, size, page, &q) : enqueue(t, &q, 0, bulk);
+    if (err)
+        goto drain;
     for (unsigned j = 0; j < depth; ++j)
         if ((err = finish(t, &slots[j])))
             break;
+    if (!err && bulk < size) {
+        err = unaligned_tail(t, &q, bulk, (DWORD)(size - bulk));
+        if (!err)
+            err = set_length(t, size);
+    }
 drain:
     if (err) {
         a->CancelIoEx(in, NULL);
@@ -263,38 +337,47 @@ drain:
     return err;
 }
 
-static DWORD sparse_data(struct transfer *t, LONGLONG size) {
-    FILE_ALLOCATED_RANGE_BUFFER ranges[32], query;
+static DWORD query_ranges(struct transfer *t, LONGLONG cursor, LONGLONG size, struct range_page *page) {
+    FILE_ALLOCATED_RANGE_BUFFER query;
+    query.FileOffset.QuadPart = cursor;
+    query.Length.QuadPart = size - cursor;
+    DWORD bytes = 0;
+    BOOL ok = t->a->DeviceIoControl(t->in, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query),
+                                    page->ranges, sizeof(page->ranges), &bytes, NULL);
+    if (!ok && t->a->GetLastError() != ERROR_MORE_DATA)
+        return t->a->GetLastError();
+    if ((!ok && !bytes) || bytes % sizeof(page->ranges[0]) || bytes > sizeof(page->ranges))
+        return ERROR_INVALID_DATA;
+    page->count = bytes / sizeof(page->ranges[0]);
+    page->more = !ok;
+    return 0;
+}
+static DWORD sparse_data(struct transfer *t, LONGLONG size, const struct range_page *page,
+                         struct queue *q) {
+    struct range_page next;
     LONGLONG cursor = 0;
-    while (cursor < size) {
+    for (;;) {
         if (cancelled(t))
             return ERROR_OPERATION_ABORTED;
-        query.FileOffset.QuadPart = cursor;
-        query.Length.QuadPart = size - cursor;
-        DWORD bytes = 0;
-        BOOL ok = t->a->DeviceIoControl(t->in, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query),
-                                        ranges, sizeof(ranges), &bytes, NULL);
-        if (!ok && t->a->GetLastError() != ERROR_MORE_DATA)
-            return t->a->GetLastError();
-        if ((!ok && !bytes) || bytes % sizeof(*ranges) || bytes > sizeof(ranges))
-            return ERROR_INVALID_DATA;
-        for (DWORD j = 0; j < bytes / sizeof(*ranges); ++j) {
-            LONGLONG at = ranges[j].FileOffset.QuadPart, len = ranges[j].Length.QuadPart;
+        for (DWORD j = 0; j < page->count; ++j) {
+            LONGLONG at = page->ranges[j].FileOffset.QuadPart, len = page->ranges[j].Length.QuadPart;
             if (at < cursor || at >= size || len <= 0)
                 return ERROR_INVALID_DATA;
             if (len > size - at)
                 len = size - at;
-            DWORD e = copy_range(t, at, len);
+            DWORD e = q ? enqueue(t, q, at, at + len) : copy_range(t, at, len);
             if (e)
                 return e;
             cursor = at + len;
         }
-        if (ok)
-            break;
+        if (!page->more || cursor == size)
+            return 0;
+        DWORD err = query_ranges(t, cursor, size, &next);
+        if (err)
+            return err;
+        page = &next;
     }
-    return 0;
 }
-
 typedef unsigned char byte_vector __attribute__((ext_vector_type(16)));
 static BOOL all_zero(const BYTE *buf, DWORD n) {
     byte_vector bits = {0};
@@ -317,55 +400,51 @@ static BOOL zero_sample(struct transfer *t, LONGLONG at) {
     return !seek(t, t->in, at) && t->a->ReadFile(t->in, sample, sizeof(sample), &n, NULL) &&
            n == sizeof(sample) && all_zero(sample, n);
 }
-// NTFS returns zeros for reads between the valid data length and EOF. Require
-// a filesystem response covering the entire tail before relying on this rule.
-static BOOL beyond_vdl(struct transfer *t, LONGLONG start, LONGLONG length) {
-    WCHAR fs_name[16];
-    if (!t->a->GetVolumeInformationByHandleW(t->out, NULL, 0, NULL, NULL, NULL, fs_name, 16) ||
-        fs_name[0] != 'N' || fs_name[1] != 'T' || fs_name[2] != 'F' || fs_name[3] != 'S' ||
-        fs_name[4] != 0)
-        return FALSE;
+static BOOL is_ntfs(const struct api *a, HANDLE h) {
+    WCHAR name[16];
+    return a->GetVolumeInformationByHandleW(h, NULL, 0, NULL, NULL, NULL, name, 16) && name[0] == 'N' &&
+           name[1] == 'T' && name[2] == 'F' && name[3] == 'S' && !name[4];
+}
+// NTFS returns zeros between valid data length and EOF. Require a complete
+// contiguous reply under the source or destination handle's lock.
+static LONGLONG valid_prefix(struct transfer *t, HANDLE h, LONGLONG start, LONGLONG length) {
+    LONGLONG end = start + length;
+    if (!is_ntfs(t->a, h))
+        return end;
     struct {
         LONGLONG at, length;
         ULONG usage, padding;
     } input = {start, length, 1, 0};
     struct {
         ULONG flags, total, count, reserved;
-        LONGLONG at, length;
-        ULONG usage, padding;
-    } output;
-    DWORD n = 0;
-    if (!t->a->DeviceIoControl(t->out, FSCTL_QUERY_FILE_REGIONS, &input, sizeof(input), &output,
-                               sizeof(output), &n, NULL))
-        return FALSE;
-    return n == sizeof(output) && output.total == 1 && output.count == 1 && output.at == start &&
-           output.length == length && output.usage == 0;
-}
-// Samples select candidates only. Every byte omitted from the copy is first
-// read under the source lock. Certify the target region or explicitly zero it.
-static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
-    *prefix = size;
-    if (size < (32LL << 20) || !zero_sample(t, size - 256) || !zero_sample(t, size - size / 8))
-        return 0;
-    struct {
-        ULONG device, flags;
-    } volume;
-    IO_STATUS_BLOCK io;
-    if (t->a->query_volume(t->in, &io, &volume, sizeof(volume), 4) < 0 || (volume.flags & 0x10))
-        return 0;
-    LONGLONG start = size - size / 8;
-    for (LONGLONG candidate = (size / 2) & ~65535LL; candidate;
-         candidate = (candidate / 2) & ~65535LL) {
-        if (!zero_sample(t, candidate))
-            break;
-        start = candidate;
+        struct {
+            LONGLONG at, length;
+            ULONG usage, padding;
+        } regions[2];
+    } out;
+    DWORD bytes;
+    if (!t->a->DeviceIoControl(h, FSCTL_QUERY_FILE_REGIONS, &input, sizeof(input), &out, sizeof(out),
+                               &bytes, NULL) ||
+        bytes < offsetof(__typeof__(out), regions) || !out.count || out.count > 2 ||
+        out.total != out.count ||
+        bytes != offsetof(__typeof__(out), regions) + out.count * sizeof(out.regions[0]))
+        return end;
+    LONGLONG cursor = start, valid = end;
+    for (ULONG i = 0; i < out.count; ++i) {
+        if (out.regions[i].at != cursor || out.regions[i].length <= 0 ||
+            out.regions[i].length > end - cursor || out.regions[i].usage > 1)
+            return end;
+        if (i + 1 == out.count && out.regions[i].usage == 0)
+            valid = cursor;
+        cursor += out.regions[i].length;
     }
-    if (start == 65536 && zero_sample(t, 0))
-        start = 0;
+    return cursor == end ? valid : end;
+}
+static DWORD scan_range(struct transfer *t, LONGLONG start, LONGLONG size, LONGLONG *end_of_data) {
     DWORD err = buffer(t);
     if (err || (err = seek(t, t->in, start)))
         return err;
-    LONGLONG end_of_data = start;
+    *end_of_data = 0;
     for (LONGLONG pos = start; pos < size;) {
         if (cancelled(t))
             return ERROR_OPERATION_ABORTED;
@@ -376,21 +455,118 @@ static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
             return ERROR_HANDLE_EOF;
         pos += n;
         if (!all_zero(t->buffer, n))
-            end_of_data = pos;
+            *end_of_data = pos;
     }
+    return 0;
+}
+struct scan_job {
+    struct transfer transfer;
+    LONGLONG start, end, last_data;
+    HANDLE event;
+    DWORD error;
+};
+static VOID CALLBACK scan_worker(PTP_CALLBACK_INSTANCE instance, void *context) {
+    struct scan_job *job = context;
+    struct transfer *t = &job->transfer;
+    t->a->SetEventWhenCallbackReturns(instance, job->event);
+    HANDLE in;
+    job->error = open_copy(t->a, &in, NULL, t->in, FALSE, FALSE, synchronous, 0);
+    if (!job->error) {
+        t->in = in;
+        job->error = scan_range(t, job->start, job->end, &job->last_data);
+        if (t->buffer)
+            t->a->VirtualFree(t->buffer, 0, MEM_RELEASE);
+        t->a->CloseHandle(in);
+    }
+}
+static DWORD scan_tail(struct transfer *t, LONGLONG start, LONGLONG size, LONGLONG *end_of_data) {
+    LONGLONG last = 0;
+    if (size - start < (128LL << 20)) {
+        DWORD err = scan_range(t, start, size, &last);
+        *end_of_data = last > start ? last : start;
+        return err;
+    }
+    // Each reader reopens the locked source object and owns its file pointer.
+    // The calling thread scans the remainder and joins every submitted reader.
+    struct scan_job jobs[3];
+    LONGLONG stride = ((size - start) / 4) & ~((LONGLONG)buffer_size - 1);
+    LONGLONG cursor = start;
+    unsigned n = 0;
+    for (; n < 3; ++n) {
+        struct scan_job *job = &jobs[n];
+        job->transfer = *t;
+        job->transfer.buffer = NULL;
+        job->start = cursor;
+        job->end = cursor + stride;
+        job->last_data = 0;
+        job->event = t->a->CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!job->event)
+            break;
+        if (!t->a->TrySubmitThreadpoolCallback(scan_worker, job, NULL)) {
+            t->a->CloseHandle(job->event);
+            break;
+        }
+        cursor += stride;
+    }
+    DWORD err = scan_range(t, cursor, size, &last);
+    for (unsigned i = 0; i < n; ++i) {
+        t->a->WaitForSingleObject(jobs[i].event, INFINITE);
+        t->a->CloseHandle(jobs[i].event);
+        if (!err && jobs[i].error) {
+            if (cancelled(t))
+                err = ERROR_OPERATION_ABORTED;
+            else
+                err = scan_range(t, jobs[i].start, jobs[i].end, &jobs[i].last_data);
+        }
+        if (jobs[i].last_data > last)
+            last = jobs[i].last_data;
+    }
+    *end_of_data = last > start ? last : start;
+    return err;
+}
+// Samples select candidates. A locked NTFS source can certify its unwritten tail;
+// scan every byte in any remaining candidate before omitting destination writes.
+static DWORD zero_tail(struct transfer *t, LONGLONG size, LONGLONG *prefix) {
+    *prefix = size;
+    if (size < (32LL << 20) || !zero_sample(t, size - 256) || !zero_sample(t, size - size / 8))
+        return 0;
+    struct {
+        ULONG device, flags;
+    } volume;
+    IO_STATUS_BLOCK io;
+    if (t->a->query_volume(t->in, &io, &volume, sizeof(volume), 4) < 0 || (volume.flags & 0x10))
+        return 0;
+    LONGLONG valid = valid_prefix(t, t->in, 0, size);
+    if (valid < size && size - valid >= (8LL << 20) &&
+        valid_prefix(t, t->out, valid, size - valid) == valid) {
+        *prefix = valid;
+        return 0;
+    }
+    LONGLONG start = size - size / 8;
+    for (LONGLONG candidate = (size / 2) & ~65535LL; candidate; candidate = (candidate / 2) & ~65535LL) {
+        if (!zero_sample(t, candidate))
+            break;
+        start = candidate;
+    }
+    if (start == 65536 && zero_sample(t, 0))
+        start = 0;
+    LONGLONG end_of_data;
+    DWORD err = scan_tail(t, start, size, &end_of_data);
+    if (err)
+        return err;
     if (size - end_of_data >= (8LL << 20)) {
         FILE_ZERO_DATA_INFORMATION zeros;
         zeros.FileOffset.QuadPart = end_of_data;
         zeros.BeyondFinalZero.QuadPart = size;
         DWORD n;
-        if (beyond_vdl(t, end_of_data, size - end_of_data) ||
-            t->a->DeviceIoControl(t->out, FSCTL_SET_ZERO_DATA, &zeros, sizeof(zeros), NULL, 0, &n,
-                                  NULL))
+        if (valid_prefix(t, t->out, end_of_data, size - end_of_data) == end_of_data ||
+            t->a->DeviceIoControl(t->out, FSCTL_SET_ZERO_DATA, &zeros, sizeof(zeros), NULL, 0, &n, NULL))
             *prefix = end_of_data;
     }
     return 0;
 }
-static DWORD data(struct transfer *t, LONGLONG size, BOOL sparse) {
+static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
+    BOOL sparse = (attr & FILE_ATTRIBUTE_SPARSE_FILE) != 0;
     LONGLONG before = t->p->done;
     DWORD n, err;
     if (sparse && !t->a->DeviceIoControl(t->out, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL)) {
@@ -403,13 +579,23 @@ static DWORD data(struct transfer *t, LONGLONG size, BOOL sparse) {
     if (!size)
         return 0;
     if (sparse || size >= (8 << 20)) {
-        if ((err = seek(t, t->out, size)))
+        if ((err = set_length(t, size)))
             return err;
-        if (!t->a->SetEndOfFile(t->out))
-            return t->a->GetLastError();
     }
     if (sparse) {
-        err = sparse_data(t, size);
+        struct range_page first;
+        err = query_ranges(t, 0, size, &first);
+        if (!err) {
+            BOOL use_queue = first.more || first.count > 8;
+            for (DWORD i = 0; !use_queue && i < first.count; ++i)
+                use_queue = first.ranges[i].Length.QuadPart >= (8LL << 20);
+            if (use_queue && size >= (32LL << 20) && t->use_chunk) {
+                err = pipeline(t, size, &first, FALSE);
+                if (!unavailable(err) || t->p->done != before)
+                    return err;
+            }
+            err = sparse_data(t, size, &first, NULL);
+        }
         if (!unavailable(err) || t->p->done != before)
             return err;
         return copy_range(t, 0, size);
@@ -430,8 +616,8 @@ static DWORD data(struct transfer *t, LONGLONG size, BOOL sparse) {
             x.SourceFileOffset.QuadPart = x.TargetFileOffset.QuadPart = cloned;
             x.ByteCount.QuadPart = aligned - cloned > 1LL << 30 ? 1LL << 30 : aligned - cloned;
             if (!t->a->DeviceIoControl(
-                    t->out, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA),
-                    &x, sizeof(x), NULL, 0, &n, NULL))
+                    t->out, CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 209, METHOD_BUFFERED, FILE_WRITE_DATA), &x,
+                    sizeof(x), NULL, 0, &n, NULL))
                 break;
             cloned += x.ByteCount.QuadPart;
             advance(t, x.ByteCount.QuadPart);
@@ -445,7 +631,31 @@ static DWORD data(struct transfer *t, LONGLONG size, BOOL sparse) {
     if ((err = zero_tail(t, size, &prefix)))
         return err;
     if (prefix >= (8 << 20) && t->use_chunk) {
-        err = pipeline(t, prefix);
+        struct {
+            ULONG device, flags;
+        } volume;
+        IO_STATUS_BLOCK io;
+        // Keep sustained large writes cached: under storage contention, a noncached
+        // stream puts the entire device write latency on the foreground copy.
+        BOOL direct = prefix == size && size >= (64LL << 20) && size < (256LL << 20) &&
+                      t->a->query_volume(t->out, &io, &volume, sizeof(volume), 4) == 0 &&
+                      !(volume.flags & 0x10) &&
+                      !(attr & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED |
+                                FILE_ATTRIBUTE_INTEGRITY_STREAM)) &&
+                      is_ntfs(t->a, t->out);
+        err = pipeline(t, prefix, NULL, direct);
+        if (direct && unavailable(err)) {
+            LONGLONG aligned = prefix & ~65535LL;
+            if (t->p->done == before)
+                err = pipeline(t, prefix, NULL, FALSE);
+            else if (aligned < prefix && t->p->done - before == aligned) {
+                // All bulk writes are drained. A filter can decline the padded
+                // final write even though it accepted the noncached bulk.
+                err = copy_range(t, aligned, prefix - aligned);
+                if (!err)
+                    err = set_length(t, prefix);
+            }
+        }
         if (!err)
             t->p->method = 1;
         else if (!unavailable(err) || t->p->done != before)
@@ -489,8 +699,8 @@ static WCHAR *stream_path(const struct api *a, const WCHAR *base, const WCHAR *s
     size_t n = 0;
     while (base[n])
         ++n;
-    WCHAR *result = a->VirtualAlloc(NULL, (n + 1) * sizeof(WCHAR) + bytes, MEM_RESERVE | MEM_COMMIT,
-                                    PAGE_READWRITE);
+    WCHAR *result =
+        a->VirtualAlloc(NULL, (n + 1) * sizeof(WCHAR) + bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (result) {
         for (size_t i = 0; i < n; ++i)
             result[i] = base[i];
@@ -541,14 +751,14 @@ static DWORD named_data(struct transfer *t, const WCHAR *src, const WCHAR *dst,
     WCHAR *to = stream_path(a, dst, stream->StreamName, bytes);
     DWORD err = ERROR_OUTOFMEMORY;
     HANDLE in, out;
-    if (from && to && !(err = open_copy(a, &in, from, NULL, FALSE, FALSE, FALSE, 0))) {
-        if (!(err = open_copy(a, &out, to, NULL, TRUE, FALSE, FALSE, 0))) {
+    if (from && to && !(err = open_copy(a, &in, from, NULL, FALSE, FALSE, synchronous, 0))) {
+        if (!(err = open_copy(a, &out, to, NULL, TRUE, FALSE, synchronous, 0))) {
             struct transfer part = {a, t->p, in, out, NULL, t->use_chunk};
             FILE_BASIC_INFO basic;
             LONGLONG size;
             err = describe(&part, in, &basic, &size);
             if (!err)
-                err = data(&part, size, (basic.FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) != 0);
+                err = data(&part, size, basic.FileAttributes);
             if (part.buffer)
                 a->VirtualFree(part.buffer, 0, MEM_RELEASE);
             if (!a->CloseHandle(out) && !err)
@@ -637,7 +847,7 @@ DWORD deziro_copy(const struct api *a, const WCHAR *src, const WCHAR *dst, BOOL 
         a, p, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, NULL, a->NtCopyFileChunk != NULL};
     if (cancelled(&t))
         return ERROR_OPERATION_ABORTED;
-    DWORD n, err = open_copy(a, &t.in, src, NULL, FALSE, dir, FALSE, 0);
+    DWORD n, err = open_copy(a, &t.in, src, NULL, FALSE, dir, synchronous, 0);
     if (err)
         return err;
     FILE_BASIC_INFO basic;
@@ -649,7 +859,7 @@ DWORD deziro_copy(const struct api *a, const WCHAR *src, const WCHAR *dst, BOOL 
         err = ERROR_FILE_INVALID;
         goto done;
     }
-    if ((err = open_copy(a, &t.out, dst, NULL, p->retain ? 2 : 1, dir, FALSE,
+    if ((err = open_copy(a, &t.out, dst, NULL, p->retain ? 2 : 1, dir, synchronous,
                          attr & FILE_ATTRIBUTE_ENCRYPTED))) {
         t.out = INVALID_HANDLE_VALUE;
         goto done;
@@ -701,7 +911,7 @@ DWORD deziro_copy(const struct api *a, const WCHAR *src, const WCHAR *dst, BOOL 
         }
     }
     if (!dir) {
-        err = data(&t, size, (attr & FILE_ATTRIBUTE_SPARSE_FILE) != 0);
+        err = data(&t, size, attr);
         if (err)
             goto done;
     }

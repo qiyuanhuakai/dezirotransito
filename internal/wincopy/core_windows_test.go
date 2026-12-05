@@ -2,6 +2,8 @@ package wincopy
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -93,5 +95,152 @@ func TestBufferedFallbackWithoutNtCopyFileChunk(t *testing.T) {
 	output, err := os.ReadFile(target)
 	if err != nil || !bytes.Equal(payload, output) {
 		t.Fatal("buffered copy mismatch", err)
+	}
+}
+
+// Reject only unbuffered reopens. Both routes must produce identical content,
+// including a non-sector-aligned tail after the asynchronous bulk transfer.
+func TestUnalignedBulkCopyAndBufferedRetry(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source")
+	f, err := os.Create(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := make([]byte, 1<<20)
+	for i := range block {
+		block[i] = byte(i*17 + 31)
+	}
+	hash := sha256.New()
+	w := io.MultiWriter(f, hash)
+	for range 65 {
+		if _, err := w.Write(block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Write(block[:919]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	original, err := imports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if original[len(original)-1] == 0 {
+		t.Skip("no NtCopyFileChunk")
+	}
+	for _, rejection := range []string{"none", "open", "tail"} {
+		table := slices.Clone(original)
+		create := table[len(kernelNames)]
+		var attempts atomic.Int32
+		table[len(kernelNames)] = syscall.NewCallback(func(h, access, attrs, io, size, fileAttr, share, disposition, options, ea, eaLen uintptr) uintptr {
+			if options&8 != 0 {
+				attempts.Add(1)
+				if rejection == "open" {
+					return 0xc000000d
+				}
+			}
+			result, _, _ := syscall.SyscallN(create, h, access, attrs, io, size, fileAttr, share, disposition, options, ea, eaLen)
+			return result
+		})
+		var rejectedTail atomic.Bool
+		if rejection == "tail" {
+			table[len(kernelNames)+slices.Index(ntNames[:], "NtWriteFile")] = syscall.NewCallback(func(h, event, apc, arg, io, buffer, length, offset, key uintptr) uintptr {
+				rejectedTail.Store(true)
+				return 0xc000000d
+			})
+		}
+		dest := filepath.Join(t.TempDir(), "dest")
+		src, _ := windows.UTF16PtrFromString(source)
+		dst, _ := windows.UTF16PtrFromString(dest)
+		var state counters
+		result, _, _ := syscall.SyscallN(entry(), uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(src)), uintptr(unsafe.Pointer(dst)), 0, uintptr(unsafe.Pointer(&state)))
+		runtime.KeepAlive(table)
+		runtime.KeepAlive(src)
+		runtime.KeepAlive(dst)
+		if result != 0 {
+			t.Fatal(syscall.Errno(result))
+		}
+		if rejection == "tail" && attempts.Load() > 0 && !rejectedTail.Load() {
+			t.Fatal("missing final write")
+		}
+		if state.method != 2 && attempts.Load() == 0 {
+			// This optimization is specific to local NTFS.
+			from, err := os.Open(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fs [32]uint16
+			err = windows.GetVolumeInformationByHandle(windows.Handle(from.Fd()), nil, 0, nil, nil, nil, &fs[0], uint32(len(fs)))
+			from.Close()
+			if err == nil && windows.UTF16ToString(fs[:]) == "NTFS" && filepath.VolumeName(dir)[0] != '\\' {
+				t.Fatal("local NTFS did not exercise unbuffered path")
+			}
+		}
+		out, err := os.Open(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := sha256.New()
+		n, err := io.Copy(got, out)
+		out.Close()
+		if err != nil || n != 65<<20+919 || !bytes.Equal(hash.Sum(nil), got.Sum(nil)) {
+			t.Fatal("unaligned payload mismatch", rejection, n, err)
+		}
+	}
+}
+
+func TestCancelParallelZeroReaders(t *testing.T) {
+	dir := t.TempDir()
+	source, dest := filepath.Join(dir, "written"), filepath.Join(dir, "staged")
+	f, err := os.Create(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := make([]byte, 1<<20)
+	for range 160 {
+		if _, err = f.Write(zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	table, err := imports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table = slices.Clone(table)
+	index := slices.Index(kernelNames[:], "TrySubmitThreadpoolCallback")
+	submit := table[index]
+	var state counters
+	var launched atomic.Int32
+	table[index] = syscall.NewCallback(func(callback, params, environment uintptr) uintptr {
+		ok, _, _ := syscall.SyscallN(submit, callback, params, environment)
+		if ok != 0 && launched.Add(1) == 2 {
+			state.cancel.Store(1)
+		}
+		return ok
+	})
+	src, _ := windows.UTF16PtrFromString(source)
+	dst, _ := windows.UTF16PtrFromString(dest)
+	result, _, _ := syscall.SyscallN(entry(), uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(src)), uintptr(unsafe.Pointer(dst)), 0, uintptr(unsafe.Pointer(&state)))
+	runtime.KeepAlive(table)
+	runtime.KeepAlive(src)
+	runtime.KeepAlive(dst)
+	if launched.Load() == 0 && result == 0 {
+		t.Skip("filesystem provided an alternative to scanning")
+	}
+	if launched.Load() < 2 || syscall.Errno(result) != windows.ERROR_OPERATION_ABORTED {
+		t.Fatalf("launched %d, status %v", launched.Load(), syscall.Errno(result))
+	}
+	// Removal requires every reader to have released its no-delete source handle.
+	if err := os.Remove(source); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dest); err != nil {
+		t.Fatal(err)
 	}
 }

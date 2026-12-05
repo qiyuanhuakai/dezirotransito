@@ -75,14 +75,14 @@ func TestKernelChunksTailAndMetadata(t *testing.T) {
 	}
 	native := filepath.Join(dir, "native")
 	out := filepath.Join(dir, "chunked")
-	if err := copyNativeFile(t.Context(), src, native, false); err != nil {
+	if err := copyNativeFileWithFlags(t.Context(), src, native, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	meter := &copyMeter{}
 	progress := &itemProgress{meter: meter, size: size}
 	ctx := context.WithValue(t.Context(), itemProgressKey{}, progress)
 	b := newTransferBatch(dir, "parallel")
-	if err := b.copyEntry(ctx, src, out, false, size); err != nil {
+	if err := b.copyIndependentEntry(ctx, src, out, false, size); err != nil {
 		t.Fatal(err)
 	}
 	if b.chunkFiles.Load() == 0 {
@@ -150,7 +150,7 @@ func TestIndependentCopySpecialMetadata(t *testing.T) {
 				}
 			}
 			b := newTransferBatch(dir, "parallel")
-			err := b.copyEntry(t.Context(), src, dst, false, 4)
+			err := b.copyIndependentEntry(t.Context(), src, dst, false, 4)
 			if kind == "existing" {
 				if !errors.Is(err, os.ErrExist) {
 					t.Fatal(err)
@@ -277,7 +277,7 @@ func TestSparseAlternateStreamContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newTransferBatch(dir, "parallel")
-	if err := b.copyEntry(t.Context(), src, dst, false, 4); err != nil {
+	if err := b.copyIndependentEntry(t.Context(), src, dst, false, 4); err != nil {
 		t.Fatal(err)
 	}
 	var sums [2][32]byte
@@ -361,7 +361,7 @@ func TestVerifiedZeroTailPreservesUnprobedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newTransferBatch(dir, "parallel")
-	if err := b.copyEntry(t.Context(), src, dst, false, size); err != nil {
+	if err := b.copyIndependentEntry(t.Context(), src, dst, false, size); err != nil {
 		t.Fatal(err)
 	}
 	if b.zeroTailFiles.Load() != 1 {
@@ -426,6 +426,93 @@ func TestSparseCopyToSecondFilesystem(t *testing.T) {
 	}
 	defer b.Close()
 	if err := equalData(t.Context(), a, b, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParallelZeroScanPreservesDataAcrossStripes(t *testing.T) {
+	dir := chunkTestDir(t)
+	src, dst := filepath.Join(dir, "written"), filepath.Join(dir, "copy")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 160<<20 + 37
+	zeros := make([]byte, 1<<20)
+	for pos := 0; pos < size; pos += len(zeros) {
+		if _, err := f.Write(zeros[:min(size-pos, len(zeros))]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, at := range []int64{0, 11<<20 + 77, 51<<20 + 9, 87<<20 + 111, 121<<20 + 7} {
+		if _, err := f.WriteAt([]byte{1, 3, 5}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := newTransferBatch(dir, "parallel")
+	if err := b.copyIndependentEntry(t.Context(), src, dst, false, size); err != nil || b.zeroTailFiles.Load() != 1 {
+		t.Fatal(err, b.zeroTailFiles.Load())
+	}
+	a, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	z, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	if err := equalData(t.Context(), a, z, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSparseQueueSpansMultipleRangePages(t *testing.T) {
+	dir := chunkTestDir(t)
+	source := filepath.Join(dir, "fragmented")
+	f, err := os.Create(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n uint32
+	if err = windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &n, nil); err != nil {
+		t.Fatal(err)
+	}
+	const size = 95<<20 + 217
+	if err = f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 95 {
+		if _, err = f.WriteAt([]byte{byte(i + 1)}, int64(i)<<20+113); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	job := runTestTransfer(t, []string{source}, t.TempDir(), "rename", false)
+	if job.Items[0].Status != "copied" {
+		t.Fatal(job.Items)
+	}
+	in, err := os.Open(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.Open(job.Items[0].Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	meta, err := readBasic(windows.Handle(out.Fd()))
+	if err != nil || meta.attributes&windows.FILE_ATTRIBUTE_SPARSE_FILE == 0 {
+		t.Fatal("missing sparse attribute", err)
+	}
+	if err = equalData(t.Context(), in, out, make([]byte, 128<<10), make([]byte, 128<<10)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -287,7 +287,7 @@ func TestMoveBetweenVolumes(t *testing.T) {
 		}
 	})
 	local := t.TempDir()
-	for _, engine := range []string{"parallel", "robocopy"} {
+	for _, engine := range []string{"parallel", "native", "robocopy"} {
 		t.Run(engine, func(t *testing.T) {
 			for _, pair := range [][2]string{{local, remote}, {remote, local}} {
 				for _, tree := range []bool{false, true} {
@@ -368,5 +368,31 @@ func TestCancellationBeforePublish(t *testing.T) {
 	files, err := os.ReadDir(dest)
 	if err != nil || len(files) != 0 {
 		t.Fatal(files, err)
+	}
+}
+
+func TestSettingsCopyFile2UsesSharedAdaptiveBudget(t *testing.T) {
+	dir, dest := t.TempDir(), t.TempDir()
+	b := newTransferBatch(dest, "native")
+	if b.roots < 2 || b.ceiling < 8 || b.copySibling != nil {
+		t.Fatalf("unexpected CopyFile2 policy: roots %d, ceiling %d", b.roots, b.ceiling)
+	}
+	b.primeDirectory()
+	if b.limit != b.ceiling {
+		t.Fatal("directory budget did not grow")
+	}
+	var paths []string
+	for i := range 48 {
+		p := filepath.Join(dir, fmt.Sprint(i))
+		writeFile(t, p, "copy with the saved native setting")
+		paths = append(paths, p)
+	}
+	j := runEngineTransfer(t, paths, dest, "native", "rename", false)
+	copied, _, _ := j.counts()
+	if copied != len(paths) || j.PeakWorkers < 2 {
+		t.Fatal(j)
+	}
+	for _, p := range paths {
+		checkFile(t, filepath.Join(dest, filepath.Base(p)), "copy with the saved native setting")
 	}
 }

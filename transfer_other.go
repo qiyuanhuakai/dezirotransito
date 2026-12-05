@@ -12,7 +12,7 @@ var errWindowsCopy = errors.New("增强复制仅在 Windows 上可用")
 
 func copyable(_ os.FileInfo, _ string) bool { return false }
 
-func copyNativeFile(context.Context, string, string, bool) error { return errWindowsCopy }
+func copyNativeEntry(context.Context, string, string, os.FileInfo) error { return errWindowsCopy }
 
 func publishCopy(string, string) error { return errWindowsCopy }
 
@@ -29,3 +29,5 @@ func (*transferBatch) copyIndependentEntry(context.Context, string, string, bool
 func (*transferBatch) copyLoose(context.Context, string, string, string, int64) (string, string, error) {
 	return "", "", errWindowsCopy
 }
+
+func noSeekPenalty(string) bool { return false }

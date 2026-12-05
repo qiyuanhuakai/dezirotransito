@@ -17,4 +17,6 @@ var kernelNames = [...]string{
 	"CreateEventW",
 	"WaitForSingleObject",
 	"CancelIoEx",
+	"TrySubmitThreadpoolCallback",
+	"SetEventWhenCallbackReturns",
 }
