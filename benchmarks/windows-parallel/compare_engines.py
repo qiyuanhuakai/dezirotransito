@@ -56,6 +56,8 @@ def fixture(base, case):
         "loose-small": (256, 4096, 0),
         "many-large": (16, 32 << 20, 0),
         "batch256": (8, 256 << 20, 0),
+        "late-giant": (260, 4096, 0),
+        "skewed-large": (21, 32 << 20, 0),
         "interleaved": (208, 16 << 10, 0),
         "odd173": (1, (173 << 20) + 333, 0),
         "sparse512": (1, 512 << 20, 0),
@@ -73,6 +75,10 @@ def fixture(base, case):
         relative = Path(str(i % dirs), f"f{i}.bin") if dirs else Path(f"f{i}.bin")
         path = src / relative
         length = (32 << 20) if case == "interleaved" and i % 13 == 0 else size
+        if case == "late-giant" and i >= 256:
+            length = (256 << 20) + 337 if i == count - 1 else 32 << 20
+        if case == "skewed-large" and i == count - 1:
+            length = (384 << 20) + 337
         if (case == "mixed-heavy-first" and i < 8) or (
             case == "mixed-small-first" and i >= 64
         ):
@@ -337,6 +343,11 @@ def compare(
                             "Engine": engine,
                             **overrides.get(name, {}),
                         }
+                        if (
+                            case in ("late-giant", "skewed-large")
+                            and engine == "parallel"
+                        ):
+                            request["TracePath"] = str(paths[-1])
                         if name == "new-parallel" and case in (
                             "single1g",
                             "single4g",

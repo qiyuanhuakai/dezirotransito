@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -148,6 +150,53 @@ func TestMixedTransferOrderPreservesConflicts(t *testing.T) {
 	}
 	if len(groups[0]) != 2 || groups[0][0] != 0 || groups[0][1] != 4 || groups[1][0] != 1 || groups[2][0] != 3 || groups[3][0] != 2 {
 		t.Fatal(groups)
+	}
+}
+
+func TestLateLargeRootKeepsEveryNameGroup(t *testing.T) {
+	dir := t.TempDir()
+	var items []transferItem
+	var groups [][]int
+	for i := range 137 {
+		path := filepath.Join(dir, fmt.Sprintf("file-%d", i))
+		writeFile(t, path, "small")
+		if i == 1 || i == 125 || i == 136 {
+			size := int64(largeTransferSize)
+			if i == 136 {
+				size *= 8
+			}
+			if err := os.Truncate(path, size); err != nil {
+				t.Fatal(err)
+			}
+		}
+		groups = append(groups, []int{i})
+		items = append(items, transferItem{Source: path})
+	}
+	// A second source with the same destination name must follow its first.
+	items = append(items, transferItem{Source: filepath.Join(t.TempDir(), "file-136")})
+	groups[136] = append(groups[136], 137)
+	if prioritizeMixedRoots(t.Context(), items, groups, 2) != mixedRoots || !slices.Equal(groups[0], []int{136, 137}) {
+		t.Fatal("late group was split or not promoted", groups[0])
+	}
+	seen := map[int]bool{}
+	previousSmall := -1
+	for _, g := range groups {
+		for _, i := range g {
+			if seen[i] {
+				t.Fatal("repeated input", i)
+			}
+			seen[i] = true
+		}
+		i := g[0]
+		if i != 1 && i != 125 && i != 136 {
+			if i <= previousSmall {
+				t.Fatalf("small groups reordered: %d after %d", i, previousSmall)
+			}
+			previousSmall = i
+		}
+	}
+	if len(seen) != len(items) {
+		t.Fatalf("scheduled %d of %d inputs", len(seen), len(items))
 	}
 }
 

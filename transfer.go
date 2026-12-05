@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -243,56 +244,75 @@ const (
 	mixedRoots
 )
 
-// Limit speculative metadata reads to the first window. Start both size classes
-// promptly while keeping groups of colliding destination names intact.
+// Look at both ends of a long selection without delaying dispatch to stat
+// every file. Move whole name groups so colliding names retain their order.
 func prioritizeMixedRoots(ctx context.Context, items []transferItem, groups [][]int, largeLimit int) rootWorkload {
-	tiny, large := true, true
-	initial := groups[:min(96, len(groups))]
-	var admitted, short, deferred [][]int
-	for _, group := range initial {
-		if ctx.Err() != nil {
-			return otherRoots
-		}
-		path := items[group[0]].Source
-		// A remote source could add a round trip per hint before any copy starts.
-		if strings.HasPrefix(filepath.VolumeName(path), `\\`) {
-			return otherRoots
-		}
-		info, err := os.Lstat(path)
-		large = large && err == nil && info.Mode().IsRegular() && info.Size() >= largeTransferSize
-		tiny = tiny && err == nil && info.Mode().IsRegular() && info.Size() <= 256<<10
-		if err != nil || info.IsDir() || info.Size() < largeTransferSize {
-			short = append(short, group)
-		} else if len(admitted) < largeLimit {
-			admitted = append(admitted, group)
-		} else {
-			deferred = append(deferred, group)
+	head, tail := len(groups), len(groups)
+	if head > 96 {
+		head, tail = 96, max(96, len(groups)-16)
+	}
+	type sizedGroup struct {
+		group []int
+		size  int64
+	}
+	var heavy []sizedGroup
+	var short, tailShort [][]int
+	tiny := true
+	for region, window := range [][][]int{groups[:head], groups[tail:]} {
+		for _, group := range window {
+			path := items[group[0]].Source
+			if ctx.Err() != nil || strings.HasPrefix(filepath.VolumeName(path), `\\`) {
+				return otherRoots
+			}
+			info, err := os.Lstat(path)
+			regular := err == nil && info.Mode().IsRegular()
+			tiny = tiny && regular && info.Size() <= 256<<10
+			if regular && info.Size() >= largeTransferSize {
+				heavy = append(heavy, sizedGroup{group, info.Size()})
+			} else if region == 0 {
+				short = append(short, group)
+			} else {
+				tailShort = append(tailShort, group)
+			}
 		}
 	}
-	if len(short) != 0 && len(admitted) != 0 {
-		n := copy(initial, admitted)
-		// Keep feeding large streams as the first ones finish, even when
-		// dozens of short files are still queued for publication.
-		burst := max(4, len(short)/(len(deferred)+1))
-		for len(deferred) > 0 && len(short) > 0 {
-			take := min(burst, len(short))
-			n += copy(initial[n:], short[:take])
-			short = short[take:]
-			initial[n] = deferred[0]
-			n++
-			deferred = deferred[1:]
+	if len(heavy) == 0 {
+		if tiny {
+			return tinyRoots
 		}
-		n += copy(initial[n:], short)
-		copy(initial[n:], deferred)
-		return mixedRoots
+		return otherRoots
 	}
-	if tiny {
-		return tinyRoots
-	}
-	if large {
+	slices.SortStableFunc(heavy, func(a, b sizedGroup) int { return cmp.Compare(b.size, a.size) })
+	pureLarge := len(short)+len(tailShort) == 0
+	if pureLarge && heavy[0].size == heavy[len(heavy)-1].size {
 		return largeRoots
 	}
-	return otherRoots
+	// Make room for the sampled large groups. Preserve the unseen middle
+	// and the relative order of the small files in each sampled window.
+	promoted := len(groups) - tail - len(tailShort)
+	if promoted > 0 {
+		copy(groups[head+promoted:], groups[head:tail])
+		copy(groups[len(groups)-len(tailShort):], tailShort)
+	}
+	admitted := min(largeLimit, len(heavy))
+	n := 0
+	for _, g := range heavy[:admitted] {
+		groups[n] = g.group
+		n++
+	}
+	burst := max(4, len(short)/(len(heavy)-admitted+1))
+	for _, g := range heavy[admitted:] {
+		take := min(burst, len(short))
+		n += copy(groups[n:], short[:take])
+		short = short[take:]
+		groups[n] = g.group
+		n++
+	}
+	copy(groups[n:], short)
+	if pureLarge {
+		return largeRoots
+	}
+	return mixedRoots
 }
 
 func hasSelectedParent(path string, selected map[string]bool) bool {

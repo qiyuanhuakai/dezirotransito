@@ -20,9 +20,11 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 					a.drawDestination(c, kit)
 					settingsGroup(c, func() {
 						kit.SettingsLabel(c, "传输引擎")
-						kit.SettingsChoices(c, "传输引擎", p.Engine, []uikit.SelectOption{
+						if kit.Select(c, &p.Engine, "传输引擎", []uikit.SelectOption{
 							{Value: "native", Label: "CopyFile2 智能"}, {Value: "parallel", Label: "智能并行"}, {Value: "robocopy", Label: "Robocopy 智能"},
-						}, false, false, func(value string) { p.Engine = value; a.save() })
+						}, false).FillWidth().Changed() {
+							a.save()
+						}
 					})
 					settingsGroup(c, func() {
 						kit.SettingsLabel(c, "遇到同名项目")

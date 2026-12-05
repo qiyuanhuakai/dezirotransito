@@ -27,7 +27,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 		var q struct {
 			Paths                     []string
 			Destination, Engine       string
-			WindowMode                string
+			WindowMode, TracePath     string
 			Move                      bool
 			Threads, Processes        int
 			NativeWidth, Width        int
@@ -48,7 +48,28 @@ func TestEngineComparisonWorker(t *testing.T) {
 		job.WindowMode = q.WindowMode
 		update := func(j *transferJob) { job = *j }
 		var window wincopy.StreamWindow
-		if q.TraceWindow {
+		var largestStart, ninetyDone time.Duration
+		if q.TracePath != "" && q.Engine == "parallel" {
+			finished := 0
+			job.runWithBatch(ctx, update, func(parent, engine string) *transferBatch {
+				b := newTransferBatch(parent, engine)
+				copyFile := b.copySibling
+				b.copySibling = func(ctx context.Context, src, name, conflict string, size int64) (string, string, error) {
+					if src == q.TracePath {
+						largestStart = time.Since(start)
+					}
+					dst, status, err := copyFile(ctx, src, name, conflict, size)
+					mu.Lock()
+					finished++
+					if finished == (len(q.Paths)*9+9)/10 {
+						ninetyDone = time.Since(start)
+					}
+					mu.Unlock()
+					return dst, status, err
+				}
+				return b
+			})
+		} else if q.TraceWindow {
 			if q.Engine != "parallel" || len(q.Paths) != 1 {
 				t.Fatal("chunk window requires one C input")
 			}
@@ -146,7 +167,14 @@ func TestEngineComparisonWorker(t *testing.T) {
 		if count != len(q.Paths) {
 			t.Fatal(job.Items)
 		}
-		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers}
+		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers, "zero_files": job.ZeroTailFiles, "chunk_files": job.ChunkFiles}
+		if q.TracePath != "" && q.Engine == "parallel" {
+			if largestStart == 0 || ninetyDone == 0 {
+				t.Fatal("missing tail timings")
+			}
+			result["largest_dispatch_ms"] = float64(largestStart) / float64(time.Millisecond)
+			result["last_tenth_ms"] = float64(elapsed-ninetyDone) / float64(time.Millisecond)
+		}
 		if q.TraceWindow {
 			result["block_mib"] = window.BlockMiB
 			result["peak_request_mib"] = window.PeakRequestMiB

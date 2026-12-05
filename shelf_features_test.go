@@ -136,16 +136,34 @@ func TestTransferOptionsHaveRoomAtDefaultWidth(t *testing.T) {
 	a.view = "transfer"
 	a.transferPaths = []string{filepath.Join(t.TempDir(), "sample.pdf")}
 	v := ui.NewTester(a.draw, 420, 480)
-	engine, hasEngine := v.Find("CopyFile2 智能")
-	robo, hasRobo := v.Find("Robocopy 智能")
+	engine, hasEngine := v.Find("智能并行")
+	_, hasRobo := v.Find("Robocopy 智能")
 	conflict, hasConflict := v.Find("遇到同名项目")
 	skip, hasSkip := v.Find("跳过")
 	start, hasStart := v.Find("开始复制")
-	if !hasEngine || !hasRobo || robo.X+robo.W > 420 || !hasConflict || !hasSkip || !hasStart {
+	if !hasEngine || hasRobo || engine.X+engine.W > 420 || !hasConflict || !hasSkip || !hasStart {
 		t.Fatal(v.Texts())
+	}
+	statePath := filepath.Join(t.TempDir(), "shelf.json")
+	a.writer = newStateWriter(statePath, nil)
+	defer func() {
+		a.writer.close()
+		saved, err := loadShelf(statePath)
+		if err != nil || saved.Preferences.Engine != "robocopy" {
+			t.Errorf("persisted engine %q, %v", saved.Preferences.Engine, err)
+		}
+	}()
+	if err := v.Click("智能并行"); err != nil {
+		t.Fatal(err)
 	}
 	if err := v.Click("CopyFile2 智能"); err != nil || a.state.Preferences.Engine != "native" {
 		t.Fatal("CopyFile2 setting", err, a.state.Preferences.Engine)
+	}
+	if err := v.Click("CopyFile2 智能"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Click("Robocopy 智能"); err != nil || a.state.Preferences.Engine != "robocopy" {
+		t.Fatal(err, a.state.Preferences.Engine)
 	}
 	if conflict.Y < engine.Y+engine.H+8 || start.Y < skip.Y+skip.H+8 || start.Y+start.H > 480 {
 		t.Fatalf("transfer groups are crowded or clipped: engine=%+v conflict=%+v skip=%+v start=%+v", engine, conflict, skip, start)
@@ -162,13 +180,22 @@ func TestTransferEngineLabelsAndHistoryFit(t *testing.T) {
 	for _, width := range []int{360, 396, 900} {
 		v := ui.NewTester(a.draw, width, 760)
 		expectedMargin := float32(max(0, width-settingsCardWidth)) / 2
-		for _, text := range []string{"复制或移动", "CopyFile2 智能", "智能并行", "Robocopy 智能", "最近的复制任务", "耗时 3.2 秒"} {
+		for _, text := range []string{"复制或移动", "智能并行", "最近的复制任务", "耗时 3.2 秒"} {
 			r, ok := v.Find(text)
 			if !ok || r.X < expectedMargin-1 || r.X+r.W > float32(width)-expectedMargin+1 {
 				t.Fatalf("%d: %s outside centered content: %+v", width, text, r)
 			}
 			if strings.Contains(text, "智能") && r.H > 36 {
 				t.Fatalf("%d: engine label took more than one row: %s %+v", width, text, r)
+			}
+		}
+		if err := v.Click("智能并行"); err != nil {
+			t.Fatal(err)
+		}
+		for _, label := range []string{"CopyFile2 智能", "Robocopy 智能"} {
+			r, ok := v.Find(label)
+			if !ok || r.X < 0 || r.X+r.W > float32(width)+1 {
+				t.Fatalf("%d: dropdown option %s outside view: %+v", width, label, r)
 			}
 		}
 	}
