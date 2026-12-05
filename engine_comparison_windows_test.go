@@ -46,6 +46,9 @@ func TestEngineComparisonWorker(t *testing.T) {
 		job := newTransferJob(q.Paths, q.Destination, q.Engine, "rename")
 		job.Move = q.Move
 		job.WindowMode = q.WindowMode
+		if q.WindowMode != "" || q.RequestMiB > 0 {
+			job.IndependentIO = false
+		}
 		update := func(j *transferJob) { job = *j }
 		var window wincopy.StreamWindow
 		var largestStart, ninetyDone time.Duration
@@ -167,7 +170,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 		if count != len(q.Paths) {
 			t.Fatal(job.Items)
 		}
-		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers, "zero_files": job.ZeroTailFiles, "chunk_files": job.ChunkFiles}
+		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers, "iocp_files": job.IOCPFiles, "zero_files": job.ZeroTailFiles, "chunk_files": job.ChunkFiles}
 		if q.TracePath != "" && q.Engine == "parallel" {
 			if largestStart == 0 || ninetyDone == 0 {
 				t.Fatal("missing tail timings")
@@ -176,6 +179,7 @@ func TestEngineComparisonWorker(t *testing.T) {
 			result["last_tenth_ms"] = float64(elapsed-ninetyDone) / float64(time.Millisecond)
 		}
 		if q.TraceWindow {
+			result["pool_blocks"], result["ready_peak"], result["read_ops"], result["write_ops"] = window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps
 			result["block_mib"] = window.BlockMiB
 			result["peak_request_mib"] = window.PeakRequestMiB
 			result["pending_peak"] = window.Peak

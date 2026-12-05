@@ -2,6 +2,15 @@
 package wincopy
 
 var kernelNames = [...]string{
+	"CreateIoCompletionPort",
+	"GetQueuedCompletionStatus",
+	"AcquireSRWLockExclusive",
+	"ReleaseSRWLockExclusive",
+	"SleepConditionVariableSRW",
+	"WakeAllConditionVariable",
+	"GetProcessHeap",
+	"HeapAlloc",
+	"HeapFree",
 	"GetLastError",
 	"GlobalMemoryStatusEx",
 	"QueryPerformanceCounter",

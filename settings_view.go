@@ -136,6 +136,15 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 				})
 			case "copy":
 				settingsCard(c, kit, "智能并行引擎", nil, func() {
+					mode := "iocp"
+					if p.KernelChunks {
+						mode = "chunk"
+					}
+					kit.SettingsLabel(c, "数据通路")
+					kit.SettingsChoices(c, "数据通路", mode, []uikit.SelectOption{{Value: "iocp", Label: "独立 IOCP 读写"}, {Value: "chunk", Label: "内核分块"}}, true, false, func(v string) { p.KernelChunks = v == "chunk"; a.save() })
+					if !p.KernelChunks {
+						return
+					}
 					settingsGroup(c, func() {
 						kit.SettingsLabel(c, "大文件在途窗口上限")
 						kit.SettingsChoices(c, "大文件在途窗口上限", p.WindowMode, []uikit.SelectOption{

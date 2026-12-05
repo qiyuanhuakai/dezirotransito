@@ -45,14 +45,15 @@ var imports = sync.OnceValues(func() ([]uintptr, error) {
 })
 
 type counters struct {
-	cancel                             atomic.Uint32
-	method                             uint32
-	done                               atomic.Int64
-	retain                             uint32
-	batch                              uint32
-	owned                              windows.Handle
-	requested, peak, adaptive, settled uint32
-	requestMiB, blockMiB, peakRequest  uint32
+	cancel                                              atomic.Uint32
+	method                                              uint32
+	done                                                atomic.Int64
+	retain                                              uint32
+	batch                                               uint32
+	owned                                               windows.Handle
+	requested, peak, adaptive, settled                  uint32
+	requestMiB, blockMiB, peakRequest                   uint32
+	independent, poolPeak, readyPeak, readOps, writeOps uint32
 }
 
 // StreamWindow reports submitted requests still awaiting collection. The
@@ -61,8 +62,10 @@ type StreamWindow struct {
 	Limit, Peak, Settled     uint32
 	BlockMiB, PeakRequestMiB uint32
 	// RequestMiB overrides the block size for fixed-window transfer benchmarks.
-	RequestMiB uint32
-	Adaptive   bool
+	RequestMiB                             uint32
+	Adaptive                               bool
+	Kernel                                 bool
+	PoolPeak, ReadyPeak, ReadOps, WriteOps uint32
 }
 
 // Copy creates a staging object. When retained is supplied it returns the opened
@@ -71,6 +74,7 @@ type StreamWindow struct {
 func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int64, advance func(int64), retained *windows.Handle, window *StreamWindow) (uint32, error) {
 	if window != nil {
 		window.Peak, window.Settled, window.BlockMiB, window.PeakRequestMiB = 0, 0, 0, 0
+		window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps = 0, 0, 0, 0
 	}
 	if retained != nil {
 		*retained = 0
@@ -83,6 +87,9 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 		return 0, err
 	}
 	var state counters
+	if window == nil || !window.Kernel {
+		state.independent = 1
+	}
 	if window != nil {
 		state.requested = window.Limit
 		state.requestMiB = window.RequestMiB
@@ -134,6 +141,7 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 	if window != nil {
 		window.Peak, window.Settled, window.BlockMiB = state.peak, state.settled, state.blockMiB
 		window.PeakRequestMiB = state.peakRequest >> 20
+		window.PoolPeak, window.ReadyPeak, window.ReadOps, window.WriteOps = state.poolPeak, state.readyPeak, state.readOps, state.writeOps
 	}
 	if retained != nil {
 		*retained = state.owned

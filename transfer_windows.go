@@ -111,7 +111,7 @@ func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest s
 			defer b.wideStream.Store(false)
 		}
 	}
-	method, err := wincopy.Copy(ctx, from, to, directory, true, size, progressFrom(ctx).add, nil, window)
+	method, err := wincopy.Copy(ctx, from, to, directory, true, size, progressFrom(ctx).add, nil, b.streamOptions(window))
 	if err != nil {
 		return &fs.PathError{Op: "传输", Path: source, Err: err}
 	}
@@ -119,11 +119,22 @@ func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest s
 	return nil
 }
 
+func (b *transferBatch) streamOptions(w *wincopy.StreamWindow) *wincopy.StreamWindow {
+	if w == nil {
+		if b.independentIO {
+			return nil
+		}
+		w = &wincopy.StreamWindow{}
+	}
+	w.Kernel = !b.independentIO
+	return w
+}
+
 // Give at most one stream per job the expanded budget. Other large files
 // continue copying with the normal queue instead of waiting for the lease.
 func (b *transferBatch) takeStreamWindow(size int64) *wincopy.StreamWindow {
 	requests := windowRequests(b.windowMode)
-	if requests == 0 || size < 1<<30 || b.storage() != seekFast || !b.wideStream.CompareAndSwap(false, true) {
+	if b.independentIO || requests == 0 || size < 1<<30 || b.storage() != seekFast || !b.wideStream.CompareAndSwap(false, true) {
 		return nil
 	}
 	return &wincopy.StreamWindow{Limit: requests, Adaptive: b.windowMode == "adaptive"}
@@ -157,7 +168,7 @@ func (b *transferBatch) copyLooseWithWindow(ctx context.Context, source, name, c
 		return "", "", e
 	}
 	var owned windows.Handle
-	method, e := wincopy.Copy(ctx, from, to, false, b.multipleRoots, size, progress.add, &owned, window)
+	method, e := wincopy.Copy(ctx, from, to, false, b.multipleRoots, size, progress.add, &owned, b.streamOptions(window))
 	published := false
 	defer func() {
 		if owned == 0 {
@@ -208,6 +219,8 @@ func discardStagedFile(h windows.Handle) error {
 
 func (b *transferBatch) recordMethod(method uint32) {
 	switch method {
+	case 5:
+		b.iocpFiles.Add(1)
 	case 1, 2:
 		b.chunkFiles.Add(1)
 	case 3:

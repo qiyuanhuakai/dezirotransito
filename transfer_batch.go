@@ -29,28 +29,30 @@ const (
 
 // One budget for every selected file and every directory walker in the job.
 type transferBatch struct {
-	chunkFiles, zeroTailFiles         atomic.Int64
-	parent                            string
-	primed, remote, native            bool
-	multipleRoots                     bool
-	wideStream                        atomic.Bool
-	windowMode                        string
-	storage                           func() seekProfile
-	roots, ceiling, limit, largeLimit int
-	mu                                sync.Mutex
-	active, large, peak               int
-	changed                           chan struct{}
-	window                            time.Time
-	completions                       int
-	lastRate                          float64
-	publishMu                         sync.RWMutex
-	nativeOnce, stageOnce             sync.Once
-	stage                             string
-	stageErr                          error
-	robo                              *roboScheduler
-	copyEntry                         func(context.Context, string, string, os.FileInfo) error
-	copySibling                       func(context.Context, string, string, string, int64) (string, string, error)
-	rename                            func(string, string) error
+	independentIO                        bool
+	chunkFiles, zeroTailFiles, iocpFiles atomic.Int64
+	parent                               string
+	primed, remote, native               bool
+	multipleRoots                        bool
+	wideStream                           atomic.Bool
+	windowMode                           string
+	storage                              func() seekProfile
+	roots, ceiling, limit, largeLimit    int
+	mu                                   sync.Mutex
+	active, large, peak                  int
+	changed                              chan struct{}
+	window                               time.Time
+	completions                          int
+	lastRate                             float64
+	publishMu                            sync.RWMutex
+	nameTurns                            map[int]nameTurn
+	nativeOnce, stageOnce                sync.Once
+	stage                                string
+	stageErr                             error
+	robo                                 *roboScheduler
+	copyEntry                            func(context.Context, string, string, os.FileInfo) error
+	copySibling                          func(context.Context, string, string, string, int64) (string, string, error)
+	rename                               func(string, string) error
 }
 
 // An absent or unknown setting uses the established four-request queue.
@@ -244,7 +246,57 @@ type fileIdentity struct {
 	mtime, size       int64
 }
 
+// Stage equal-basename selections concurrently, then publish them in input
+// order. A failed staging operation must also pass its predecessor's turn.
+type nameTurn struct {
+	previous <-chan struct{}
+	done     chan struct{}
+}
+
+func (turn nameTurn) wait(ctx context.Context) error {
+	if turn.previous == nil {
+		return ctx.Err()
+	}
+	select {
+	case <-turn.previous:
+		return ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (b *transferBatch) stageNameGroups(groups [][]int) [][]int {
+	var total int
+	for _, g := range groups {
+		total += len(g)
+	}
+	if total == len(groups) {
+		return groups
+	}
+	if b.native {
+		b.prepareNative()
+	}
+	b.nameTurns = make(map[int]nameTurn)
+	staged := make([][]int, 0, total)
+	for _, g := range groups {
+		if len(g) == 1 {
+			staged = append(staged, g)
+			continue
+		}
+		var previous chan struct{}
+		for at, n := range g {
+			done := make(chan struct{})
+			b.nameTurns[n] = nameTurn{previous, done}
+			staged = append(staged, g[at:at+1])
+			previous = done
+		}
+	}
+	return staged
+}
+
 func (b *transferBatch) transfer(ctx context.Context, item transferItem, n int, conflict string, move bool) transferItem {
+	if turn, ok := b.nameTurns[n]; ok {
+		defer func() { turn.wait(ctx); close(turn.done) }()
+	}
 	dest, status, err := b.entry(ctx, item.Source, n, conflict, move)
 	item.Destination, item.Status = dest, status
 	if err != nil {
@@ -334,6 +386,11 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 	}
 	if err != nil {
 		return "", "", err
+	}
+	if turn, ok := b.nameTurns[n]; ok {
+		if err := turn.wait(ctx); err != nil {
+			return "", "", err
+		}
 	}
 	dest, status, err := b.publish(ctx, stage, name, conflict, info.IsDir(), publishCopy)
 	if err != nil || status == "skipped" {

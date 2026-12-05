@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -485,4 +486,67 @@ func TestSettingsCopyFile2UsesOwnAdmissionPolicy(t *testing.T) {
 	for _, p := range paths {
 		checkFile(t, filepath.Join(dest, filepath.Base(p)), "copy with the saved native setting")
 	}
+}
+
+func TestSystemEngineMissingNamePredecessor(t *testing.T) {
+	for _, engine := range []string{"native", "robocopy"} {
+		t.Run(engine, func(t *testing.T) {
+			var paths []string
+			for i := range 3 {
+				path := filepath.Join(t.TempDir(), "note.bin")
+				if i != 1 {
+					writeFile(t, path, fmt.Sprint(i))
+				}
+				paths = append(paths, path)
+			}
+			dst := t.TempDir()
+			job := runEngineTransfer(t, paths, dst, engine, "rename", false)
+			if done, _, failed := job.counts(); done != 2 || failed != 1 {
+				t.Fatal(job.Items)
+			}
+			checkFile(t, filepath.Join(dst, "note.bin"), "0")
+			checkFile(t, filepath.Join(dst, "note (2).bin"), "2")
+		})
+	}
+}
+
+func TestRobocopyIsolatesLockedMember(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	var paths []string
+	for i := range 32 {
+		path := filepath.Join(src, fmt.Sprintf("item-%02d.bin", i))
+		writeFile(t, path, fmt.Sprint(i))
+		paths = append(paths, path)
+	}
+	p, _ := windows.UTF16PtrFromString(paths[5])
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	job := newTransferJob(paths, dst, "robocopy", "rename")
+	var launches atomic.Int32
+	job.runWithBatch(t.Context(), func(j *transferJob) { job = *j }, func(parent, engine string) *transferBatch {
+		b := newTransferBatch(parent, engine)
+		b.robo.observeProcess = func(started bool, threads int) {
+			if started {
+				launches.Add(1)
+			}
+		}
+		return b
+	})
+	if done, _, failed := job.counts(); done != 31 || failed != 1 || launches.Load() > 13 {
+		t.Fatalf("copied %d, failed %d, processes %d", done, failed, launches.Load())
+	}
+	for i, path := range paths {
+		dest := filepath.Join(dst, filepath.Base(path))
+		if i == 5 {
+			if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		} else {
+			checkFile(t, dest, fmt.Sprint(i))
+		}
+	}
+	t.Logf("started %d Robocopy processes", launches.Load())
 }

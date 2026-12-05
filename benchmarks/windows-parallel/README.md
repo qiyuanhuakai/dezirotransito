@@ -1,6 +1,6 @@
 # Windows 并行传输基准
 
-[长尾调度与数据复制路径对照](tail-latency.md) · [单次请求大小与三种引擎的大文件实测](large-requests.md) · [大批量文件与 GiB 级单文件窗口](wide-queues.md) · [此前调度实验与逐轮数据](scheduler-policy.md)
+[罕见输入与独立读写管线实测](rare-cases.md) · [长队列尾部等待与数据复制路径对照](tail-latency.md) · [单次请求大小与三种引擎的大文件实测](large-requests.md) · [大批量文件与 GiB 级单文件窗口](wide-queues.md) · [此前调度实验与逐轮数据](scheduler-policy.md)
 
 ## e73fcce 版本的智能 CopyFile2 与 C 引擎
 

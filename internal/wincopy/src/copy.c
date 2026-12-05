@@ -14,6 +14,15 @@ typedef NTSTATUS(NTAPI *query_fn)(HANDLE, PIO_STATUS_BLOCK, void *, ULONG, ULONG
 typedef ULONG(NTAPI *error_fn)(NTSTATUS);
 struct api {
 #define WIN(name) __typeof__(&name) name
+    WIN(CreateIoCompletionPort);
+    WIN(GetQueuedCompletionStatus);
+    WIN(AcquireSRWLockExclusive);
+    WIN(ReleaseSRWLockExclusive);
+    WIN(SleepConditionVariableSRW);
+    WIN(WakeAllConditionVariable);
+    WIN(GetProcessHeap);
+    WIN(HeapAlloc);
+    WIN(HeapFree);
     WIN(GetLastError);
     WIN(GlobalMemoryStatusEx);
     WIN(QueryPerformanceCounter);
@@ -55,6 +64,7 @@ struct progress {
     ULONG retain, batch;
     HANDLE owned;
     ULONG requested, peak, adaptive, settled, request_mib, block_mib, peak_request;
+    ULONG independent, pool_peak, ready_peak, read_ops, write_ops;
 };
 struct transfer {
     const struct api *a;
@@ -136,6 +146,32 @@ static DWORD open_copy(const struct api *a, HANDLE *result, const WCHAR *path, H
     return status < 0 ? a->RtlNtStatusToDosError(status) : 0;
 }
 
+static DWORD buffered_range(struct transfer *t, LONGLONG offset, LONGLONG count, BYTE *buf, DWORD capacity) {
+    DWORD err;
+    if ((err = seek(t, t->in, offset)) || (err = seek(t, t->out, offset)))
+        return err;
+    while (count) {
+        if (cancelled(t))
+            return ERROR_OPERATION_ABORTED;
+        DWORD want = (DWORD)(count > capacity ? capacity : count), n;
+        if (!t->a->ReadFile(t->in, buf, want, &n, NULL))
+            return t->a->GetLastError();
+        if (!n)
+            return ERROR_HANDLE_EOF;
+        for (DWORD pos = 0; pos < n;) {
+            DWORD wrote;
+            if (!t->a->WriteFile(t->out, buf + pos, n - pos, &wrote, NULL))
+                return t->a->GetLastError();
+            if (!wrote)
+                return ERROR_WRITE_FAULT;
+            pos += wrote;
+        }
+        advance(t, n);
+        count -= n;
+    }
+    return 0;
+}
+
 static DWORD copy_range(struct transfer *t, LONGLONG offset, LONGLONG count) {
     DWORD err;
     while (count && t->use_chunk) {
@@ -166,28 +202,17 @@ static DWORD copy_range(struct transfer *t, LONGLONG offset, LONGLONG count) {
     }
     if (!count)
         return 0;
-    if ((err = buffer(t)) || (err = seek(t, t->in, offset)) || (err = seek(t, t->out, offset)))
+    if (count <= (64 << 10) && !t->buffer) {
+        // Small ordinary files and small ADS share the process heap's size classes.
+        HANDLE heap = t->a->GetProcessHeap();
+        BYTE *buf = t->a->HeapAlloc(heap, 0, (SIZE_T)count);
+        if (!buf) return ERROR_OUTOFMEMORY;
+        err = buffered_range(t, offset, count, buf, (DWORD)count);
+        t->a->HeapFree(heap, 0, buf);
         return err;
-    while (count) {
-        if (cancelled(t))
-            return ERROR_OPERATION_ABORTED;
-        DWORD want = (DWORD)(count > buffer_size ? buffer_size : count), n;
-        if (!t->a->ReadFile(t->in, t->buffer, want, &n, NULL))
-            return t->a->GetLastError();
-        if (!n)
-            return ERROR_HANDLE_EOF;
-        for (DWORD pos = 0; pos < n;) {
-            DWORD wrote;
-            if (!t->a->WriteFile(t->out, t->buffer + pos, n - pos, &wrote, NULL))
-                return t->a->GetLastError();
-            if (!wrote)
-                return ERROR_WRITE_FAULT;
-            pos += wrote;
-        }
-        advance(t, n);
-        count -= n;
     }
-    return 0;
+    err = buffer(t);
+    return err ? err : buffered_range(t, offset, count, t->buffer, buffer_size);
 }
 
 struct slot {
@@ -790,6 +815,8 @@ static DWORD copy_zero_middle(struct transfer *t, LONGLONG size, BOOL *copied) {
     }
     return err;
 }
+#include "iocp.h"
+
 static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
     BOOL sparse = (attr & FILE_ATTRIBUTE_SPARSE_FILE) != 0;
     LONGLONG before = t->p->done;
@@ -864,7 +891,27 @@ static DWORD data(struct transfer *t, LONGLONG size, DWORD attr) {
                 return err;
         }
     }
-    if (prefix >= (8 << 20) && t->use_chunk) {
+    if (prefix >= (8 << 20) && t->p->independent) {
+        BOOL direct = !t->p->batch && prefix == size && size >= (64LL << 20) &&
+                      !(attr & (FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_INTEGRITY_STREAM)) &&
+                      local_device(t, t->in) && local_device(t, t->out) && is_ntfs(t->a, t->out);
+        LONGLONG bulk = direct ? prefix & ~65535LL : prefix;
+        err = rw_stream(t, bulk, direct, 0);
+        if (direct && unavailable(err)) {
+            // All completions were drained. Replay on the private target and
+            // suppress the bytes already credited by the noncached attempt.
+            bulk = prefix;
+            err = rw_stream(t, bulk, FALSE, t->p->done - before);
+        }
+        if (!err && bulk < prefix)
+            err = copy_range(t, bulk, prefix - bulk);
+        if (!err)
+            t->p->method = 5;
+        else if (t->p->done == before &&
+                 (unavailable(err) || err == ERROR_OUTOFMEMORY || err == ERROR_NOT_ENOUGH_MEMORY ||
+                  err == ERROR_NO_SYSTEM_RESOURCES || err == ERROR_NOT_ENOUGH_QUOTA))
+            err = copy_range(t, 0, prefix);
+    } else if (prefix >= (8 << 20) && t->use_chunk) {
         // Keep sustained large writes cached: under storage contention, a noncached
         // stream puts the entire device write latency on the foreground copy.
         BOOL direct = !t->p->batch && prefix == size && size >= (64LL << 20) && size < (256LL << 20) &&
@@ -1073,7 +1120,7 @@ done:
 DWORD deziro_copy(const struct api *a, const WCHAR *src, const WCHAR *dst, BOOL dir,
                   struct progress *p) {
     struct transfer t = {
-        a, p, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, NULL, a->NtCopyFileChunk != NULL};
+        a, p, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, NULL, !p->independent && a->NtCopyFileChunk != NULL};
     if (cancelled(&t))
         return ERROR_OPERATION_ABORTED;
     DWORD n, err = open_copy(a, &t.in, src, NULL, FALSE, dir, synchronous, 0);

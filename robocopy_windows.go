@@ -52,6 +52,7 @@ type roboGroup struct {
 	once        sync.Once
 	source, out string
 	names       []string
+	retry       map[string]*roboGroup
 	argSize     int
 	sparse      bool
 	bytes       int64
@@ -168,7 +169,7 @@ func (r *roboScheduler) stageItem(ctx context.Context, b *transferBatch, source,
 		manifest["."] = id
 	}
 	g := r.groups[source]
-	if g != nil && len(g.names) > 1 {
+	for g != nil && len(g.names) > 1 {
 		g.once.Do(func() { g.run(ctx, b, r) })
 		if g.err == nil {
 			out := filepath.Join(g.out, filepath.Base(source))
@@ -181,6 +182,7 @@ func (r *roboScheduler) stageItem(ctx context.Context, b *transferBatch, source,
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		g = g.retry[filepath.Base(source)]
 	}
 	single := roboGroup{source: filepath.Dir(source), names: []string{filepath.Base(source)}, bytes: info.Size(), sparse: sparseSource(info)}
 	single.run(ctx, b, r)
@@ -200,6 +202,19 @@ func (g *roboGroup) run(ctx context.Context, b *transferBatch, r *roboScheduler)
 	if g.err == nil {
 		g.err = r.run(ctx, b, g.source, g.out, g.names, len(g.names), g.bytes, g.sparse)
 	}
+	// Exit bit 8 means a member failed to copy. Isolate failures in small-file
+	// batches without starting a process per healthy file or trusting partial data.
+	var exit *exec.ExitError
+	if len(g.names) >= 8 && g.bytes <= 8<<20 && errors.As(g.err, &exit) && exit.ExitCode() >= 8 && exit.ExitCode() < 16 {
+		g.retry = make(map[string]*roboGroup, len(g.names))
+		mid := len(g.names) / 2
+		for _, names := range [][]string{g.names[:mid], g.names[mid:]} {
+			child := &roboGroup{source: g.source, names: names, bytes: g.bytes, sparse: g.sparse}
+			for _, name := range names {
+				g.retry[name] = child
+			}
+		}
+	}
 }
 
 func checkRoboEntry(path string, want os.FileInfo) error {
@@ -207,6 +222,9 @@ func checkRoboEntry(path string, want os.FileInfo) error {
 	if err != nil {
 		return err
 	}
+	return checkRoboInfo(path, got, want)
+}
+func checkRoboInfo(path string, got, want os.FileInfo) error {
 	if !copyable(got, path) || want.IsDir() != got.IsDir() || (!want.IsDir() && want.Size() != got.Size()) {
 		return fmt.Errorf("Robocopy 目标与源的类型或大小不同：%s", path)
 	}
@@ -275,7 +293,11 @@ func (r *roboScheduler) tree(ctx context.Context, b *transferBatch, source, stag
 		if want == nil {
 			return fmt.Errorf("Robocopy 目录包含意外项目：%s", rel)
 		}
-		if err := checkRoboEntry(path, want); err != nil {
+		got, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if err := checkRoboInfo(path, got, want); err != nil {
 			return err
 		}
 		delete(expected, rel)

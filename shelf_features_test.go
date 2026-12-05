@@ -215,6 +215,9 @@ func TestCopyWindowSettingsAndHistory(t *testing.T) {
 	a := testApp(t)
 	a.view, a.settingsTab = "settings", "copy"
 	v := ui.NewTester(a.draw, 360, 720)
+	if err := v.Click("内核分块"); err != nil || !a.state.Preferences.KernelChunks {
+		t.Fatal(err)
+	}
 	if a.state.Preferences.WindowMode != "64" {
 		t.Fatal("default window", a.state.Preferences.WindowMode)
 	}

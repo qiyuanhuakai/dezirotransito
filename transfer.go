@@ -17,6 +17,8 @@ import (
 type transferJob struct {
 	Elapsed       time.Duration  `json:"elapsedNanos,omitempty"`
 	ZeroTailFiles int64          `json:"zeroTailFiles,omitempty"`
+	IOCPFiles     int64          `json:"iocpFiles,omitempty"`
+	IndependentIO bool           `json:"independentIO,omitempty"`
 	ChunkFiles    int64          `json:"chunkFiles,omitempty"`
 	PeakWorkers   int            `json:"peakWorkers,omitempty"`
 	Active        bool           `json:"active,omitempty"`
@@ -39,7 +41,7 @@ type transferItem struct {
 }
 
 func newTransferJob(paths []string, destination, engine, conflict string) transferJob {
-	job := transferJob{Destination: destination, Engine: engine, Conflict: conflict}
+	job := transferJob{Destination: destination, Engine: engine, Conflict: conflict, IndependentIO: engine == "parallel"}
 	for _, path := range paths {
 		job.Items = append(job.Items, transferItem{Source: path})
 	}
@@ -100,6 +102,7 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	}
 	batch := makeBatch(parent, j.Engine)
 	batch.windowMode = j.WindowMode
+	batch.independentIO = j.IndependentIO
 
 	// Keep identical target names in input order, even with the skip policy.
 	var groups [][]int
@@ -158,6 +161,9 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	if batch.robo != nil && !j.Move {
 		groups = batch.robo.plan(ctx, j.Items, groups, parent, j.Conflict)
 	}
+	if !j.Move && j.Conflict == "rename" && (batch.native || batch.robo != nil) {
+		groups = batch.stageNameGroups(groups)
+	}
 	if meter != nil {
 		count := 0
 		for _, group := range groups {
@@ -215,6 +221,7 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 		j.Elapsed = elapsed()
 		j.PeakWorkers = batch.peakWorkers()
 		j.ChunkFiles = batch.chunkFiles.Load()
+		j.IOCPFiles = batch.iocpFiles.Load()
 		j.ZeroTailFiles = batch.zeroTailFiles.Load()
 		if meter != nil {
 			p := meter.sample(time.Now())

@@ -380,3 +380,132 @@ func TestCancelParallelZeroReaders(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Intercept real completions, while the other slots still own live requests.
+func TestIndependentCompletionRecovery(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	data := bytes.Repeat([]byte("overlapped-read-write"), (65<<20)/21+1)
+	for i := 0; i < len(data); i += 1 << 20 {
+		data[i] = byte(i >> 20)
+	}
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"cancel", "write-fault", "unaligned-retry", "allocation-pressure"} {
+		t.Run(scenario, func(t *testing.T) {
+			table, err := imports()
+			if err != nil {
+				t.Fatal(err)
+			}
+			table = slices.Clone(table)
+			state := counters{independent: 1, batch: 1}
+			if scenario == "unaligned-retry" {
+				state.batch = 0
+			}
+			var pin runtime.Pinner
+			pin.Pin(&state)
+			defer pin.Unpin()
+			index := slices.Index(kernelNames[:], "GetQueuedCompletionStatus")
+			real := table[index]
+			writes, drained := 0, 0
+			table[index] = syscall.NewCallback(func(port uintptr, n *uint32, key, op *uintptr, wait uintptr) uintptr {
+				ok, _, _ := syscall.SyscallN(real, port, uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(op)), wait)
+				if *op == 0 {
+					return ok
+				}
+				if wait == windows.INFINITE {
+					drained++
+					return ok
+				}
+				if ok != 0 && *key == 2 {
+					writes++
+					if writes == 2 {
+						switch scenario {
+						case "cancel":
+							state.cancel.Store(1)
+						case "write-fault":
+							*n = 0
+						case "unaligned-retry":
+							*n = 1 // the direct handle rejects the resulting unaligned remainder
+						}
+					}
+				}
+				return ok
+			})
+			refused := 0
+			if scenario == "allocation-pressure" {
+				alloc := slices.Index(kernelNames[:], "VirtualAlloc")
+				reserve := table[alloc]
+				table[alloc] = syscall.NewCallback(func(at, size, flags, prot uintptr) uintptr {
+					if size == 4<<20 {
+						refused++
+						return 0
+					}
+					p, _, _ := syscall.SyscallN(reserve, at, size, flags, prot)
+					return p
+				})
+			}
+			dst := filepath.Join(dir, scenario)
+			from, _ := windows.UTF16PtrFromString(src)
+			to, _ := windows.UTF16PtrFromString(dst)
+			r, _, _ := syscall.SyscallN(entry(), uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), 0, uintptr(unsafe.Pointer(&state)))
+			runtime.KeepAlive(table)
+			runtime.KeepAlive(from)
+			runtime.KeepAlive(to)
+			if state.method == 2 {
+				t.Skip("volume completed a block clone")
+			}
+			if scenario == "allocation-pressure" && (refused == 0 || writes != 0) {
+				t.Fatalf("refused %d allocations, observed %d IOCP writes", refused, writes)
+			}
+			if scenario != "allocation-pressure" && writes < 2 {
+				t.Fatalf("only %d writes, status %d", writes, r)
+			}
+			switch scenario {
+			case "cancel", "write-fault":
+				want := windows.ERROR_OPERATION_ABORTED
+				if scenario == "write-fault" {
+					want = windows.ERROR_WRITE_FAULT
+				}
+				if syscall.Errno(r) != want || drained == 0 {
+					t.Fatalf("status %d, drained %d", r, drained)
+				}
+			default:
+				got, err := os.ReadFile(dst)
+				if err != nil || r != 0 || state.done.Load() != int64(len(data)) || !bytes.Equal(data, got) {
+					t.Fatalf("status %d, read %v, credited %d", r, err, state.done.Load())
+				}
+				t.Logf("drained %d packets on retry", drained)
+			}
+			if err := os.Remove(dst); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestIndependentLargeNamedStream(t *testing.T) {
+	root := t.TempDir()
+	src, dst := filepath.Join(root, "src"), filepath.Join(root, "dst")
+	mainData := bytes.Repeat([]byte("primary-"), (10<<20)/8+1)
+	named := bytes.Repeat([]byte("alternate!"), (13<<20)/10+1)
+	if err := os.WriteFile(src, mainData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src+":note", named, 0600); err != nil {
+		t.Fatal(err)
+	}
+	from, _ := windows.UTF16PtrFromString(src)
+	to, _ := windows.UTF16PtrFromString(dst)
+	_, err := Copy(t.Context(), from, to, false, false, int64(len(mainData)), func(int64) {}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for suffix, want := range map[string][]byte{"": mainData, ":note": named} {
+		got, err := os.ReadFile(dst + suffix)
+		if err != nil || !bytes.Equal(want, got) {
+			t.Fatalf("stream %q, got %d bytes, error %v", suffix, len(got), err)
+		}
+	}
+}
