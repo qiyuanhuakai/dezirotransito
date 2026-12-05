@@ -76,7 +76,7 @@ func TestKernelChunksTailAndMetadata(t *testing.T) {
 	}
 	native := filepath.Join(dir, "native")
 	out := filepath.Join(dir, "chunked")
-	if err := copyNativeFileWithFlags(t.Context(), src, native, false, 0); err != nil {
+	if err := copyNativeFileWithFlags(t.Context(), src, native, false, 0, -1); err != nil {
 		t.Fatal(err)
 	}
 	meter := &copyMeter{}
@@ -496,7 +496,7 @@ func TestInteriorZerosPreserveUnprobedBytes(t *testing.T) {
 	}
 	from, _ := winPath(src)
 	to, _ := winPath(dst)
-	method, err := wincopy.Copy(t.Context(), from, to, false, false, size, func(int64) {}, nil)
+	method, err := wincopy.Copy(t.Context(), from, to, false, false, size, func(int64) {}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

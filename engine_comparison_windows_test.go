@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/qiyuanhuakai/dezirotransito/internal/wincopy"
 )
 
 // A persistent process lets the same driver time different revisions without charging
@@ -25,10 +27,12 @@ func TestEngineComparisonWorker(t *testing.T) {
 		var q struct {
 			Paths                     []string
 			Destination, Engine       string
+			WindowMode                string
 			Move                      bool
 			Threads, Processes        int
-			NativeWidth               int
+			NativeWidth, Width        int
 			Trace, Trial, NativeTrial bool
+			TraceWindow               bool
 		}
 		if err := json.Unmarshal(input.Bytes(), &q); err != nil {
 			t.Fatal(err)
@@ -40,8 +44,32 @@ func TestEngineComparisonWorker(t *testing.T) {
 		start := time.Now()
 		job := newTransferJob(q.Paths, q.Destination, q.Engine, "rename")
 		job.Move = q.Move
+		job.WindowMode = q.WindowMode
 		update := func(j *transferJob) { job = *j }
-		if q.Engine == "matched-c" {
+		var window wincopy.StreamWindow
+		if q.TraceWindow {
+			if q.Engine != "parallel" || len(q.Paths) != 1 {
+				t.Fatal("chunk window requires one C input")
+			}
+			job.runWithBatch(ctx, update, func(parent, engine string) *transferBatch {
+				b := newTransferBatch(parent, engine)
+				b.copySibling = func(ctx context.Context, src, name, conflict string, size int64) (string, string, error) {
+					if planned := b.takeStreamWindow(size); planned != nil {
+						defer b.wideStream.Store(false)
+						window = *planned
+					}
+					return b.copyLooseWithWindow(ctx, src, name, conflict, size, &window)
+				}
+				return b
+			})
+		} else if q.Width > 0 && q.Engine == "parallel" {
+			job.runWithBatch(ctx, update, func(parent, engine string) *transferBatch {
+				b := newTransferBatch(parent, engine)
+				b.storage = func() seekProfile { return seekUnknown }
+				b.roots, b.limit, b.largeLimit, b.ceiling = q.Width, q.Width, q.Width, q.Width
+				return b
+			})
+		} else if q.Engine == "matched-c" {
 			job.runWithBatch(ctx, update, smartComparisonBatch)
 		} else if (q.NativeWidth > 0 || q.NativeTrial) && q.Engine == "native" {
 			job.runWithBatch(ctx, update, func(parent, engine string) *transferBatch {
@@ -117,6 +145,10 @@ func TestEngineComparisonWorker(t *testing.T) {
 			t.Fatal(job.Items)
 		}
 		result := map[string]any{"ms": float64(elapsed) / float64(time.Millisecond), "peak": job.PeakWorkers}
+		if q.TraceWindow {
+			result["pending_peak"] = window.Peak
+			result["settled_depth"] = window.Settled
+		}
 		if q.Trace {
 			result["live_peak"], result["threads"] = peak, histogram
 		}

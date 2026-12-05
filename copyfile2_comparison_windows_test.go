@@ -285,7 +285,7 @@ func smartComparisonBatch(parent, engine string) *transferBatch {
 			if !dir && engine == "smart-copyfile2-sparse" {
 				flags = 0x20000000 // COPY_FILE_ENABLE_SPARSE_COPY
 			}
-			return copyNativeFileWithFlags(ctx, src, dst, dir, flags)
+			return copyNativeFileWithFlags(ctx, src, dst, dir, flags, -1)
 		}
 	default:
 		panic("unknown benchmark engine: " + engine)

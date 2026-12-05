@@ -47,9 +47,16 @@ def fixture(base, case):
         "single64": (1, 64 << 20, 0),
         "single512": (1, 512 << 20, 0),
         "single1g": (1, (1 << 30) + 331, 0),
+        "single4g": (1, (4 << 30) + 333, 0),
+        "islands1g": (1, (1 << 30) + 331, 0),
+        "single10g": (1, (10 << 30) + 337, 0),
         "mixed-heavy-first": (72, 64 << 10, 0),
         "mixed-small-first": (72, 64 << 10, 0),
         "eight-large": (8, 64 << 20, 0),
+        "loose-small": (256, 4096, 0),
+        "many-large": (16, 32 << 20, 0),
+        "batch256": (8, 256 << 20, 0),
+        "interleaved": (208, 16 << 10, 0),
         "odd173": (1, (173 << 20) + 333, 0),
         "sparse512": (1, 512 << 20, 0),
         "fragmented512": (1, 512 << 20, 0),
@@ -65,7 +72,7 @@ def fixture(base, case):
     for i in range(count):
         relative = Path(str(i % dirs), f"f{i}.bin") if dirs else Path(f"f{i}.bin")
         path = src / relative
-        length = size
+        length = (32 << 20) if case == "interleaved" and i % 13 == 0 else size
         if (case == "mixed-heavy-first" and i < 8) or (
             case == "mixed-small-first" and i >= 64
         ):
@@ -92,6 +99,14 @@ def fixture(base, case):
                 for j in range(extents):
                     out.seek(j * (length // extents))
                     out.write(data.randbytes(extent_size))
+            elif case == "islands1g":
+                zeros = bytes(1 << 20)
+                for j in range(1024):
+                    out.write(data.randbytes(1 << 20) if j % 256 < 32 else zeros)
+                out.write(data.randbytes(331))
+                # A nonzero byte between sample offsets must survive verification.
+                out.seek((188 << 20) + 77)
+                out.write(b"!")
             else:
                 remaining = (
                     min(32 << 20, length)
@@ -188,6 +203,9 @@ def compare(
     robo_policy=False,
     native_policy=False,
     stream_engines=None,
+    wide_sweep=False,
+    window_sweep=False,
+    file_window=None,
 ):
     overrides = {}
     if cpus:
@@ -195,7 +213,25 @@ def compare(
     with contextlib.ExitStack() as stack:
         current = stack.enter_context(worker(new))
         modes = [("copyfile2", current, "native")]
-        if stream_engines:
+        if window_sweep:
+            modes = []
+            for width in (4, 16, 32, 64):
+                name = f"window-{width}"
+                modes.append((name, current, "parallel"))
+                overrides[name] = {"WindowMode": str(width * 16), "TraceWindow": True}
+        elif wide_sweep:
+            modes = []
+            for engine in ("parallel", "native", "robocopy"):
+                for width in (0, 4, 8, 16, 32, 64):
+                    label = f"{engine}-{width or 'auto'}"
+                    modes.append((label, current, engine))
+                    key = {
+                        "parallel": "Width",
+                        "native": "NativeWidth",
+                        "robocopy": "Threads",
+                    }[engine]
+                    overrides[label] = {key: width}
+        elif stream_engines:
             prior = stack.enter_context(worker(old))
             modes = [
                 (f"{version}-{engine}", proc, engine)
@@ -240,15 +276,16 @@ def compare(
                 modes.insert(1, ("current", current, "parallel"))
                 if include_matched:
                     modes.append(("matched-c", current, "matched-c"))
+        paired_order = bool(stream_engines or wide_sweep or window_sweep)
         for case in cases:
             with tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
                 selected, paths, expected = fixture(base, case)
                 samples = {name: [] for name, _, _ in modes}
                 for r in range(-1, rounds):
-                    k = (max(0, r) // 2 if stream_engines else max(0, r)) % len(modes)
+                    k = (max(0, r) // 2 if paired_order else max(0, r)) % len(modes)
                     order = modes[k:] + modes[:k]
-                    if r >= 0 and (r if stream_engines else r // len(modes)) % 2:
+                    if r >= 0 and (r if paired_order else r // len(modes)) % 2:
                         order.reverse()
                     for name, proc, engine in order:
                         for path in paths:
@@ -263,6 +300,14 @@ def compare(
                             "Engine": engine,
                             **overrides.get(name, {}),
                         }
+                        if name == "new-parallel" and case in (
+                            "single1g",
+                            "single4g",
+                            "single10g",
+                        ):
+                            request["TraceWindow"] = True
+                            if file_window:
+                                request["WindowMode"] = file_window
                         proc.stdin.write(json.dumps(request) + "\n")
                         proc.stdin.flush()
                         reply = proc.stdout.readline()
@@ -281,7 +326,12 @@ def compare(
                         for relative, digest in expected.items():
                             if (
                                 case
-                                in ("zeroTail512", "zeroMiddle512", "preallocated512")
+                                in (
+                                    "zeroTail512",
+                                    "zeroMiddle512",
+                                    "preallocated512",
+                                    "islands1g",
+                                )
                                 and (dest / relative).stat().st_file_attributes & 512
                             ):
                                 raise ValueError(
@@ -336,6 +386,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--stream-engines", help="paired old/new product engines, comma-separated"
     )
+    parser.add_argument(
+        "--file-window",
+        choices=["64", "256", "512", "1024", "adaptive"],
+        help="window setting for the new C worker in paired single-file cases",
+    )
+    parser.add_argument("--window-sweep", action="store_true")
+    parser.add_argument("--wide-sweep", action="store_true")
     parser.add_argument("--robo-matrix", action="store_true")
     parser.add_argument("--native-matrix", action="store_true")
     parser.add_argument("--native-policy", action="store_true")
@@ -360,4 +417,7 @@ if __name__ == "__main__":
         args.robo_policy,
         args.native_policy,
         args.stream_engines,
+        args.wide_sweep,
+        args.window_sweep,
+        args.file_window,
     )

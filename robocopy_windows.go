@@ -41,6 +41,7 @@ func sparseSource(info os.FileInfo) bool {
 }
 
 type roboScheduler struct {
+	storage                                func() seekProfile
 	observeProcess                         func(started bool, threads int) // Optional benchmark observer, set before dispatch.
 	overrideThreads                        func(files int, size int64) int // Set only by benchmark controls.
 	cpuBudget, processes, concurrentGroups int
@@ -66,11 +67,17 @@ func newRoboScheduler(cpus int) *roboScheduler {
 // Plan only distinct loose selections. Equal destination names keep their original order.
 func (r *roboScheduler) plan(ctx context.Context, items []transferItem, groups [][]int, dest, conflict string) [][]int {
 	var leaders, followers [][]int
+	firstLarge, firstSmall := -1, -1
 	type batchKey struct {
 		parent string
 		large  bool
 	}
 	current := make(map[batchKey]*roboGroup)
+	batchFiles := 256
+	if len(groups) >= 128 && r.storage != nil && r.storage() == seekFast {
+		// Let more than one process work on a wide single-directory selection.
+		batchFiles = 96
+	}
 	for _, indices := range groups {
 		if ctx.Err() != nil {
 			return groups
@@ -96,8 +103,13 @@ func (r *roboScheduler) plan(ctx context.Context, items []transferItem, groups [
 		key := batchKey{parent, len(groups) >= 8 && info.Size() >= largeTransferSize}
 		g := current[key]
 		// Leave room below CreateProcessW's UTF-16 command-line limit for paths and switches.
-		if g == nil || g.argSize+len(name)+3 > 16000 || len(g.names) >= 256 {
+		if g == nil || g.argSize+len(name)+3 > 16000 || len(g.names) >= batchFiles {
 			g = &roboGroup{source: parent}
+			if key.large && firstLarge < 0 {
+				firstLarge = len(leaders) - 1
+			} else if !key.large && firstSmall < 0 {
+				firstSmall = len(leaders) - 1
+			}
 			current[key] = g
 		} else {
 			leaders = leaders[:len(leaders)-1]
@@ -111,6 +123,15 @@ func (r *roboScheduler) plan(ctx context.Context, items []transferItem, groups [
 	}
 	// Admit independent batches before workers start waiting on the same process.
 	r.concurrentGroups = min(r.processes, max(1, len(leaders)))
+	if firstLarge >= 0 && firstSmall >= 0 && r.concurrentGroups > 1 {
+		// Give both sizes a process before workers start waiting on a batch.
+		late := max(firstLarge, firstSmall)
+		if late >= r.concurrentGroups {
+			group := leaders[late]
+			copy(leaders[2:late+1], leaders[1:late])
+			leaders[1] = group
+		}
+	}
 	return append(leaders, followers...)
 }
 
@@ -123,7 +144,11 @@ func (r *roboScheduler) threads(files int, size int64) int {
 	}
 	limit := max(4, r.cpuBudget/r.concurrentGroups)
 	if size/int64(files) >= 8<<20 {
-		limit = min(limit, 4)
+		streams := 4
+		if files >= 8 && (r.concurrentGroups > 1 || size/int64(files) >= 64<<20) && r.storage != nil && r.storage() == seekFast {
+			streams = 8
+		}
+		limit = min(limit, streams)
 	}
 	return min(limit, files)
 }

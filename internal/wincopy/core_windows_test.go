@@ -69,6 +69,55 @@ func TestCancelWhileChunksAreInFlight(t *testing.T) {
 	}
 }
 
+// Refuse one live submission, then allow the smaller ring to finish. Check
+// both the retry offset and the exact bytes credited across the transition.
+func TestChunkWindowBacksOffWithoutRepeatingData(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	data := bytes.Repeat([]byte("window-backoff!"), (20<<20)/15+19)
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	table, err := imports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table = slices.Clone(table)
+	real := table[len(table)-1]
+	if real == 0 {
+		t.Skip("NtCopyFileChunk is unavailable")
+	}
+	calls := 0
+	var failed, retried int64
+	table[len(table)-1] = syscall.NewCallback(func(src, dst, event, io, n uintptr, from *int64, to, k1, k2, flags uintptr) uintptr {
+		calls++
+		if calls == 3 {
+			failed = *from
+			return 0xc000009a
+		} // STATUS_INSUFFICIENT_RESOURCES
+		if calls == 4 {
+			retried = *from
+		}
+		r, _, _ := syscall.SyscallN(real, src, dst, event, io, n, uintptr(unsafe.Pointer(from)), to, k1, k2, flags)
+		return r
+	})
+	var state counters
+	state.requested = 64
+	from, _ := windows.UTF16PtrFromString(src)
+	to, _ := windows.UTF16PtrFromString(dst)
+	status, _, _ := syscall.SyscallN(entry(), uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), 0, uintptr(unsafe.Pointer(&state)))
+	runtime.KeepAlive(table)
+	runtime.KeepAlive(from)
+	runtime.KeepAlive(to)
+	if state.method == 2 {
+		t.Skip("volume completed a block clone")
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || status != 0 || calls < 4 || failed != retried || state.done.Load() != int64(len(data)) || !bytes.Equal(got, data) {
+		t.Fatalf("status %d, error %v, calls %d, offsets %d/%d, credited %d", status, err, calls, failed, retried, state.done.Load())
+	}
+}
+
 func TestBufferedFallbackWithoutNtCopyFileChunk(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "src")
 	target := filepath.Join(t.TempDir(), "dst")

@@ -7,7 +7,10 @@ import (
 	"os"
 )
 
-type roboScheduler struct{ processes int }
+type roboScheduler struct {
+	processes int
+	storage   func() seekProfile
+}
 
 func newRoboScheduler(int) *roboScheduler { return &roboScheduler{processes: 1} }
 func (*roboScheduler) plan(_ context.Context, _ []transferItem, groups [][]int, _, _ string) [][]int {

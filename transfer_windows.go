@@ -104,7 +104,14 @@ func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest s
 	if err != nil {
 		return err
 	}
-	method, err := wincopy.Copy(ctx, from, to, directory, true, size, progressFrom(ctx).add, nil)
+	var window *wincopy.StreamWindow
+	if !directory {
+		window = b.takeStreamWindow(size)
+		if window != nil {
+			defer b.wideStream.Store(false)
+		}
+	}
+	method, err := wincopy.Copy(ctx, from, to, directory, true, size, progressFrom(ctx).add, nil, window)
 	if err != nil {
 		return &fs.PathError{Op: "传输", Path: source, Err: err}
 	}
@@ -112,9 +119,26 @@ func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest s
 	return nil
 }
 
-// Publish through the handle that created this private sibling, so even a
-// cancelled copy can only remove its own staging object.
-func (b *transferBatch) copyLoose(ctx context.Context, source, name, conflict string, size int64) (dest, status string, err error) {
+// Give at most one stream per job the expanded budget. Other large files
+// continue copying with the normal queue instead of waiting for the lease.
+func (b *transferBatch) takeStreamWindow(size int64) *wincopy.StreamWindow {
+	requests := windowRequests(b.windowMode)
+	if requests == 0 || size < 1<<30 || b.storage() != seekFast || !b.wideStream.CompareAndSwap(false, true) {
+		return nil
+	}
+	return &wincopy.StreamWindow{Limit: requests, Adaptive: b.windowMode == "adaptive"}
+}
+
+func (b *transferBatch) copyLoose(ctx context.Context, source, name, conflict string, size int64) (string, string, error) {
+	window := b.takeStreamWindow(size)
+	if window != nil {
+		defer b.wideStream.Store(false)
+	}
+	return b.copyLooseWithWindow(ctx, source, name, conflict, size, window)
+}
+
+// Publish through the handle that created this private sibling.
+func (b *transferBatch) copyLooseWithWindow(ctx context.Context, source, name, conflict string, size int64, window *wincopy.StreamWindow) (dest, status string, err error) {
 	progress := progressFrom(ctx)
 	progress.include(size)
 	progress.endEnumeration()
@@ -133,7 +157,7 @@ func (b *transferBatch) copyLoose(ctx context.Context, source, name, conflict st
 		return "", "", e
 	}
 	var owned windows.Handle
-	method, e := wincopy.Copy(ctx, from, to, false, b.multipleRoots, size, progress.add, &owned)
+	method, e := wincopy.Copy(ctx, from, to, false, b.multipleRoots, size, progress.add, &owned, window)
 	published := false
 	defer func() {
 		if owned == 0 {

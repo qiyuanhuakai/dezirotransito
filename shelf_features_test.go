@@ -181,6 +181,34 @@ func TestTransferEngineLabelsAndHistoryFit(t *testing.T) {
 	}
 }
 
+func TestCopyWindowSettingsAndHistory(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows transfer engine")
+	}
+	a := testApp(t)
+	a.view, a.settingsTab = "settings", "copy"
+	v := ui.NewTester(a.draw, 360, 720)
+	if a.state.Preferences.WindowMode != "64" {
+		t.Fatal("default window", a.state.Preferences.WindowMode)
+	}
+	for _, tc := range []struct{ label, mode string }{{"256 MiB", "256"}, {"512 MiB", "512"}, {"自动上探", "adaptive"}, {"1 GiB", "1024"}} {
+		if err := v.Click(tc.label); err != nil || a.state.Preferences.WindowMode != tc.mode {
+			t.Fatal(tc, err, a.state.Preferences.WindowMode)
+		}
+	}
+	job := newTransferJob([]string{"example.bin"}, t.TempDir(), "parallel", "rename")
+	job.WindowMode = a.state.Preferences.WindowMode
+	a.state.Transfer = &job
+	path := filepath.Join(t.TempDir(), "shelf.json")
+	if err := saveShelf(path, a.state); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadShelf(path)
+	if err != nil || loaded.Transfer == nil || loaded.Preferences.WindowMode != "1024" || loaded.Transfer.WindowMode != "1024" {
+		t.Fatal(loaded.Transfer, err)
+	}
+}
+
 func TestRestoreSettingsKeepsSavedFilesAndTags(t *testing.T) {
 	a := testApp(t)
 	dir := t.TempDir()

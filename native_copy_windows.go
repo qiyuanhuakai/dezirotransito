@@ -69,10 +69,10 @@ func copyNativeEntry(ctx context.Context, source, dest string, info os.FileInfo)
 	if !info.IsDir() && sparseSource(info) {
 		flags = nativeSparseFlag()
 	}
-	return copyNativeFileWithFlags(ctx, source, dest, info.IsDir(), flags)
+	return copyNativeFileWithFlags(ctx, source, dest, info.IsDir(), flags, info.Size())
 }
 
-func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory bool, flags uint32) error {
+func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory bool, flags uint32, size int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -90,10 +90,20 @@ func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory
 	if directory {
 		params.Flags |= 0x80
 	}
-	id := uintptr(copyContextID.Add(1))
-	copyContexts.Store(id, &fileCounter{ctx: ctx, meter: progressFrom(ctx)})
-	defer copyContexts.Delete(id)
-	params.Callback, params.Context = copyProgress, id
+	tiny := !directory && size >= 0 && size <= 256<<10
+	if tiny {
+		// A complete small file is one progress update. Windows still polls
+		// the cancel flag when an alternate stream or a remote read takes time.
+		var canceled uint32
+		params.Cancel = &canceled
+		stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&canceled, 1) })
+		defer stop()
+	} else {
+		id := uintptr(copyContextID.Add(1))
+		copyContexts.Store(id, &fileCounter{ctx: ctx, meter: progressFrom(ctx)})
+		defer copyContexts.Delete(id)
+		params.Callback, params.Context = copyProgress, id
+	}
 	result, _, _ := copyFile2.Call(uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(to)), uintptr(unsafe.Pointer(&params)))
 	status := uint32(result)
 	if ctx.Err() != nil {
@@ -104,6 +114,9 @@ func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory
 			return &fs.PathError{Op: "CopyFile2", Path: source, Err: syscall.Errno(status & 0xffff)}
 		}
 		return fmt.Errorf("CopyFile2 返回 HRESULT 0x%08X", status)
+	}
+	if tiny {
+		progressFrom(ctx).add(size)
 	}
 	return nil
 }

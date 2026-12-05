@@ -3,6 +3,8 @@ package wincopy
 
 var kernelNames = [...]string{
 	"GetLastError",
+	"GlobalMemoryStatusEx",
+	"QueryPerformanceCounter",
 	"CloseHandle",
 	"GetFileInformationByHandleEx",
 	"SetFileInformationByHandle",

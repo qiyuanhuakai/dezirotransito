@@ -33,6 +33,8 @@ type transferBatch struct {
 	parent                            string
 	primed, remote, native            bool
 	multipleRoots                     bool
+	wideStream                        atomic.Bool
+	windowMode                        string
 	storage                           func() seekProfile
 	roots, ceiling, limit, largeLimit int
 	mu                                sync.Mutex
@@ -51,15 +53,25 @@ type transferBatch struct {
 	rename                            func(string, string) error
 }
 
+// An absent or unknown setting uses the established four-request queue.
+func windowRequests(mode string) uint32 {
+	switch mode {
+	case "256":
+		return 16
+	case "512":
+		return 32
+	case "1024", "adaptive":
+		return 64
+	}
+	return 0
+}
+
 func newTransferBatch(parent, engine string) *transferBatch {
 	ceiling := min(32, max(8, 2*runtime.GOMAXPROCS(0)))
 	remote := strings.HasPrefix(filepath.VolumeName(parent), `\\`) && !strings.HasPrefix(parent, `\\?\`) || strings.HasPrefix(parent, `\\?\UNC\`)
 	storage := sync.OnceValue(func() seekProfile {
 		if remote {
 			return seekRemote
-		}
-		if engine == "robocopy" {
-			return seekUnknown
 		}
 		return volumeSeekProfile(parent)
 	})
@@ -85,6 +97,7 @@ func newTransferBatch(parent, engine string) *transferBatch {
 	}
 	if engine == "robocopy" {
 		b.robo = newRoboScheduler(min(runtime.GOMAXPROCS(0), runtime.NumCPU()))
+		b.robo.storage = storage
 		b.copySibling = nil
 		n := b.robo.processes
 		b.ceiling, b.limit, b.largeLimit = n, n, n
@@ -97,18 +110,18 @@ func newTransferBatch(parent, engine string) *transferBatch {
 func (b *transferBatch) prepareNative() {
 	b.nativeOnce.Do(func() {
 		cpus := min(runtime.NumCPU(), runtime.GOMAXPROCS(0))
-		width, large := 4, 1
+		width, large := min(4, cpus*2), 1
 		switch b.storage() {
 		case seekRemote:
-			width = 8
+			width = min(8, cpus*2)
 		case seekFast:
-			width, large = 32, min(4, max(1, cpus/2))
+			width, large = min(64, cpus*3), min(4, max(1, cpus/2))
 		case seekRotational:
 			width = 2
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		b.limit = min(width, max(2, cpus*2))
+		b.limit = width
 		b.ceiling, b.largeLimit = b.limit, min(b.limit, large)
 	})
 }
@@ -170,11 +183,11 @@ func (b *transferBatch) tuneStorage(widen bool) bool {
 	case seekUnknown, seekRemote:
 		return false
 	}
-	b.largeLimit = min(4, max(1, runtime.GOMAXPROCS(0)/2))
+	b.largeLimit = min(8, max(1, runtime.GOMAXPROCS(0)/2))
 	if !widen {
 		return false
 	}
-	b.ceiling = min(48, max(8, 2*runtime.GOMAXPROCS(0)))
+	b.ceiling = min(64, max(8, 3*runtime.GOMAXPROCS(0)))
 	return true
 }
 
@@ -373,7 +386,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 	var smallFiles atomic.Int32
 	var walkers sync.WaitGroup
 	var walkSlots chan struct{}
-	if !b.native {
+	if !b.native || b.storage() == seekFast {
 		walkSlots = make(chan struct{}, min(7, runtime.GOMAXPROCS(0)-1))
 	}
 	var walk func(path, rel string, info os.FileInfo) error

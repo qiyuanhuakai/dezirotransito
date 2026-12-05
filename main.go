@@ -1004,6 +1004,9 @@ func (a *application) startTransfer(retry bool, move bool) {
 		}
 		p := a.state.Preferences
 		job = newTransferJob(a.transferPaths, a.destination, p.Engine, p.Conflict)
+		if p.Engine == "parallel" {
+			job.WindowMode = p.WindowMode
+		}
 		job.Move = move
 	}
 	ctx, cancel := context.WithCancel(context.Background())

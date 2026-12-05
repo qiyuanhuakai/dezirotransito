@@ -1,6 +1,6 @@
 # Windows 并行传输基准
 
-[当前版调度实验与完整逐轮数据](scheduler-policy.md)
+[大批量文件与 GiB 级单文件窗口](wide-queues.md) · [此前调度实验与逐轮数据](scheduler-policy.md)
 
 ## e73fcce 版本的智能 CopyFile2 与 C 引擎
 

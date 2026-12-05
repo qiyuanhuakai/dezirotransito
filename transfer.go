@@ -25,6 +25,7 @@ type transferJob struct {
 	Measured      bool           `json:"measured,omitempty"`
 	Destination   string         `json:"destination"`
 	Engine        string         `json:"engine"`
+	WindowMode    string         `json:"largeFileWindow,omitempty"`
 	Conflict      string         `json:"conflict"`
 	Items         []transferItem `json:"items"`
 }
@@ -80,6 +81,9 @@ func (j transferJob) run(ctx context.Context, update func(*transferJob)) {
 
 func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob), makeBatch func(string, string) *transferBatch) {
 	started, prior := time.Now(), j.Elapsed
+	// Zero is reserved for legacy history. An immediate failure can finish
+	// within a single Windows clock tick.
+	elapsed := func() time.Duration { return prior + max(time.Nanosecond, time.Since(started)) }
 	meter := meterFrom(ctx)
 	parent, err := canonicalDirectory(j.Destination)
 	if err != nil {
@@ -89,11 +93,12 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 			}
 		}
 		j.Active = false
-		j.Elapsed = prior + time.Since(started)
+		j.Elapsed = elapsed()
 		update(j.snapshot())
 		return
 	}
 	batch := makeBatch(parent, j.Engine)
+	batch.windowMode = j.WindowMode
 
 	// Keep identical target names in input order, even with the skip policy.
 	var groups [][]int
@@ -134,11 +139,20 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	if batch.native && len(groups) > 1 {
 		batch.prepareNative()
 	} else if !batch.native && batch.robo == nil && len(groups) > 1 && batch.tuneStorage(len(groups) >= 24 && !j.Move) {
-		batch.roots = min(batch.ceiling, len(groups))
+		batch.roots = min(16, batch.ceiling, len(groups))
 		batch.limit = batch.roots
 	}
 	if !j.Move && batch.robo == nil && len(groups) > batch.roots && batch.storage() == seekFast {
-		prioritizeMixedRoots(ctx, j.Items, groups, batch.largeLimit)
+		kind := prioritizeMixedRoots(ctx, j.Items, groups, min(4, batch.largeLimit))
+		if batch.native && kind == tinyRoots && len(groups) >= 64 {
+			batch.roots = min(batch.ceiling, len(groups))
+		} else if batch.native && kind == largeRoots {
+			batch.largeLimit = min(batch.roots, batch.largeLimit*2)
+		} else if !batch.native && kind == mixedRoots && len(groups) >= 24 {
+			batch.roots = min(32, batch.ceiling, len(groups))
+			batch.limit = batch.roots
+			batch.largeLimit = min(6, batch.largeLimit)
+		}
 	}
 	if batch.robo != nil && !j.Move {
 		groups = batch.robo.plan(ctx, j.Items, groups, parent, j.Conflict)
@@ -197,7 +211,7 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	}()
 	go func() { workers.Wait(); close(events) }()
 	report := func() {
-		j.Elapsed = prior + time.Since(started)
+		j.Elapsed = elapsed()
 		j.PeakWorkers = batch.peakWorkers()
 		j.ChunkFiles = batch.chunkFiles.Load()
 		j.ZeroTailFiles = batch.zeroTailFiles.Load()
@@ -220,21 +234,33 @@ func (j transferJob) runWithBatch(ctx context.Context, update func(*transferJob)
 	report()
 }
 
+type rootWorkload uint8
+
+const (
+	otherRoots rootWorkload = iota
+	tinyRoots
+	largeRoots
+	mixedRoots
+)
+
 // Limit speculative metadata reads to the first window. Start both size classes
 // promptly while keeping groups of colliding destination names intact.
-func prioritizeMixedRoots(ctx context.Context, items []transferItem, groups [][]int, largeLimit int) {
+func prioritizeMixedRoots(ctx context.Context, items []transferItem, groups [][]int, largeLimit int) rootWorkload {
+	tiny, large := true, true
 	initial := groups[:min(96, len(groups))]
 	var admitted, short, deferred [][]int
 	for _, group := range initial {
 		if ctx.Err() != nil {
-			return
+			return otherRoots
 		}
 		path := items[group[0]].Source
 		// A remote source could add a round trip per hint before any copy starts.
 		if strings.HasPrefix(filepath.VolumeName(path), `\\`) {
-			return
+			return otherRoots
 		}
 		info, err := os.Lstat(path)
+		large = large && err == nil && info.Mode().IsRegular() && info.Size() >= largeTransferSize
+		tiny = tiny && err == nil && info.Mode().IsRegular() && info.Size() <= 256<<10
 		if err != nil || info.IsDir() || info.Size() < largeTransferSize {
 			short = append(short, group)
 		} else if len(admitted) < largeLimit {
@@ -245,9 +271,28 @@ func prioritizeMixedRoots(ctx context.Context, items []transferItem, groups [][]
 	}
 	if len(short) != 0 && len(admitted) != 0 {
 		n := copy(initial, admitted)
+		// Keep feeding large streams as the first ones finish, even when
+		// dozens of short files are still queued for publication.
+		burst := max(4, len(short)/(len(deferred)+1))
+		for len(deferred) > 0 && len(short) > 0 {
+			take := min(burst, len(short))
+			n += copy(initial[n:], short[:take])
+			short = short[take:]
+			initial[n] = deferred[0]
+			n++
+			deferred = deferred[1:]
+		}
 		n += copy(initial[n:], short)
 		copy(initial[n:], deferred)
+		return mixedRoots
 	}
+	if tiny {
+		return tinyRoots
+	}
+	if large {
+		return largeRoots
+	}
+	return otherRoots
 }
 
 func hasSelectedParent(path string, selected map[string]bool) bool {

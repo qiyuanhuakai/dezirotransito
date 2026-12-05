@@ -15,6 +15,8 @@ typedef ULONG(NTAPI *error_fn)(NTSTATUS);
 struct api {
 #define WIN(name) __typeof__(&name) name
     WIN(GetLastError);
+    WIN(GlobalMemoryStatusEx);
+    WIN(QueryPerformanceCounter);
     WIN(CloseHandle);
     WIN(GetFileInformationByHandleEx);
     WIN(SetFileInformationByHandle);
@@ -52,6 +54,7 @@ struct progress {
     LONGLONG done;
     ULONG retain, batch;
     HANDLE owned;
+    ULONG requested, peak, adaptive, settled;
 };
 struct transfer {
     const struct api *a;
@@ -217,14 +220,16 @@ static DWORD finish(struct transfer *t, struct slot *s) {
 }
 struct queue {
     HANDLE in, out;
-    struct slot slots[16];
+    struct slot *slots;
     ULONG block;
-    unsigned depth, next;
+    unsigned depth, next, pending;
 };
 static DWORD enqueue(struct transfer *t, struct queue *q, LONGLONG start, LONGLONG end) {
     DWORD err;
     for (LONGLONG at = start; at < end;) {
         struct slot *s = &q->slots[q->next];
+        if (s->pending)
+            --q->pending;
         if ((err = finish(t, s)))
             return err;
         if (cancelled(t))
@@ -239,12 +244,29 @@ static DWORD enqueue(struct transfer *t, struct queue *q, LONGLONG start, LONGLO
         s->logical = s->length;
         NTSTATUS status = t->a->NtCopyFileChunk(q->in, q->out, s->event, &s->io, s->length, &s->at,
                                                 &s->at, NULL, NULL, 0);
-        if (status < 0)
-            return t->a->RtlNtStatusToDosError(status);
+        if (status < 0) {
+            err = t->a->RtlNtStatusToDosError(status);
+            if (!t->p->requested || q->depth <= 4 ||
+                (err != ERROR_NOT_ENOUGH_MEMORY && err != ERROR_OUTOFMEMORY &&
+                 err != ERROR_NO_SYSTEM_RESOURCES && err != ERROR_NOT_ENOUGH_QUOTA))
+                return err;
+            // The failed submission owns no bytes. Reap the other offsets
+            // before shrinking the ring and retry this exact offset.
+            s->length = 0;
+            for (unsigned j = 0; j < q->depth; ++j)
+                if ((err = finish(t, &q->slots[j])))
+                    return err;
+            q->depth /= 2;
+            q->pending = q->next = 0;
+            continue;
+        }
         s->pending = status == 0x103;
         at += s->length;
-        if (s->pending)
+        if (s->pending) {
+            if (++q->pending > t->p->peak)
+                t->p->peak = q->pending;
             q->next = (q->next + 1) % q->depth;
+        }
     }
     return 0;
 }
@@ -285,6 +307,81 @@ struct range_page {
 };
 static DWORD sparse_data(struct transfer *t, LONGLONG size, const struct range_page *page,
                          struct queue *q);
+static BOOL local_device(struct transfer *t, HANDLE h);
+static unsigned stream_depth(struct transfer *t, LONGLONG size) {
+    MEMORYSTATUSEX memory;
+    memory.dwLength = sizeof(memory);
+    if (!local_device(t, t->in) || !t->a->GlobalMemoryStatusEx(&memory))
+        return 4;
+    // Limit this job to a sixteenth of available physical memory and an
+    // eighth of the file. The byte budget represents outstanding I/O.
+    ULONGLONG budget = memory.ullAvailPhys / 16;
+    if (budget > (ULONGLONG)size / 8)
+        budget = (ULONGLONG)size / 8;
+    unsigned depth = 4;
+    while (depth < 64 && depth * 2 <= t->p->requested &&
+           (ULONGLONG)(depth * 2) * (16u << 20) <= budget)
+        depth *= 2;
+    return depth;
+}
+// Only compare equal spans, and measure through completion. All the bytes
+// used for probing belong to the copy. Changing the ring size at a drained
+// boundary preserves offset accounting and cancellation.
+static DWORD timed_span(struct transfer *t, struct queue *q, LONGLONG at, LONGLONG length,
+                        LONGLONG *ticks) {
+    LARGE_INTEGER start, end;
+    q->next = q->pending = 0;
+    t->a->QueryPerformanceCounter(&start);
+    DWORD err = enqueue(t, q, at, at + length);
+    for (unsigned j = 0; !err && j < q->depth; ++j)
+        err = finish(t, &q->slots[j]);
+    t->a->QueryPerformanceCounter(&end);
+    *ticks = end.QuadPart - start.QuadPart;
+    return err;
+}
+static DWORD tune_stream(struct transfer *t, struct queue *q, LONGLONG size) {
+    const unsigned limit = q->depth;
+    const LONGLONG span = (LONGLONG)limit * q->block;
+    unsigned best = 4;
+    LONGLONG best_ticks = 0, at = 0;
+    for (unsigned trial = 4;;) {
+        q->depth = trial;
+        LONGLONG ticks;
+        DWORD err = timed_span(t, q, at, span, &ticks);
+        if (err)
+            return err;
+        at += span;
+        if (q->depth < trial) {
+            // A resource failure already forced the ring to contract.
+            best = q->depth < best ? q->depth : best;
+            break;
+        }
+        if (!best_ticks || ticks < best_ticks - best_ticks / 20) {
+            best_ticks = ticks;
+            best = trial;
+        } else if (ticks > best_ticks + best_ticks / 20) {
+            break;
+        }
+        if (trial == limit || size - at < 2 * span)
+            break;
+        unsigned next = trial == 4 ? 16 : trial * 2;
+        trial = next < limit ? next : limit;
+    }
+    q->depth = best;
+    while (q->depth > 4 && size - at >= 2 * span) {
+        LONGLONG ticks;
+        DWORD err = timed_span(t, q, at, span, &ticks);
+        if (err)
+            return err;
+        at += span;
+        if (ticks > best_ticks + best_ticks / 3)
+            q->depth = q->depth > 8 ? q->depth / 2 : 4;
+    }
+    q->next = q->pending = 0;
+    DWORD err = enqueue(t, q, at, size);
+    t->p->settled = q->depth;
+    return err;
+}
 static DWORD pipeline(struct transfer *t, LONGLONG size, const struct range_page *page, BOOL direct) {
     const struct api *a = t->a;
     HANDLE in, out;
@@ -294,15 +391,19 @@ static DWORD pipeline(struct transfer *t, LONGLONG size, const struct range_page
         a->CloseHandle(in);
         return ERROR_NOT_SUPPORTED;
     }
-    const unsigned depth = direct || size >= (128LL << 20) ? 4 : 16;
+    unsigned depth = direct || size >= (128LL << 20) ? 4 : 16;
+    if (t->p->requested && !direct && !page && size >= (1LL << 30))
+        depth = stream_depth(t, size);
     const ULONG block = direct ? (4u << 20) : (size < (128LL << 20) ? (1u << 20) : (16u << 20));
-    struct queue q;
-    q.in = in;
-    q.out = out;
-    q.depth = depth;
-    q.block = block;
-    q.next = 0;
-    struct slot *slots = q.slots;
+    struct slot local[16], *slots = local;
+    if (depth > 16) {
+        slots = a->VirtualAlloc(NULL, depth * sizeof(*slots), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!slots) {
+            slots = local;
+            depth = 16;
+        }
+    }
+    struct queue q = {in, out, slots, block, depth, 0, 0};
     for (unsigned j = 0; j < depth; ++j) {
         slots[j].event = NULL;
         slots[j].pending = FALSE;
@@ -310,7 +411,11 @@ static DWORD pipeline(struct transfer *t, LONGLONG size, const struct range_page
     }
     DWORD err = 0;
     LONGLONG bulk = direct ? size & ~65535LL : size;
-    err = page ? sparse_data(t, size, page, &q) : enqueue(t, &q, 0, bulk);
+    if (t->p->adaptive && t->p->requested && !page && !direct &&
+        size >= (1LL << 30) && depth > 4)
+        err = tune_stream(t, &q, bulk);
+    else
+        err = page ? sparse_data(t, size, page, &q) : enqueue(t, &q, 0, bulk);
     if (err)
         goto drain;
     for (unsigned j = 0; j < depth; ++j)
@@ -332,6 +437,8 @@ drain:
         if (slots[j].event)
             a->CloseHandle(slots[j].event);
     }
+    if (slots != local)
+        a->VirtualFree(slots, 0, MEM_RELEASE);
     a->CloseHandle(out);
     a->CloseHandle(in);
     return err;

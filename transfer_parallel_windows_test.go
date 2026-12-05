@@ -403,6 +403,41 @@ func TestSeekPenaltyConstrainsSelfCopy(t *testing.T) {
 	}
 }
 
+func TestOnlyOneLargeStreamUsesWideQueue(t *testing.T) {
+	b := newTransferBatch(t.TempDir(), "parallel")
+	b.storage = func() seekProfile { return seekFast }
+	if b.takeStreamWindow(10<<30) != nil {
+		t.Fatal("legacy/default job expanded its queue")
+	}
+	for _, tc := range []struct {
+		mode     string
+		requests uint32
+		adaptive bool
+	}{{"256", 16, false}, {"512", 32, false}, {"1024", 64, false}, {"adaptive", 64, true}} {
+		b.windowMode = tc.mode
+		w := b.takeStreamWindow(10 << 30)
+		if w == nil || w.Limit != tc.requests || w.Adaptive != tc.adaptive {
+			t.Fatal(tc, w)
+		}
+		b.wideStream.Store(false)
+	}
+	b.windowMode = "1024"
+	if b.takeStreamWindow(1<<29) != nil {
+		t.Fatal("small stream took the large window")
+	}
+	if first := b.takeStreamWindow(10 << 30); first == nil || first.Limit < 16 {
+		t.Fatal(first)
+	}
+	if b.takeStreamWindow(10<<30) != nil {
+		t.Fatal("two files acquired the expanded window")
+	}
+	b.wideStream.Store(false)
+	b.storage = func() seekProfile { return seekRotational }
+	if b.takeStreamWindow(10<<30) != nil {
+		t.Fatal("rotating volume acquired the expanded window")
+	}
+}
+
 func TestSingleCopyFile2SubmitsOnce(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "one.bin")
 	writeFile(t, src, "one system copy")

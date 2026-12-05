@@ -45,18 +45,29 @@ var imports = sync.OnceValues(func() ([]uintptr, error) {
 })
 
 type counters struct {
-	cancel atomic.Uint32
-	method uint32
-	done   atomic.Int64
-	retain uint32
-	batch  uint32
-	owned  windows.Handle
+	cancel                             atomic.Uint32
+	method                             uint32
+	done                               atomic.Int64
+	retain                             uint32
+	batch                              uint32
+	owned                              windows.Handle
+	requested, peak, adaptive, settled uint32
+}
+
+// StreamWindow reports submitted requests still awaiting collection. The
+// kernel and the device may have completed some of them already.
+type StreamWindow struct {
+	Limit, Peak, Settled uint32
+	Adaptive             bool
 }
 
 // Copy creates a staging object. When retained is supplied it returns the opened
 // destination handle even after an error. The caller owns disposal and publication.
 // Batch copies share the system write cache across independent streams.
-func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int64, advance func(int64), retained *windows.Handle) (uint32, error) {
+func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int64, advance func(int64), retained *windows.Handle, window *StreamWindow) (uint32, error) {
+	if window != nil {
+		window.Peak, window.Settled = 0, 0
+	}
 	if retained != nil {
 		*retained = 0
 	}
@@ -68,6 +79,12 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 		return 0, err
 	}
 	var state counters
+	if window != nil {
+		state.requested = window.Limit
+		if window.Adaptive {
+			state.adaptive = 1
+		}
+	}
 	if batch {
 		state.batch = 1
 	}
@@ -109,6 +126,9 @@ func Copy(ctx context.Context, from, to *uint16, directory, batch bool, size int
 		<-joined
 	}
 	poll()
+	if window != nil {
+		window.Peak, window.Settled = state.peak, state.settled
+	}
 	if retained != nil {
 		*retained = state.owned
 	}

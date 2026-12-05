@@ -140,7 +140,12 @@ func TestMixedTransferOrderPreservesConflicts(t *testing.T) {
 	}
 	items = append(items, items[0])
 	groups := [][]int{{0, 4}, {2}, {1}, {3}}
-	prioritizeMixedRoots(t.Context(), items, groups, 1)
+	if prioritizeMixedRoots(t.Context(), items, groups, 1) != mixedRoots {
+		t.Fatal("large inputs classified as tiny")
+	}
+	if prioritizeMixedRoots(t.Context(), items, [][]int{{1}, {3}}, 1) != tinyRoots {
+		t.Fatal("small inputs did not qualify for wide dispatch")
+	}
 	if len(groups[0]) != 2 || groups[0][0] != 0 || groups[0][1] != 4 || groups[1][0] != 1 || groups[2][0] != 3 || groups[3][0] != 2 {
 		t.Fatal(groups)
 	}

@@ -135,6 +135,17 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					}
 				})
 			case "copy":
+				settingsCard(c, kit, "智能并行引擎", nil, func() {
+					settingsGroup(c, func() {
+						kit.SettingsLabel(c, "大文件在途窗口上限")
+						kit.SettingsChoices(c, "大文件在途窗口上限", p.WindowMode, []uikit.SelectOption{
+							{Value: "64", Label: "64 MiB"}, {Value: "256", Label: "256 MiB"},
+							{Value: "512", Label: "512 MiB"}, {Value: "1024", Label: "1 GiB"},
+							{Value: "adaptive", Label: "自动上探"},
+						}, false, false, func(value string) { p.WindowMode = value; a.save() })
+						ui.Text(c, "快速本地盘复制 1 GiB 及以上文件时可扩宽。默认 64 MiB，实际窗口受文件大小和可用内存限制。自动上探最高 1 GiB。").FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+					})
+				})
 				settingsCard(c, kit, "增强复制", nil, func() {
 					if kit.SettingsToggleField(c, &a.explorer, "资源管理器增强粘贴命令", "", "在文件夹空白处打开右键菜单。", false) {
 						if err := setExplorer(a.explorer); err != nil {

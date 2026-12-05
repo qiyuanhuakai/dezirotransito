@@ -83,6 +83,45 @@ func TestRobocopyCpuAndBatchLimits(t *testing.T) {
 		}
 	}
 }
+func TestRobocopyStartsBothSizesInFirstWave(t *testing.T) {
+	for _, largeFirst := range []bool{false, true} {
+		dst := t.TempDir()
+		var paths []string
+		var groups [][]int
+		for i, letter := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+			p := filepath.Join(t.TempDir(), letter)
+			writeFile(t, p, "small")
+			if (i == 7) != largeFirst {
+				if err := os.Truncate(p, largeTransferSize); err != nil {
+					t.Fatal(err)
+				}
+			}
+			paths = append(paths, p)
+			groups = append(groups, []int{i})
+		}
+		r := newRoboScheduler(8)
+		j := newTransferJob(paths, dst, "robocopy", "rename")
+		order := r.plan(t.Context(), j.Items, groups, dst, "rename")
+		if len(order) != 8 || order[0][0] != 0 || order[1][0] != 7 {
+			t.Fatal(order)
+		}
+	}
+}
+
+func TestRobocopyLargeStreamBudgetByStorage(t *testing.T) {
+	r := newRoboScheduler(24)
+	r.concurrentGroups = 1
+	for _, tt := range []struct {
+		profile seekProfile
+		want    int
+	}{{seekFast, 8}, {seekRotational, 4}, {seekRemote, 4}, {seekUnknown, 4}} {
+		r.storage = func() seekProfile { return tt.profile }
+		if got := r.threads(16, 1<<30); got != tt.want {
+			t.Fatalf("profile %v got %d, want %d", tt.profile, got, tt.want)
+		}
+	}
+}
+
 func TestRobocopyCanceledBeforePublish(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "file")
 	writeFile(t, source, "original")

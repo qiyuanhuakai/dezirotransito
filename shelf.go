@@ -40,6 +40,7 @@ type preferences struct {
 	HideAfterDrag   bool   `json:"hideAfterDrag"`
 	RemoveAfterDrag bool   `json:"removeAfterDrag"`
 	Engine          string `json:"engine"`
+	WindowMode      string `json:"largeFileWindow,omitempty"`
 	Conflict        string `json:"conflict"`
 }
 
@@ -74,7 +75,7 @@ type undoEntry struct {
 func defaultPreferences() preferences {
 	return preferences{
 		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleSeconds: defaultIdleSeconds, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
-		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "parallel", Conflict: "rename",
+		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "parallel", WindowMode: "64", Conflict: "rename",
 	}
 }
 
@@ -103,6 +104,9 @@ func loadShelf(path string) (shelfState, error) {
 	}
 	loaded.Preferences.IdleMinutes = 0
 	loaded.Preferences.IdleSeconds = loaded.Preferences.idleSeconds()
+	if windowRequests(loaded.Preferences.WindowMode) == 0 {
+		loaded.Preferences.WindowMode = "64"
+	}
 	if loaded.Preferences.Engine != "native" && loaded.Preferences.Engine != "robocopy" {
 		loaded.Preferences.Engine = "parallel"
 	}
