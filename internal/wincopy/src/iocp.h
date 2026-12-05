@@ -175,7 +175,7 @@ static DWORD rw_submit_span(struct rw_pipe *pipe, struct shape shape, LONGLONG s
         struct rw_slot *s = (struct rw_slot *)op;
         BOOL reading = s->phase == rw_reading;
         if (reading) --reads; else --writes;
-        if (!ok) { err = a->GetLastError(); break; }
+        if (!ok) { err = a->GetLastError(); if (!err) err = ERROR_GEN_FAILURE; break; }
         if (!bytes || bytes > s->length - s->pos) {
             err = reading ? ERROR_HANDLE_EOF : ERROR_WRITE_FAULT;
             break;
@@ -204,6 +204,10 @@ static DWORD rw_submit_span(struct rw_pipe *pipe, struct shape shape, LONGLONG s
         }
     }
 drain:
+    // A failed completion with a lost Win32 error must never publish a
+    // partially copied stream. A successful span has no unconsumed work.
+    if (!err && (cursor.pos != end || reads || ready || writes))
+        err = ERROR_INVALID_DATA;
     if (reads || writes) {
         a->CancelIoEx(pipe->in, NULL);
         a->CancelIoEx(pipe->out, NULL);

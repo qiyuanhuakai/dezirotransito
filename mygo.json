@@ -20,7 +20,8 @@
     "webview": false,
     "command": "dezirotransito",
     "formats": [
-      "deb"
+      "deb",
+      "rpm"
     ]
   },
   "updates": {

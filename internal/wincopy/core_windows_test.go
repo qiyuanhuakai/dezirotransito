@@ -414,7 +414,17 @@ func TestIndependentCompletionRecovery(t *testing.T) {
 			real := table[index]
 			writes, drained := 0, 0
 			table[index] = syscall.NewCallback(func(port uintptr, n *uint32, key, op *uintptr, wait uintptr) uintptr {
-				ok, _, _ := syscall.SyscallN(real, port, uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(op)), wait)
+				// A Go callback can change the thread's last-error value on its
+				// way back into C. Consume empty timeouts here so the shim only
+				// forwards completion packets. Cancellation is injected on a write.
+				var ok uintptr
+				for {
+					var last syscall.Errno
+					ok, _, last = syscall.SyscallN(real, port, uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(op)), wait)
+					if ok != 0 || *op != 0 || last != syscall.Errno(windows.WAIT_TIMEOUT) {
+						break
+					}
+				}
 				if *op == 0 {
 					return ok
 				}

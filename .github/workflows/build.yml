@@ -1,30 +1,38 @@
-name: Build and release
+name: Build
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      updates_key:
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build on ${{ matrix.runner || matrix.os }}
-    runs-on: ${{ matrix.runner || matrix.os }}
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - target: windows
+            runner: windows-latest
             platforms: windows/amd64,windows/arm64
-          - os: macos-latest
-            runner: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
-            platforms: darwin/universal
-          - os: ubuntu-latest
+          - target: linux
+            runner: ubuntu-24.04
             platforms: linux/amd64,linux/arm64
+          - target: darwin-amd64
+            runner: macos-15-intel
+            platforms: darwin/amd64
+          - target: darwin-arm64
+            runner: macos-latest
+            platforms: darwin/arm64
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -33,71 +41,26 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go install github.com/egoist/mygo/cmd/mygo@v0.10.0
-      - name: Build packages and sign release updates
+      - name: Build installers
         env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.updates_key }}
         run: mygo build -platform "${{ matrix.platforms }}"
-      - name: Archive Windows portable builds
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Build update for existing universal macOS installations
+        if: matrix.target == 'darwin-amd64' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.updates_key }}
+        run: mygo build -platform darwin/universal -skip-dmg
+      - name: Build Arch packages and AUR recipe
+        if: matrix.target == 'linux'
         run: |
-          $version = (Get-Content mygo.json -Raw | ConvertFrom-Json).version
-          foreach ($platform in Get-ChildItem dist -Directory) {
-            $files = @("$($platform.FullName)/dezirotransito.exe", "$($platform.FullName)/LICENSE", "$($platform.FullName)/THIRD-PARTY-LICENSES.txt")
-            Compress-Archive -LiteralPath $files -DestinationPath "$($platform.FullName)/dezirotransito-$version-$($platform.Name).zip"
-          }
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends makepkg fakeroot libarchive-tools zstd
+          bash .github/packaging/arch.sh
+      - name: Collect installers and signed updater data
+        shell: bash
+        run: python3 .github/packaging/collect.py "${{ matrix.target }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: packages-${{ matrix.os }}
+          name: packages-${{ matrix.target }}
           if-no-files-found: error
-          path: |
-            dist/*/*.zip
-            dist/*/*.tar.gz
-            dist/*/*.deb
-            dist/*/update-*.json
-            dist/*/*.dmg
-            dist/*/*-setup-*.exe
-
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: packages-*
-          merge-multiple: true
-          path: release
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          mkdir packages
-          find release -type f -exec cp --target-directory=packages -- {} +
-          cd packages
-          for target in windows-amd64 windows-arm64 linux-amd64 linux-arm64 darwin-universal; do
-            manifest="update-$target.json"
-            test -s "$manifest"
-            test "$(jq -r .version "$manifest")" = "${GITHUB_REF_NAME#v}"
-            archive=$(jq -r .url "$manifest")
-            test -s "${archive##*/}"
-          done
-          # GitHub replaces tildes in asset names. Match those names in the checksum file.
-          for archive in *~*.deb; do
-            if [[ -f "$archive" ]]; then
-              mv -- "$archive" "${archive//\~/.}"
-            fi
-          done
-          sha256sum * > SHA256SUMS.txt
-          awk -v heading="## ${GITHUB_REF_NAME#v}" '/^## / { selected = ($0 == heading) } selected { print }' "$GITHUB_WORKSPACE/CHANGELOG.md" > "$RUNNER_TEMP/release-notes.md"
-          test -s "$RUNNER_TEMP/release-notes.md"
-          version="${GITHUB_REF_NAME#v}"
-          case "${version%%+*}" in
-            *-*) release_flags=(--prerelease) ;;
-            *) release_flags=(--latest) ;;
-          esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag "${release_flags[@]}" --notes-file "$RUNNER_TEMP/release-notes.md" --title "dezirotransito $GITHUB_REF_NAME" ./*
+          path: packages/*
