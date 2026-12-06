@@ -78,7 +78,7 @@ func (a *application) draw(c *ui.Context) {
 				condensed = true
 			}
 			mini = !fits || h < minShelfListHeight
-			if !mini && a.window != nil {
+			if !mini {
 				a.expandedShelf = mygo.Rectangle{Width: int(w), Height: int(h)}
 			}
 		}
@@ -163,9 +163,15 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, con
 		if a.view != "" {
 			kit.IconButton(c, "back", tr("返回文件架"), false, false).OnClick(a.closeDetail)
 		}
-		ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(headerBrandGap).DragWindow().Children(func() {
+		brand := ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(headerBrandGap).DragWindow()
+		brand.WindowDoubleClicked()
+		brand.Children(func() {
 			if a.icon != nil {
-				a.drawHeaderIcon(c, compact)
+				if a.view == "" {
+					a.shelfModeIcon(c, compact, false)
+				} else {
+					a.drawHeaderIcon(c, compact)
+				}
 			}
 			if title != "" {
 				ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(headerTitleSize).FontWeight(650).PassThrough()
@@ -195,6 +201,34 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, con
 			headerButton(c, "settings", tr("设置"), false, condensed, compact).OnClick(a.openSettings)
 		}
 		headerButton(c, "hide", tr("收起文件架"), false, condensed, compact).OnClick(a.hide)
+	})
+}
+
+func (a *application) shelfModeIcon(c *ui.Context, compact float32, mini bool) {
+	size := headerIconSize - 5*compact
+	tooltip := tr("双击切换为迷你文件架")
+	if mini {
+		size = 21
+		tooltip = tr("双击展开文件架")
+	}
+	logo := ui.Box(c.Key("shelf-mode-icon")).Size(size, 24).Shrink(0).Center().Radius(5).
+		Label(tr("应用图标")).Tooltip(tooltip).DragWindow()
+	if logo.Hovered() {
+		logo.Background(c.Theme().SurfaceHover)
+	}
+	if logo.WindowDoubleClicked() {
+		if mini {
+			a.expandShelf()
+		} else {
+			a.shrinkShelf()
+		}
+	}
+	logo.Children(func() {
+		if a.icon != nil {
+			a.drawHeaderIcon(c, compact)
+		} else {
+			ui.Icon(c, headerGlyphs["list"]).Size(15, 15).PassThrough()
+		}
 	})
 }
 
@@ -281,8 +315,8 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, condensed bool) 
 		}
 		actions := kit.IconButton(c, "more", tr("文件架操作"), false, false)
 		actions.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tr("迷你文件架")).Chosen() && a.window != nil {
-				a.window.SetSize(miniWidth, miniHeight)
+			if m.Item(tr("迷你文件架")).Chosen() {
+				a.shrinkShelf()
 			}
 			m.Separator()
 			a.shelfActionsMenu(m)

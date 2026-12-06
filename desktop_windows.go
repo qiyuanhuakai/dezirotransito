@@ -68,6 +68,13 @@ func setExplorer(enabled bool) error {
 	if err := key.SetStringValue("", tr("通过 dezirotransito 增强粘贴")); err != nil {
 		return err
 	}
+	exe, err := executablePath()
+	if err != nil {
+		return err
+	}
+	if err := key.SetStringValue("Icon", explorerIcon(exe)); err != nil {
+		return err
+	}
 	command, _, err := registry.CreateKey(registry.CURRENT_USER, explorerKey+`\command`, registry.SET_VALUE)
 	if err != nil {
 		return err

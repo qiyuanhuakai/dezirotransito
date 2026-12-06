@@ -21,6 +21,9 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 	if !ok || v.HasText("添加文件") || v.HasText("拖出全部") || v.HasText("标签管理") {
 		t.Fatal(v.Texts())
 	}
+	if count.Y < stack.Y || count.Y+count.H >= stack.Y+stack.H {
+		t.Fatalf("file count is outside the stack: count %+v, stack %+v", count, stack)
+	}
 	x, y := stack.X+stack.W/2, stack.Y+stack.H/2
 	v.Press(x, y)
 	v.Move(x+12, y)
@@ -74,5 +77,45 @@ func TestOrbCanShowSmallDockWithoutRingsAndDescribeFiles(t *testing.T) {
 	v.Move(x, y)
 	if v.HasText("文件详情") {
 		t.Fatal("file details persisted outside the file sector")
+	}
+}
+
+func TestOrbFileDetailsStayInsideHub(t *testing.T) {
+	for _, geometry := range []orbGeometry{"left", "right", "top", "bottom"} {
+		t.Run(string(geometry), func(t *testing.T) {
+			width, height := geometry.size()
+			v := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Fill().Children(func() {
+					geometry.fileDetails(c, "a-long-file-name.pdf", fileMetadata{})
+				})
+			}, width, height)
+			details, ok := v.Find("文件详情")
+			if !ok {
+				t.Fatal(v.Texts())
+			}
+			for _, x := range []float32{details.X, details.X + details.W} {
+				for _, y := range []float32{details.Y, details.Y + details.H} {
+					if distance, _ := geometry.offset(ui.Point{X: x, Y: y}); distance >= orbHub {
+						t.Fatalf("detail card overlaps inner ring: %+v", details)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMiniShelfCountScalesWithTheWindow(t *testing.T) {
+	a := testApp(t)
+	a.add([]string{filepath.Join(t.TempDir(), "notes.pdf"), filepath.Join(t.TempDir(), "picture.png")})
+	v := ui.NewTester(a.draw, miniWidth, miniHeight)
+	small, ok := v.Find("2")
+	if !ok {
+		t.Fatal(v.Texts())
+	}
+	v.SetSize(190, 135)
+	v.Advance(time.Second)
+	large, ok := v.Find("2")
+	if !ok || large.H <= small.H || large.W <= small.W {
+		t.Fatalf("mini count did not scale from %+v to %+v", small, large)
 	}
 }

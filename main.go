@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.7"
+var version = "0.3.8"
 
 const (
 	appName                 = "dezirotransito"
@@ -144,6 +144,7 @@ func executablePath() (string, error) {
 }
 
 func main() {
+	os.Args = desktopLaunchArgs(os.Args)
 	if len(os.Args) == 3 && os.Args[1] == "--render-preview-pdf" {
 		if err := writePDFPreview(os.Args[2], os.Stdout); err != nil {
 			log.Fatal(err)
@@ -243,7 +244,7 @@ func (a *application) createShelfWindow() {
 	}
 	a.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: appName, Width: w, Height: h, Hidden: true,
-		Frameless: true, Transparent: true, MinWidth: miniWidth, MinHeight: miniHeight, AlwaysOnTop: true, SkipTaskbar: true,
+		Frameless: true, Transparent: true, DisableMaximize: true, MinWidth: miniWidth, MinHeight: miniHeight, AlwaysOnTop: true, SkipTaskbar: a.tray != nil,
 		CornerRadius: 17, BackgroundColor: "#00000000",
 		Panel:   keyboardPanel(),
 		Content: ui.View(a.draw),
@@ -332,6 +333,9 @@ func (a *application) start(args []string) {
 	setLanguage(mygo.App.Locale())
 	a.languageChoice = mygo.App.ChosenLocale()
 	a.setMacAppMenu()
+	if err := a.registerDesktopActions(); err != nil {
+		log.Printf("desktop integration: %v", err)
+	}
 	a.trayMenu = a.newTrayMenu()
 	mygo.App.OnLocaleChanged(func(language string) {
 		setLanguage(language)
@@ -346,15 +350,7 @@ func (a *application) start(args []string) {
 			a.edge.Invalidate()
 		}
 	})
-	var err error
-	a.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: iconPNG, ToolTip: appName, Menu: a.trayMenu})
-	if err == nil {
-		if runtime.GOOS == "darwin" {
-			a.tray.SetMenu(nil)
-			a.tray.OnRightClick(func() { a.trayMenu.Popup(nil) })
-		}
-		a.tray.OnClick(a.toggleShelf)
-	} else {
+	if err := a.syncTray(); err != nil {
 		a.status = tr("当前桌面未显示托盘入口")
 	}
 	a.bindShortcut(a.state.Preferences.Shortcut)
@@ -370,6 +366,36 @@ func (a *application) start(args []string) {
 	if !a.shelfVisible() {
 		a.scheduleIdle()
 	}
+}
+
+func (a *application) syncTray() error {
+	if a.state.Preferences.HideTray {
+		if a.tray != nil {
+			a.tray.Destroy()
+			a.tray = nil
+		}
+	} else if a.tray == nil {
+		if a.trayMenu == nil {
+			a.trayMenu = a.newTrayMenu()
+		}
+		menu := a.trayMenu
+		if runtime.GOOS == "darwin" {
+			menu = nil
+		}
+		tray, err := mygo.NewTray(mygo.TrayOptions{Icon: iconPNG, ToolTip: appName, Menu: menu})
+		if err != nil {
+			return err
+		}
+		if runtime.GOOS == "darwin" {
+			tray.OnRightClick(func() { a.trayMenu.Popup(nil) })
+		}
+		tray.OnClick(a.toggleShelf)
+		a.tray = tray
+	}
+	if a.window != nil {
+		a.window.SetSkipTaskbar(a.tray != nil)
+	}
+	return nil
 }
 
 func showShelfAtLaunch(p preferences, openedAtLogin, hasTray, canReopen bool) bool {
@@ -400,9 +426,20 @@ func (a *application) handleArgs(args []string, cwd string) {
 		a.show("")
 		return
 	}
+	if paths := argumentPaths(args, cwd); len(paths) > 0 {
+		a.add(paths)
+		a.show("")
+	}
+}
+
+func argumentPaths(args []string, cwd string) []string {
+	collect := len(args) > 0 && args[0] == "--collect"
+	if collect {
+		args = args[1:]
+	}
 	var paths []string
 	for _, path := range args {
-		if strings.HasPrefix(path, "-") {
+		if path == "" || !collect && strings.HasPrefix(path, "-") {
 			continue
 		}
 		if !filepath.IsAbs(path) {
@@ -410,9 +447,7 @@ func (a *application) handleArgs(args []string, cwd string) {
 		}
 		paths = append(paths, path)
 	}
-	if len(paths) > 0 {
-		a.add(paths)
-	}
+	return paths
 }
 
 func (a *application) bindShortcut(next string) bool {
@@ -689,7 +724,7 @@ func (a *application) placeEdge() {
 		}
 		opts := mygo.WindowOptions{
 			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
-			Frameless: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true,
+			Frameless: true, DisableResize: true, DisableMaximize: true, AlwaysOnTop: true, SkipTaskbar: true,
 			Transparent: true, BackgroundColor: "#00000000", Panel: runtime.GOOS == "darwin",
 			Content: ui.View(func(c *ui.Context) { a.drawEdge(c, kind) }),
 		}
@@ -778,7 +813,8 @@ func (a *application) togglePin() {
 }
 
 func (a *application) hide() {
-	if a.window != nil && a.tray == nil && a.shortcut == "" && (!a.canEdge || a.state.Preferences.Edge == "off") {
+	if a.window != nil && a.tray == nil && a.shortcut == "" && a.edge == nil &&
+		!(a.canShake && a.state.Preferences.Shake) && runtime.GOOS != "darwin" {
 		a.note(tr("请先启用快捷键或边缘入口"))
 		return
 	}

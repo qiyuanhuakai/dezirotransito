@@ -28,6 +28,7 @@ type orbCollection struct {
 
 type orbGesture struct {
 	pressed, exporting bool
+	moved, toggle      bool
 	ring, index        int
 	start, last        ui.Point
 	picked             [orbOuterLimit]bool
@@ -140,6 +141,7 @@ func (g *orbGesture) move(geometry orbGeometry, p ui.Point, outer int) {
 	if !g.pressed || g.exporting || g.ring != 2 {
 		return
 	}
+	g.moved = g.moved || math.Hypot(float64(p.X-g.start.X), float64(p.Y-g.start.Y)) >= 4
 	r, _ := geometry.offset(p)
 	previousRadius, _ := geometry.offset(g.last)
 	g.pickAlong(geometry, p, outer)
@@ -278,9 +280,11 @@ func (a *application) drawOrb(c *ui.Context) {
 				g.fromShelf = inner[a.orbGroup].batch
 			}
 			if ring == 2 {
-				if picked[index] {
+				multi := ev.Mods&(ui.Ctrl|ui.Cmd) != 0
+				if multi || picked[index] {
 					g.picked = picked
 				}
+				g.toggle = multi && picked[index]
 				g.picked[index] = true
 			}
 		case ui.InputPointerMove:
@@ -299,6 +303,8 @@ func (a *application) drawOrb(c *ui.Context) {
 			} else if g.ring == 1 && ring == 1 {
 				a.orbGroup, a.orbFilePage = index, 0
 				g.picked = [orbOuterLimit]bool{}
+			} else if g.ring == 2 && ring == 2 && index == g.index && !g.moved && g.toggle {
+				g.picked[index] = false
 			}
 			g.pressed, g.exporting = false, false
 		case ui.InputScroll:
@@ -352,19 +358,21 @@ func (a *application) drawOrb(c *ui.Context) {
 		}
 	})
 	box.Children(func() {
-		// The hub shares its straight edge with the screen border.
-		hubX, hubY := geometry.project(31, 0)
-		ui.Column(c).Absolute().Left(hubX-29).Top(hubY-27).Size(58, 54).
-			Center().Gap(3).PassThrough().Children(func() {
-			if a.icon != nil {
-				ui.Image(c, a.icon).Size(24, 24).PassThrough()
-			}
-			pages, filePages := max(1, (len(groups)+orbInnerLimit-1)/orbInnerLimit), max(1, (len(files)+orbOuterLimit-1)/orbOuterLimit)
-			if pages > 1 || filePages > 1 {
-				ui.Text(c, fmt.Sprintf("%d/%d · %d/%d", a.orbGroupPage+1, pages, a.orbFilePage+1, filePages)).
-					FontSize(10).TextColor(palette.TextMuted).PassThrough()
-			}
-		})
+		showDetails := hoverRing == 2 && !g.pressed && !a.dragging && !incoming
+		if !showDetails {
+			hubX, hubY := geometry.project(31, 0)
+			ui.Column(c).Absolute().Left(hubX-29).Top(hubY-27).Size(58, 54).
+				Center().Gap(3).PassThrough().Children(func() {
+				if a.icon != nil {
+					ui.Image(c, a.icon).Size(24, 24).PassThrough()
+				}
+				pages, filePages := max(1, (len(groups)+orbInnerLimit-1)/orbInnerLimit), max(1, (len(files)+orbOuterLimit-1)/orbOuterLimit)
+				if pages > 1 || filePages > 1 {
+					ui.Text(c, fmt.Sprintf("%d/%d · %d/%d", a.orbGroupPage+1, pages, a.orbFilePage+1, filePages)).
+						FontSize(10).TextColor(palette.TextMuted).PassThrough()
+				}
+			})
+		}
 		for i, group := range inner {
 			geometry.label(c, group.name, (orbHub+orbDivider)/2, i, len(inner), false)
 		}
@@ -376,7 +384,7 @@ func (a *application) drawOrb(c *ui.Context) {
 				hoveredFile = meta
 			}
 		}
-		if hoverRing == 2 && !g.pressed && !a.dragging && !incoming {
+		if showDetails {
 			geometry.fileDetails(c, outer[hoverIndex], hoveredFile)
 		}
 	})
@@ -418,12 +426,18 @@ func (geometry orbGeometry) fileDetails(c *ui.Context, path string, meta fileMet
 	case !meta.checked.IsZero():
 		kind += " · " + byteLabel(float64(meta.bytes))
 	}
-	x, y := geometry.project(89, 0)
-	ui.Column(c).Absolute().Left(x-67).Top(y-28).Width(134).Height(56).Padding(5, 8).
-		Justify(ui.Center).Gap(2).Radius(8).Border(1, c.Theme().Border).
-		Background(c.Theme().Surface.Alpha(1)).Label(tr("文件详情")).Description(path).PassThrough().Children(func() {
-		ui.Text(c, filepath.Base(path)).MaxLines(2).Ellipsis("…").FontSize(11).FontWeight(650).PassThrough()
-		ui.Text(c, kind).SingleLine().Ellipsis("…").FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
+	// Keep all four corners inside the hub so the inner ring stays visible.
+	width, height, depth := float32(60), float32(52), float32(32)
+	if geometry == "top" || geometry == "bottom" {
+		width, height, depth = 96, 42, 23
+	}
+	x, y := geometry.project(depth, 0)
+	ui.Column(c).Absolute().Left(x-width/2).Top(y-height/2).Size(width, height).Padding(3, 2).
+		Justify(ui.Center).Gap(2).Label(tr("文件详情")).Description(path).PassThrough().Children(func() {
+		ui.Text(c, filepath.Base(path)).FillWidth().MaxLines(2).Ellipsis("…").TextAlign(ui.Center).
+			FontSize(11).FontWeight(650).PassThrough()
+		ui.Text(c, kind).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
+			FontSize(9).TextColor(c.Theme().TextMuted).PassThrough()
 	})
 }
 

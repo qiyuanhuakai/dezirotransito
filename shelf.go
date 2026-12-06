@@ -12,6 +12,7 @@ import (
 )
 
 type preferences struct {
+	HideTray                bool                  `json:"hideTray,omitempty"`
 	DisableOrbRing          bool                  `json:"disableOrbRing,omitempty"`
 	MiniIconLimit           int                   `json:"miniIconLimit,omitempty"`
 	ShelfBindings           map[string]shelfChord `json:"shelfBindings,omitempty"`

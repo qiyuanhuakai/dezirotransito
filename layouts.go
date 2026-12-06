@@ -239,21 +239,11 @@ func (a *application) drawMini(c *ui.Context, compact, transition float32) {
 		area.Border(1, c.Theme().Accent)
 	}
 	area.Children(func() {
-		ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Gap(2).DragWindow().Children(func() {
-			logo := ui.ButtonBase(c).Size(21, 24).Shrink(0).Center().Radius(5).
-				Label(tr("应用图标")).Tooltip(tr("单击展开文件架")).Cursor(ui.CursorPointer).
-				FocusRing(true).OnClick(a.expandShelf)
-			if logo.Hovered() {
-				logo.Background(c.Theme().SurfaceHover)
-			}
-			logo.Children(func() {
-				if a.icon != nil {
-					a.drawHeaderIcon(c, compact)
-				} else {
-					ui.Icon(c, headerGlyphs["list"]).Size(15, 15).PassThrough()
-				}
-			})
-			ui.Box(c).Grow(1).MinWidth(0).FillHeight().DragWindow()
+		title := ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Gap(2).DragWindow()
+		title.WindowDoubleClicked()
+		title.Children(func() {
+			a.shelfModeIcon(c, compact, true)
+			ui.Box(c).Grow(1).MinWidth(0).FillHeight().PassThrough()
 			headerButton(c, "pin", tr("保持展开"), a.state.Preferences.Pinned, true, compact).OnClick(a.togglePin)
 			headerButton(c, "settings", tr("设置"), false, true, compact).OnClick(a.openSettings)
 			headerButton(c, "hide", tr("收起文件架"), false, true, compact).OnClick(a.hide)
@@ -277,23 +267,28 @@ func (a *application) drawMiniStack(c *ui.Context, transition float32) {
 	width, height := c.Size()
 	entries := a.state.Entries
 	limit := min(len(entries), a.state.Preferences.miniIconLimit())
+	scale := min((width-20)/84, (height-37)/50)
+	chip := 22 * scale
+	stackWidth := (30 + 8*float32(max(0, limit-1))) * scale
 	nudge := 1 - transition
-	ui.Box(c).Size(84, 44).AlignSelf(ui.Center).PassThrough().
-		Translate((39-width/2)*nudge, -7+(30-height/2)*nudge).Children(func() {
-		const chip = 23
-		for i, entry := range entries[:limit] {
-			meta := a.metadataFor(entry.Path)
-			glyph, ink := fileTypeGlyph(c, entry.Path, meta)
-			offset := float32(i) - float32(limit-1)/2
-			ui.Box(c.Key(entry.Path)).Absolute().Left(31+offset*8).Top(22).Size(chip, chip).Center().
-				Rotate(offset*7).Radius(5).Border(1, c.Theme().Border).
-				Background(c.Theme().Surface).PassThrough().Children(func() {
-				ui.Icon(c, glyph).Size(14, 14).TextColor(ink).PassThrough()
-			})
+	ui.Column(c).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(3*scale).PassThrough().
+		Translate((39-width/2)*nudge, 0).Children(func() {
+		ui.Text(c, fmt.Sprint(len(entries))).TextAlign(ui.Center).FontSize(16 * scale).
+			FontWeight(compactCountWeight).FixedLineHeight(19 * scale).PassThrough()
+		if limit == 0 {
+			return
 		}
-		ui.Row(c).Absolute().Top(7).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-			ui.Text(c, fmt.Sprint(len(entries))).TextAlign(ui.Center).FontSize(16).FontWeight(compactCountWeight).
-				PaddingX(5).Radius(6).Background(c.Theme().Surface).PassThrough()
+		ui.Box(c).Size(stackWidth, 28*scale).PassThrough().Children(func() {
+			for i, entry := range entries[:limit] {
+				meta := a.metadataFor(entry.Path)
+				glyph, ink := fileTypeGlyph(c, entry.Path, meta)
+				offset := float32(i) - float32(limit-1)/2
+				ui.Box(c.Key(entry.Path)).Absolute().Left((stackWidth-chip)/2+offset*8*scale).Top(3*scale).
+					Size(chip, chip).Center().Rotate(offset*4).Radius(5*scale).Border(1, c.Theme().Border).
+					Background(c.Theme().Surface).PassThrough().Children(func() {
+					ui.Icon(c, glyph).Size(14*scale, 14*scale).TextColor(ink).PassThrough()
+				})
+			}
 		})
 	})
 }
@@ -408,6 +403,12 @@ func (a *application) afterOrb(delay time.Duration, run func()) {
 			}
 		})
 	})
+}
+
+func (a *application) shrinkShelf() {
+	if a.window != nil {
+		a.window.SetSize(miniWidth, miniHeight)
+	}
 }
 
 func (a *application) expandShelf() {

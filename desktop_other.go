@@ -11,3 +11,7 @@ func openPointer() (func() (image.Point, bool), func(), string) {
 func edgeAvailable() bool { return false }
 
 func keyboardPanel() bool { return false }
+
+func desktopLaunchArgs(args []string) []string { return args }
+
+func (a *application) registerDesktopActions() error { return nil }

@@ -140,6 +140,12 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					if kit.SettingsToggleField(c, &p.SilentStart, tr("静默启动"), "", tr("启动时先收起文件架，可从托盘、浮球或快捷键唤出。"), false) {
 						a.save()
 					}
+					if kit.SettingsToggleField(c, &p.HideTray, tr("隐藏托盘图标"), "", "", false) {
+						if err := a.syncTray(); err != nil {
+							a.note(tr("当前桌面未显示托盘入口"))
+						}
+						a.save()
+					}
 					if kit.SettingsToggleField(c, &a.login, tr("登录时启动"), "", "", false) {
 						if err := mygo.App.SetOpenAtLogin(a.login); err != nil {
 							a.login = mygo.App.OpenAtLogin()
@@ -411,6 +417,11 @@ func (a *application) restoreSettings() {
 	a.syncClipboard()
 
 	var issues []string
+	if a.started {
+		if err := a.syncTray(); err != nil {
+			issues = append(issues, tr("当前桌面未显示托盘入口"))
+		}
+	}
 	if a.login {
 		if err := mygo.App.SetOpenAtLogin(false); err != nil {
 			a.login = mygo.App.OpenAtLogin()

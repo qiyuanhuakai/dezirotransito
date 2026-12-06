@@ -1,7 +1,7 @@
 {
   "name": "dezirotransito",
   "identifier": "io.github.qiyuanhuakai.dezirotransito",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "publisher": "qiyuanhuakai",
   "copyright": "Copyright © 2026 qiyuanhuakai",
   "license": "GPL-3.0-or-later",
@@ -11,6 +11,22 @@
     "LICENSE",
     "THIRD-PARTY-LICENSES.txt"
   ],
+  "windows": {
+    "installerInclude": ".github/packaging/windows.nsh"
+  },
+  "macos": {
+    "infoPlist": {
+      "NSServices": [
+        {
+          "NSMenuItem": { "default": "Send to dezirotransito" },
+          "NSMessage": "collectFiles",
+          "NSPortName": "dezirotransito",
+          "NSSendFileTypes": ["public.item"],
+          "NSRequiredContext": { "NSApplicationIdentifier": "com.apple.finder" }
+        }
+      ]
+    }
+  },
   "linux": {
     "categories": [
       "Utility",

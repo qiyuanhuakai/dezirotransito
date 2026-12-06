@@ -68,6 +68,43 @@ func TestOrbSweepAndNativeDrag(t *testing.T) {
 	v.Key(0, ui.KeyEscape)
 }
 
+func TestOrbCtrlSelectKeepsNonAdjacentFilesForDrag(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "one"), filepath.Join(dir, "two"), filepath.Join(dir, "three")}
+	a.state.add(paths)
+	geometry := orbGeometry(a.state.Preferences.Edge)
+	width, height := geometry.size()
+	v := ui.NewTester(a.drawOrb, width, height)
+	t.Cleanup(func() {
+		if a.orbTimer != nil {
+			a.orbTimer.Stop()
+		}
+	})
+	firstX, firstY := geometry.point(188, 1.0/6)
+	secondX, secondY := geometry.point(188, .5)
+	thirdX, thirdY := geometry.point(188, 5.0/6)
+	v.ClickAt(firstX, firstY)
+	v.ClickAtWith(ui.Ctrl, thirdX, thirdY)
+	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[0], paths[2]}) {
+		t.Fatalf("non-adjacent selection: %v", got)
+	}
+	v.ClickAtWith(ui.Ctrl, firstX, firstY)
+	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[2]}) {
+		t.Fatalf("Ctrl click did not deselect the file: %v", got)
+	}
+	v.ClickAtWith(ui.Ctrl, firstX, firstY)
+	v.Press(thirdX, thirdY)
+	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[0], paths[2]}) {
+		t.Fatalf("pressing a selected file changed the drag payload: %v", got)
+	}
+	v.Release(thirdX, thirdY)
+	v.ClickAt(secondX, secondY)
+	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[1]}) {
+		t.Fatalf("plain click on a new file did not replace the selection: %v", got)
+	}
+}
+
 func TestOrbInnerSelectionAndDragPayload(t *testing.T) {
 	a := testApp(t)
 	dir := t.TempDir()
