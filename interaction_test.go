@@ -308,6 +308,43 @@ func TestSettingsWidthsAndGesturePreferences(t *testing.T) {
 	}
 }
 
+func TestNarrowSettingsKeepNavigationAndActionsInsidePanel(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		a := testApp(t)
+		a.state.Preferences.Material = material
+		a.state.Preferences.ShakeAppMode = "allow"
+		a.view, a.settingsTab = "settings", "entry"
+		a.shakeAppsExpanded = true
+		for _, width := range []int{detailMinWidth, miniWidth} {
+			a.settingsTab = "entry"
+			v := ui.NewTester(a.draw, width, 1800)
+			nav, ok := v.Find("设置分类")
+			if !ok || nav.X < shelfPadding || nav.X+nav.W > float32(width)-shelfPadding || nav.H > 40 {
+				t.Fatalf("%s: category selector %+v", material, nav)
+			}
+			if shakeAppFilteringAvailable() {
+				prevY := float32(-1)
+				for _, label := range []string{"刷新已打开的窗口", "选择应用文件…", "添加"} {
+					b, ok := v.Find(label)
+					if !ok || b.X < shelfPadding || b.X+b.W > float32(width)-shelfPadding || b.Y <= prevY {
+						t.Fatalf("%s: %s %+v", material, label, b)
+					}
+					prevY = b.Y
+				}
+			}
+			if err := v.Click("设置分类"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.Click("文件架"); err != nil {
+				t.Fatal(err)
+			}
+			if a.settingsTab != "shelf" || !v.HasText("静默启动") {
+				t.Fatal(a.settingsTab, v.Texts())
+			}
+		}
+	}
+}
+
 func TestChooseAndRestoreInstalledFont(t *testing.T) {
 	choices := interfaceFontChoices()
 	if len(choices) < 2 {

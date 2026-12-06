@@ -25,7 +25,7 @@ func (s *shelfState) tagIndex(name string) int {
 
 func validateTagName(name string) error {
 	if name == "" || utf8.RuneCountInString(name) > 64 || strings.ContainsFunc(name, unicode.IsControl) {
-		return errors.New("请输入 1–64 个字符的标签名称")
+		return errors.New(tr("请输入 1–64 个字符的标签名称"))
 	}
 	return nil
 }
@@ -37,7 +37,7 @@ func (s *shelfState) saveTag(previous, name string, paths []string) error {
 	}
 	index := s.tagIndex(previous)
 	if existing := s.tagIndex(name); existing >= 0 && existing != index {
-		return errors.New("该标签名称已存在")
+		return errors.New(tr("该标签名称已存在"))
 	}
 	s.tagLabels = nil
 	if index < 0 {

@@ -61,10 +61,22 @@ var inboxIcon = fileGlyph("M4 14 L7 8 L9 8 M15 8 L17 8 L20 14 M4 14 L8 14 L10 17
 var launchIcon = fileGlyph("M5 4 H12 L17 9 V20 H5 Z M12 4 V9 H17 M9 16 L13 12 M10 12 H13 V15")
 var copyToIcon = fileGlyph("M8 8 H3 V21 H15 V17 M8 3 H16 L20 7 V15 H8 Z M16 3 V7 H20")
 var dragAllIcon = fileGlyph("M11 5 H4 V20 H19 V13 M11 13 L21 3 M14 3 H21 V10")
+var headerGlyphs = map[string]*ui.SVG{
+	"list":     fileGlyph("M8 6H20 M8 12H20 M8 18H20 M4 6h.01 M4 12h.01 M4 18h.01"),
+	"pin":      fileGlyph("M15 3 21 9 M19 7 14 12 14 16 11 19 5 13 8 10 12 10 17 5 M8 16 3 21"),
+	"tag":      fileGlyph("M3 3H12L21 12 12 21 3 12Z M8 8h.01"),
+	"settings": fileGlyph("M10 3H14L15 6 18 6 20 9 18 12 20 15 18 18 15 18 14 21H10L9 18 6 18 4 15 6 12 4 9 6 6 9 6Z M15 12A3 3 0 1 0 9 12A3 3 0 1 0 15 12"),
+	"hide":     fileGlyph("M6 6 18 18 M18 6 6 18"),
+}
+
 var undoIcon = fileGlyph("M9 4 L3 10 L9 16 M4 10 H14 C22 10 22 20 14 20")
 
 func glyphButton(c *ui.Context, icon *ui.SVG, label string, active, disabled bool) ui.Element {
-	b := ui.ButtonBase(c).Size(28, 28).Center().Radius(7).FocusRing(true).Label(label).Tooltip(label).Disabled(disabled).Selected(active)
+	return glyphControl(c, icon, label, active, disabled, 28, 17)
+}
+
+func glyphControl(c *ui.Context, icon *ui.SVG, label string, active, disabled bool, size, glyph float32) ui.Element {
+	b := ui.ButtonBase(c).Size(size, size).Center().Radius(size / 4).FocusRing(true).Label(label).Tooltip(label).Disabled(disabled).Selected(active)
 	ink := c.Theme().Text
 	if active {
 		ink = c.Theme().AccentText
@@ -82,7 +94,7 @@ func glyphButton(c *ui.Context, icon *ui.SVG, label string, active, disabled boo
 			b.Background(c.Theme().SurfaceHover)
 		}
 	}
-	b.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(ink).PassThrough() })
+	b.Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(ink).PassThrough() })
 	return b
 }
 
@@ -121,7 +133,7 @@ func fileIcon(c *ui.Context, e shelfEntry, m fileMetadata, size float32) {
 		if !m.directory {
 			ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(e.Path), "."))
 			if ext == "" {
-				ext = "文件"
+				ext = tr("文件")
 			}
 			ui.Text(c, ext).Absolute().Bottom(0).MaxWidth(size).MaxLines(1).Ellipsis("…").PaddingX(2).Radius(2).
 				Background(c.Theme().Surface).TextColor(color).FontSize(9).FontWeight(650).PassThrough()
@@ -161,7 +173,7 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			a.drawFile(c, kit, entries, s.index, 0)
 			return
 		}
-		stack := ui.Row(c).FillWidth().Height(62).Padding(6, 10).Gap(9).AlignItems(ui.Center).BorderColor(c.Theme().Border).BorderWidth(0, 0, 2, 0).Background(c.Theme().Surface).Radius(6).Label(fmt.Sprintf("批次 %d", e.Batch)).Tooltip("点击查看文件，拖动可送出整批")
+		stack := ui.Row(c).FillWidth().Height(62).Padding(6, 10).Gap(9).AlignItems(ui.Center).BorderColor(c.Theme().Border).BorderWidth(0, 0, 2, 0).Background(c.Theme().Surface).Radius(6).Label(fmt.Sprintf(tr("批次 %d"), e.Batch)).Tooltip(tr("点击查看文件，拖动可送出整批"))
 		stack.OnClick(func() {
 			if a.openBatches == nil {
 				a.openBatches = map[uint64]bool{}
@@ -187,7 +199,7 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 				}
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
-				ui.Text(c, fmt.Sprintf("批次 %d · %d 项", e.Batch, s.count)).FontSize(13).FontWeight(650).PassThrough()
+				ui.Text(c, fmt.Sprintf(tr("批次 %d · %d 项"), e.Batch, s.count)).FontSize(13).FontWeight(650).PassThrough()
 				names := make([]string, 0, 3)
 				for _, item := range entries[s.index : s.index+min(3, s.count)] {
 					names = append(names, filepath.Base(item.Path))
@@ -216,32 +228,33 @@ type edgeWindow interface {
 
 const miniWidth, miniHeight = 224, 84
 
-func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {
-	box := ui.Column(c).Fill().Padding(6).Gap(3).Justify(ui.Center).Label("迷你文件架")
+func (a *application) drawMini(c *ui.Context, kit uikit.Kit, compact float32) {
+	box := ui.Column(c).Fill().Padding(6).Gap(3).Justify(ui.Center).Label(tr("迷你文件架"))
 	if a.receiveShelf(box) {
 		box.Border(1, c.Theme().Accent)
 	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(4).Children(func() {
-			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label("文件数量").Tooltip("拖动窗口 · 双击展开")
+			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label(tr("文件数量")).Tooltip(tr("拖动窗口 · 双击展开"))
 			title.Children(func() {
 				if a.icon != nil {
-					ui.Image(c, a.icon).Size(19, 19).Shrink(0).PassThrough()
+					a.drawHeaderIcon(c, compact)
 				}
 				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(compactCountSize).FontWeight(compactCountWeight).PassThrough()
 			})
 			if title.WindowDoubleClicked() {
 				a.expandShelf()
 			}
-			kit.IconButton(c, "list", "展开文件架", false, false).OnClick(a.expandShelf)
-			kit.IconButton(c, "tag", "标签管理", false, false).OnClick(func() { a.openTagManager(nil) })
-			kit.IconButton(c, "settings", "设置", false, false).OnClick(a.openSettings)
-			kit.IconButton(c, "hide", "收起文件架", false, false).OnClick(a.hide)
+			headerButton(c, "list", tr("展开文件架"), false, true, compact).OnClick(a.expandShelf)
+			headerButton(c, "pin", tr("保持展开"), a.state.Preferences.Pinned, true, compact).OnClick(a.togglePin)
+			headerButton(c, "tag", tr("标签管理"), false, true, compact).OnClick(func() { a.openTagManager(nil) })
+			headerButton(c, "settings", tr("设置"), false, true, compact).OnClick(a.openSettings)
+			headerButton(c, "hide", tr("收起文件架"), false, true, compact).OnClick(a.hide)
 		})
 		if _, h := c.Size(); h >= 120 {
 			zone := ui.Row(c).FillWidth().Grow(1).Center().DragWindow().Radius(8).Border(1, c.Theme().Border)
 			zone.Children(func() {
-				ui.Text(c, "拖入文件或文件夹").FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
+				ui.Text(c, tr("拖入文件或文件夹")).FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
 			})
 			if zone.WindowDoubleClicked() {
 				a.expandShelf()
@@ -249,9 +262,7 @@ func (a *application) drawMini(c *ui.Context, kit uikit.Kit) {
 		}
 		a.drawActions(c, kit, true)
 	})
-	c.OnWindowShortcut(ui.Cmd, ui.KeyV, a.clipboardPaste)
-	c.OnWindowShortcut(ui.Cmd, ui.KeyZ, a.restore)
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyC, func() { a.clipboardCopy(a.selectedKeys(), true) })
+
 }
 
 func edgeBounds(work mygo.Rectangle, side string, expanded bool, offset float64) mygo.Rectangle {
@@ -296,7 +307,7 @@ func (a *application) trackOrb(pointed bool) {
 		delay = 100 * time.Millisecond
 	}
 	a.afterOrb(delay, func() {
-		if a.edgeHover {
+		if a.edgeHover || a.dragging || a.orbDrag.pressed {
 			return
 		}
 		a.orbExpanded = pointed
@@ -318,13 +329,21 @@ func (a *application) checkOrbLeave() {
 		if !a.orbExpanded || a.edge == nil || !a.edge.IsVisible() {
 			return
 		}
+		if a.dragging || a.orbDrag.pressed {
+			a.checkOrbLeave()
+			return
+		}
 		if a.canShake {
 			b, p := a.edge.Bounds(), mygo.Screen.CursorScreenPoint()
-			if p.X >= b.X && p.X < b.X+b.Width && p.Y >= b.Y && p.Y < b.Y+b.Height {
-				a.checkOrbLeave()
-				return
+			x, y := p.X-b.X, p.Y-b.Y
+			if x >= 0 && x < b.Width && y >= 0 && y < b.Height {
+				r, _ := orbGeometry(a.state.Preferences.Edge).offset(ui.Point{X: float32(x), Y: float32(y)})
+				if a.edgeKind != "orb" || r <= orbRadius {
+					a.checkOrbLeave()
+					return
+				}
 			}
-		} else if a.edgeHover {
+		} else if a.edgeHover || a.orbSawPointer && a.orbPointed {
 			a.checkOrbLeave()
 			return
 		}

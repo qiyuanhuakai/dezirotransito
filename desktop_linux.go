@@ -18,11 +18,11 @@ func waylandSession() bool {
 
 func openPointer() (func() (image.Point, bool), func(), string) {
 	if waylandSession() {
-		return nil, func() {}, "当前 Wayland 会话未提供全局摇晃检测"
+		return nil, func() {}, tr("当前 Wayland 会话未提供全局摇晃检测")
 	}
 	lib, err := purego.Dlopen("libX11.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
-		return nil, func() {}, "无法加载 X11 指针接口"
+		return nil, func() {}, tr("无法加载 X11 指针接口")
 	}
 	var open func(uintptr) uintptr
 	var closeDisplay func(uintptr) int32
@@ -35,7 +35,7 @@ func openPointer() (func() (image.Point, bool), func(), string) {
 	display := open(0)
 	if display == 0 {
 		purego.Dlclose(lib)
-		return nil, func() {}, "无法连接 X11 显示服务器"
+		return nil, func() {}, tr("无法连接 X11 显示服务器")
 	}
 	root := rootWindow(display)
 	return func() (image.Point, bool) {

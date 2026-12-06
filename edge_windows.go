@@ -165,7 +165,9 @@ func windowsEdgeProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 			return 0
 		case 0x02a3: // WM_MOUSELEAVE
 			e.tracking, e.pressed = false, false
-			e.app.trackOrb(false)
+			if e.app.edge == e {
+				e.app.trackOrb(false)
+			}
 			return 0
 		}
 	}

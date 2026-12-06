@@ -226,7 +226,7 @@ func checkRoboEntry(path string, want os.FileInfo) error {
 }
 func checkRoboInfo(path string, got, want os.FileInfo) error {
 	if !copyable(got, path) || want.IsDir() != got.IsDir() || (!want.IsDir() && want.Size() != got.Size()) {
-		return fmt.Errorf("Robocopy 目标与源的类型或大小不同：%s", path)
+		return fmt.Errorf(tr("Robocopy 目标与源的类型或大小不同：%s"), path)
 	}
 	return nil
 }
@@ -249,7 +249,7 @@ func (r *roboScheduler) tree(ctx context.Context, b *transferBatch, source, stag
 			return err
 		}
 		if !copyable(info, path) {
-			return fmt.Errorf("不支持传输此链接或特殊文件：%s", path)
+			return fmt.Errorf(tr("不支持传输此链接或特殊文件：%s"), path)
 		}
 		rel, err := filepath.Rel(source, path)
 		if err != nil {
@@ -291,7 +291,7 @@ func (r *roboScheduler) tree(ctx context.Context, b *transferBatch, source, stag
 		}
 		want := expected[rel]
 		if want == nil {
-			return fmt.Errorf("Robocopy 目录包含意外项目：%s", rel)
+			return fmt.Errorf(tr("Robocopy 目录包含意外项目：%s"), rel)
 		}
 		got, err := entry.Info()
 		if err != nil {
@@ -307,7 +307,7 @@ func (r *roboScheduler) tree(ctx context.Context, b *transferBatch, source, stag
 		return err
 	}
 	if len(expected) != 0 {
-		return fmt.Errorf("Robocopy 目标缺少 %d 项", len(expected))
+		return fmt.Errorf(tr("Robocopy 目标缺少 %d 项"), len(expected))
 	}
 	progress.completeData()
 	return nil

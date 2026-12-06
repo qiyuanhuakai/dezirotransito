@@ -113,7 +113,7 @@ func (b *transferBatch) copyIndependentEntry(ctx context.Context, source, dest s
 	}
 	method, err := wincopy.Copy(ctx, from, to, directory, true, size, progressFrom(ctx).add, nil, b.streamOptions(window))
 	if err != nil {
-		return &fs.PathError{Op: "传输", Path: source, Err: err}
+		return &fs.PathError{Op: tr("传输"), Path: source, Err: err}
 	}
 	b.recordMethod(method)
 	return nil
@@ -191,7 +191,7 @@ func (b *transferBatch) copyLooseWithWindow(ctx context.Context, source, name, c
 		err = errors.Join(err, windows.CloseHandle(owned))
 	}()
 	if e != nil {
-		return "", "", &fs.PathError{Op: "传输", Path: source, Err: e}
+		return "", "", &fs.PathError{Op: tr("传输"), Path: source, Err: e}
 	}
 	if ordered {
 		if e := turn.wait(ctx); e != nil {

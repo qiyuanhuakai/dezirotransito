@@ -362,6 +362,29 @@ func TestIdleRendererToggleDoesNotAnimateNeighboringSwitches(t *testing.T) {
 	}
 }
 
+func TestMiniHeaderAnimatesIconAndControls(t *testing.T) {
+	a := testApp(t)
+	v := ui.NewTester(a.draw, 420, shelfHeight)
+	v.SetSize(miniWidth, miniHeight)
+	read := func() (float32, float32) {
+		t.Helper()
+		count, hasCount := v.Find("0")
+		pin, hasPin := v.Find("保持展开")
+		if !hasCount || !hasPin {
+			t.Fatalf("missing mini header elements: %v", v.Texts())
+		}
+		return count.X, pin.W
+	}
+	startCount, startButton := read()
+	v.Advance(80 * time.Millisecond)
+	midCount, midButton := read()
+	v.Advance(120 * time.Millisecond)
+	finalCount, finalButton := read()
+	if !(startCount > midCount && midCount > finalCount && startButton > midButton && midButton > finalButton) {
+		t.Fatalf("count x positions %v/%v/%v; pin widths %v/%v/%v", startCount, midCount, finalCount, startButton, midButton, finalButton)
+	}
+}
+
 func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 	for _, material := range []string{"macos", "liquid-glass"} {
 		a := testApp(t)
@@ -378,15 +401,20 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 			{shelfWidth, "DT"},
 		} {
 			v.SetSize(test.width, shelfHeight)
+			v.Advance(200 * time.Millisecond)
 			if test.title == "" {
 				if !v.HasText("展开文件架") || !v.HasText("拖出全部") || v.HasText("排列方式") {
 					t.Fatalf("%s at %d: expected mini shelf, got %v", material, test.width, v.Texts())
 				}
-				for _, label := range []string{"展开文件架", "标签管理", "设置", "收起文件架"} {
+				for _, label := range []string{"展开文件架", "保持展开", "标签管理", "设置", "收起文件架"} {
 					button, ok := v.Find(label)
-					if !ok || button.W != 32 || button.H != 32 {
+					if !ok || button.W < 23.9 || button.W > 24.1 || button.H < 23.9 || button.H > 24.1 {
 						t.Fatalf("%s at %d: %q has unexpected bounds %+v", material, test.width, label, button)
 					}
+				}
+				before := a.state.Preferences.Pinned
+				if err := v.Click("保持展开"); err != nil || a.state.Preferences.Pinned == before {
+					t.Fatal("mini pin does not toggle", err)
 				}
 				continue
 			}

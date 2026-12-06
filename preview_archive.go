@@ -16,11 +16,11 @@ const previewXMLLimit = 1 << 20
 func previewArchive(path, ext string) string {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() > 128<<20 {
-		return "压缩容器过大或不可读取"
+		return tr("压缩容器过大或不可读取")
 	}
 	z, err := zip.OpenReader(path)
 	if err != nil {
-		return "无法读取压缩容器"
+		return tr("无法读取压缩容器")
 	}
 	defer z.Close()
 	switch ext {
@@ -32,7 +32,7 @@ func previewArchive(path, ext string) string {
 		var slides []string
 		for i := 1; i <= 6; i++ {
 			if text := archiveXMLText(&z.Reader, fmt.Sprintf("ppt/slides/slide%d.xml", i), "t", "p"); text != "" {
-				slides = append(slides, fmt.Sprintf("第 %d 页\n%s", i, text))
+				slides = append(slides, fmt.Sprintf(tr("第 %d 页\n%s"), i, text))
 			}
 		}
 		if len(slides) > 0 {
@@ -55,7 +55,7 @@ func previewArchive(path, ext string) string {
 		names = append(names, "…")
 	}
 	if len(names) == 0 {
-		return "空压缩包"
+		return tr("空压缩包")
 	}
 	return strings.Join(names, "\n")
 }

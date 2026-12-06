@@ -11,12 +11,12 @@ type cgPoint struct{ X, Y float64 }
 func openPointer() (func() (image.Point, bool), func(), string) {
 	lib, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
-		return nil, func() {}, "无法加载 CoreGraphics 指针接口"
+		return nil, func() {}, tr("无法加载 CoreGraphics 指针接口")
 	}
 	cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
 		purego.Dlclose(lib)
-		return nil, func() {}, "无法加载 CoreFoundation 指针接口"
+		return nil, func() {}, tr("无法加载 CoreFoundation 指针接口")
 	}
 	var button func(int32, uint32) bool
 	var event func(uintptr) uintptr

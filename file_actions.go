@@ -35,7 +35,7 @@ func (a *application) openFileDialog(options mygo.OpenDialogOptions) ([]string, 
 
 func (a *application) openFile(path string) {
 	if err := mygo.Shell.OpenPath(path); err != nil {
-		a.note("无法打开文件：" + err.Error())
+		a.note(tr("无法打开文件：") + err.Error())
 	}
 }
 
@@ -51,7 +51,7 @@ func (a *application) compressSelected(keys map[string]bool, stash bool) {
 	} else {
 		a.dialogOpen = true
 		dest, err = mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: a.window, Title: "保存 ZIP 压缩包", DefaultPath: "文件架.zip",
+			Parent: a.window, Title: tr("保存 ZIP 压缩包"), DefaultPath: tr("文件架.zip"),
 			Filters: []mygo.FileFilter{{Name: "ZIP", Extensions: []string{"zip"}}},
 		})
 		a.dialogOpen = false
@@ -68,7 +68,7 @@ func (a *application) compressSelected(keys map[string]bool, stash bool) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.archiveCancel = cancel
-	a.note("正在压缩所选项目…")
+	a.note(tr("正在压缩所选项目…"))
 	go func() {
 		defer cancel()
 		err := writeZIP(ctx, dest, paths)
@@ -78,16 +78,16 @@ func (a *application) compressSelected(keys map[string]bool, stash bool) {
 		mygo.RunOnMain(func() {
 			a.archiveCancel = nil
 			if err != nil {
-				a.note("压缩失败：" + err.Error())
+				a.note(tr("压缩失败：") + err.Error())
 			} else if stash {
 				if a.view == "" && a.shelfVisible() {
 					a.add([]string{dest})
 				} else {
 					a.collectCopied([]string{dest})
 				}
-				a.note("已压缩并加入文件架")
+				a.note(tr("已压缩并加入文件架"))
 			} else {
-				a.note("已保存 " + filepath.Base(dest))
+				a.note(tr("已保存 ") + filepath.Base(dest))
 			}
 			if a.pending && a.cancel == nil {
 				mygo.App.Quit()
@@ -111,20 +111,20 @@ func (a *application) archiveShelfPath(paths []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name := "文件架"
+	name := tr("文件架")
 	if len(paths) == 1 {
 		name = filepath.Base(paths[0])
 		if filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\\:") {
 			return filepath.Join(unique, name+".zip"), nil
 		}
-		name = "文件架"
+		name = tr("文件架")
 	}
 	return filepath.Join(unique, name+".zip"), nil
 }
 
 func writeZIP(ctx context.Context, dest string, sources []string) error {
 	if len(sources) == 0 {
-		return errors.New("没有待压缩项目")
+		return errors.New(tr("没有待压缩项目"))
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(dest))
 	if err != nil {
@@ -133,7 +133,7 @@ func writeZIP(ctx context.Context, dest string, sources []string) error {
 	dest = filepath.Join(parent, filepath.Base(dest))
 	if _, err := os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
 		if err == nil {
-			return errors.New("目标 ZIP 已存在，请选择新文件名")
+			return errors.New(tr("目标 ZIP 已存在，请选择新文件名"))
 		}
 		return err
 	}
@@ -145,7 +145,7 @@ func writeZIP(ctx context.Context, dest string, sources []string) error {
 		}
 		rel, err := filepath.Rel(pathKey(real), pathKey(dest))
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return errors.New("请将 ZIP 保存到所选项目之外")
+			return errors.New(tr("请将 ZIP 保存到所选项目之外"))
 		}
 	}
 	out, err := os.CreateTemp(parent, ".transito-zip-*")
@@ -174,7 +174,7 @@ func archiveSources(ctx context.Context, z *zip.Writer, sources []string) error 
 	for _, src := range sources {
 		root := filepath.Base(src)
 		if strings.ContainsAny(root, "\\:/") || root == "." || root == ".." || root == "" {
-			return fmt.Errorf("无法压缩该顶层路径：%s", src)
+			return fmt.Errorf(tr("无法压缩该顶层路径：%s"), src)
 		}
 		ext := filepath.Ext(root)
 		stem := strings.TrimSuffix(root, ext)
@@ -194,7 +194,7 @@ func archiveSources(ctx context.Context, z *zip.Writer, sources []string) error 
 				return err
 			}
 			if !archiveFileAllowed(info, name) {
-				return fmt.Errorf("无法压缩链接或特殊文件：%s", name)
+				return fmt.Errorf(tr("无法压缩链接或特殊文件：%s"), name)
 			}
 			rel, err := filepath.Rel(src, name)
 			if err != nil {
@@ -202,7 +202,7 @@ func archiveSources(ctx context.Context, z *zip.Writer, sources []string) error 
 			}
 			rel = filepath.ToSlash(rel)
 			if strings.ContainsAny(rel, "\\:") {
-				return fmt.Errorf("ZIP 中不支持该名称：%s", name)
+				return fmt.Errorf(tr("ZIP 中不支持该名称：%s"), name)
 			}
 			h, err := zip.FileInfoHeader(info)
 			if err != nil {

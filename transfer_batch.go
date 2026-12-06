@@ -322,14 +322,14 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 	}
 	source = filepath.Clean(source)
 	if !filepath.IsAbs(source) || filepath.Dir(source) == source {
-		return "", "", fmt.Errorf("请选择卷内的文件或目录")
+		return "", "", fmt.Errorf("%s", tr("请选择卷内的文件或目录"))
 	}
 	info, err := os.Lstat(source)
 	if err != nil {
 		return "", "", err
 	}
 	if !copyable(info, source) {
-		return "", "", fmt.Errorf("不支持传输此链接或特殊文件：%s", source)
+		return "", "", fmt.Errorf(tr("不支持传输此链接或特殊文件：%s"), source)
 	}
 	if info.IsDir() || move {
 		real, err := filepath.EvalSymlinks(source)
@@ -342,7 +342,7 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 		if info.IsDir() {
 			rel, err := filepath.Rel(pathKey(real), pathKey(b.parent))
 			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return "", "", fmt.Errorf("目标位于源目录内")
+				return "", "", fmt.Errorf("%s", tr("目标位于源目录内"))
 			}
 		}
 	}
@@ -403,7 +403,7 @@ func (b *transferBatch) entry(ctx context.Context, source string, n int, conflic
 	}
 	if move {
 		if err := b.cleanMovedTree(ctx, source, dest, manifest); err != nil {
-			return dest, "retained", fmt.Errorf("目标已发布，源未完全清理：%w", err)
+			return dest, "retained", fmt.Errorf(tr("目标已发布，源未完全清理：%w"), err)
 		}
 		return dest, "moved", nil
 	}
@@ -457,7 +457,7 @@ func (b *transferBatch) copyTree(ctx context.Context, source, dest string, root 
 			return context.Cause(ctx)
 		}
 		if !copyable(info, path) {
-			return fmt.Errorf("不支持传输此链接或特殊文件：%s", path)
+			return fmt.Errorf(tr("不支持传输此链接或特殊文件：%s"), path)
 		}
 		target := filepath.Join(dest, rel)
 		if manifest != nil {

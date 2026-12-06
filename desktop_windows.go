@@ -65,7 +65,7 @@ func setExplorer(enabled bool) error {
 		return err
 	}
 	defer key.Close()
-	if err := key.SetStringValue("", "通过 dezirotransito 增强粘贴"); err != nil {
+	if err := key.SetStringValue("", tr("通过 dezirotransito 增强粘贴")); err != nil {
 		return err
 	}
 	command, _, err := registry.CreateKey(registry.CURRENT_USER, explorerKey+`\command`, registry.SET_VALUE)
@@ -84,6 +84,9 @@ var (
 	setWindowRegion  = user32.NewProc("SetWindowRgn")
 	gdi              = syscall.NewLazyDLL("gdi32.dll")
 	roundRegion      = gdi.NewProc("CreateRoundRectRgn")
+	ellipseRegion    = gdi.NewProc("CreateEllipticRgn")
+	rectRegion       = gdi.NewProc("CreateRectRgn")
+	combineRegions   = gdi.NewProc("CombineRgn")
 	deleteGDI        = gdi.NewProc("DeleteObject")
 )
 
@@ -92,6 +95,10 @@ var (
 func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset float64) {
 	hwnd := window.NativeHandle()
 	if hwnd == 0 {
+		return
+	}
+	if b.Width == orbRadius || b.Height == orbRadius {
+		fitOrbRegion(hwnd, side)
 		return
 	}
 	type rect struct{ left, top, right, bottom int32 }
@@ -119,6 +126,48 @@ func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset floa
 	positionWindow.Call(hwnd, 0, uintptr(frame.X), uintptr(frame.Y), uintptr(frame.Width), uintptr(frame.Height), noZOrder|noActivate|noSendChanging)
 	diameter := uintptr(min(frame.Width, frame.Height))
 	region, _, _ := roundRegion.Call(0, 0, uintptr(frame.Width+1), uintptr(frame.Height+1), diameter, diameter)
+	applyEdgeRegion(hwnd, region)
+}
+
+// Clip the HWND to the visible half-circle. This also removes the invisible
+// corners from hit testing, including when another window is below the orb.
+func fitOrbRegion(hwnd uintptr, side string) {
+	var client edgeRect
+	if ok, _, _ := edgeGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client))); ok == 0 {
+		return
+	}
+	applyEdgeRegion(hwnd, orbClipRegion(client.right, client.bottom, side))
+}
+
+func orbClipRegion(width, height int32, side string) uintptr {
+	left, top, right, bottom := int32(0), int32(0), width, height
+	switch side {
+	case "left":
+		left = -width
+	case "right":
+		right = 2 * width
+	case "top":
+		top = -height
+	case "bottom":
+		bottom = 2 * height
+	}
+	ellipse, _, _ := ellipseRegion.Call(uintptr(left), uintptr(top), uintptr(right), uintptr(bottom))
+	if ellipse == 0 {
+		return 0
+	}
+	defer deleteGDI.Call(ellipse)
+	clip, _, _ := rectRegion.Call(0, 0, uintptr(width), uintptr(height))
+	if clip == 0 {
+		return 0
+	}
+	if ok, _, _ := combineRegions.Call(clip, clip, ellipse, 1); ok == 0 { // RGN_AND
+		deleteGDI.Call(clip)
+		return 0
+	}
+	return clip
+}
+
+func applyEdgeRegion(hwnd, region uintptr) {
 	if region != 0 {
 		// SetWindowRgn transfers ownership to the window on success.
 		if ok, _, _ := setWindowRegion.Call(hwnd, region, 1); ok == 0 {

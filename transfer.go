@@ -340,7 +340,7 @@ func hasSelectedParent(path string, selected map[string]bool) bool {
 
 func canonicalDirectory(path string) (string, error) {
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("请选择实际的文件系统目录")
+		return "", fmt.Errorf("%s", tr("请选择实际的文件系统目录"))
 	}
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -351,7 +351,7 @@ func canonicalDirectory(path string) (string, error) {
 		return "", err
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("目标需要是目录")
+		return "", fmt.Errorf("%s", tr("目标需要是目录"))
 	}
 	return canonical, nil
 }

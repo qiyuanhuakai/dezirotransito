@@ -173,7 +173,9 @@ func TestTagListSelectionAndDragPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.openTagManager(nil)
-	a.selectTag("Release")
+	if a.tagActive != "Release" {
+		t.Fatal("the first tag must be selected when the manager opens")
+	}
 	v := ui.NewTester(a.draw, 396, 480)
 	for _, label := range []string{"添加文件夹…", "删除标签", "拖出整个标签"} {
 		if _, ok := v.Find(label); !ok {

@@ -12,22 +12,24 @@ import (
 )
 
 type preferences struct {
-	TrimWindowsWorkingSet   bool         `json:"trimWindowsWorkingSet,omitempty"`
-	WindowsSoftwareRenderer bool         `json:"windowsSoftwareRenderer,omitempty"`
-	ShakeAppMode            string       `json:"shakeAppMode,omitempty"`
-	ShakeAllow              []shakeApp   `json:"shakeAllow,omitempty"`
-	ShakeBlock              []shakeApp   `json:"shakeBlock,omitempty"`
-	InterfaceFont           string       `json:"interfaceFont,omitempty"`
-	FrostedGlass            bool         `json:"frostedGlass,omitempty"`
-	ShakeGesture            shakeGesture `json:"shakeGesture"`
-	SurfaceOpacity          float64      `json:"surfaceOpacity"`
-	EdgeOffset              float64      `json:"edgeOffset"`
-	CollectCopies           bool         `json:"collectCopies"`
-	AutoCheck               bool         `json:"autoCheck"`
-	AutoInstall             bool         `json:"autoInstall"`
-	ReleaseRenderer         bool         `json:"releaseRenderer"`
-	IdleMinutes             int          `json:"idleMinutes,omitempty"`
-	IdleSeconds             int          `json:"idleSeconds"`
+	ShelfBindings           map[string]shelfChord `json:"shelfBindings,omitempty"`
+	SilentStart             bool                  `json:"silentStart,omitempty"`
+	TrimWindowsWorkingSet   bool                  `json:"trimWindowsWorkingSet,omitempty"`
+	WindowsSoftwareRenderer bool                  `json:"windowsSoftwareRenderer,omitempty"`
+	ShakeAppMode            string                `json:"shakeAppMode,omitempty"`
+	ShakeAllow              []shakeApp            `json:"shakeAllow,omitempty"`
+	ShakeBlock              []shakeApp            `json:"shakeBlock,omitempty"`
+	InterfaceFont           string                `json:"interfaceFont,omitempty"`
+	FrostedGlass            bool                  `json:"frostedGlass,omitempty"`
+	ShakeGesture            shakeGesture          `json:"shakeGesture"`
+	SurfaceOpacity          float64               `json:"surfaceOpacity"`
+	EdgeOffset              float64               `json:"edgeOffset"`
+	CollectCopies           bool                  `json:"collectCopies"`
+	AutoCheck               bool                  `json:"autoCheck"`
+	AutoInstall             bool                  `json:"autoInstall"`
+	ReleaseRenderer         bool                  `json:"releaseRenderer"`
+	IdleMinutes             int                   `json:"idleMinutes,omitempty"`
+	IdleSeconds             int                   `json:"idleSeconds"`
 
 	Layout          string `json:"layout,omitempty"`
 	Material        string `json:"material"`

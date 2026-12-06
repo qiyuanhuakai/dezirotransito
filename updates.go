@@ -56,12 +56,12 @@ func (a *application) checkUpdate(manual bool) {
 	}
 	if !mygo.Updater.Enabled() {
 		if manual {
-			u.status = "此安装方式由安装包管理，可从发布页获取新版。"
+			u.status = tr("此安装方式由安装包管理，可从发布页获取新版。")
 			a.invalidateShelf()
 		}
 		return
 	}
-	u.busy, u.status = true, "正在检查更新…"
+	u.busy, u.status = true, tr("正在检查更新…")
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	u.cancel = cancel
 	go func() {
@@ -70,12 +70,12 @@ func (a *application) checkUpdate(manual bool) {
 		mygo.RunOnMain(func() {
 			u.busy, u.cancel = false, nil
 			if err != nil {
-				u.status = "检查失败：" + err.Error()
+				u.status = tr("检查失败：") + err.Error()
 			} else if next == nil {
 				u.available = nil
-				u.status = "已是最新版本"
+				u.status = tr("已是最新版本")
 			} else {
-				u.available, u.status = next, "可更新至 v"+next.Version
+				u.available, u.status = next, tr("可更新至 v")+next.Version
 				if a.state.Preferences.AutoCheck && a.state.Preferences.AutoInstall {
 					a.installUpdate()
 				}
@@ -91,7 +91,7 @@ func (a *application) installUpdate() {
 		return
 	}
 	next := u.available
-	u.busy, u.status = true, "正在下载并验证 v"+next.Version+"…"
+	u.busy, u.status = true, tr("正在下载并验证 v")+next.Version+"…"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	u.cancel = cancel
 	progress := &updateDownload{}
@@ -121,10 +121,10 @@ func (a *application) installUpdate() {
 		mygo.RunOnMain(func() {
 			u.busy, u.cancel, u.download = false, nil, nil
 			if err != nil {
-				u.status = "安装失败：" + err.Error()
+				u.status = tr("安装失败：") + err.Error()
 			} else {
 				u.installed = true
-				u.status = "v" + next.Version + " 已就绪，下次启动生效"
+				u.status = "v" + next.Version + tr(" 已就绪，下次启动生效")
 			}
 			a.invalidateShelf()
 		})
@@ -137,51 +137,51 @@ var restartIcon = fileGlyph("M12 3 V11 M6 6 A8 8 0 1 0 18 6")
 
 func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
-	settingsCard(c, kit, "后台内存", nil, func() {
+	settingsCard(c, kit, tr("后台内存"), nil, func() {
 		// Preserve each switch's animation state as the idle delay field appears.
-		if kit.SettingsToggleField(c.Key("idle-renderer-release"), &p.ReleaseRenderer, "空闲后销毁文件架渲染器", "", "托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。", false) {
+		if kit.SettingsToggleField(c.Key("idle-renderer-release"), &p.ReleaseRenderer, tr("空闲后销毁文件架渲染器"), "", tr("托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。"), false) {
 			a.save()
 		}
 		if p.ReleaseRenderer {
 			ui.Row(c.Key("idle-seconds")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				field, finished := kit.SettingsNumberField(c, &a.idleSecondsDraft, "空闲等待时间（秒）", false)
+				field, finished := kit.SettingsNumberField(c, &a.idleSecondsDraft, tr("空闲等待时间（秒）"), false)
 				field.Width(104)
-				ui.Text(c, "秒").TextColor(c.Theme().TextMuted)
+				ui.Text(c, tr("秒")).TextColor(c.Theme().TextMuted)
 				if field.Changed() || finished {
 					a.saveIdleSeconds(finished)
 				}
 			})
 		}
 		if runtime.GOOS == "windows" {
-			if kit.SettingsToggleField(c.Key("working-set-trim"), &p.TrimWindowsWorkingSet, "隐藏后裁切工作集", "", "窗口隐藏 5 秒后执行一次。再次访问被裁切的页时会产生缺页。", false) {
+			if kit.SettingsToggleField(c.Key("working-set-trim"), &p.TrimWindowsWorkingSet, tr("隐藏后裁切工作集"), "", tr("窗口隐藏 5 秒后执行一次。再次访问被裁切的页时会产生缺页。"), false) {
 				a.save()
 			}
-			if kit.SettingsToggleField(c.Key("software-renderer"), &p.WindowsSoftwareRenderer, "使用软件渲染", "", "减少 GPU 渲染相关内存。重新启动应用后生效。", false) {
+			if kit.SettingsToggleField(c.Key("software-renderer"), &p.WindowsSoftwareRenderer, tr("使用软件渲染"), "", tr("减少 GPU 渲染相关内存。重新启动应用后生效。"), false) {
 				a.save()
 			}
 		}
 	})
-	settingsCard(c, kit, "应用更新", nil, func() {
-		if kit.SettingsToggleField(c, &p.AutoCheck, "自动检查更新", "", "启动后和每 12 小时检查一次。", false) {
+	settingsCard(c, kit, tr("应用更新"), nil, func() {
+		if kit.SettingsToggleField(c, &p.AutoCheck, tr("自动检查更新"), "", tr("启动后和每 12 小时检查一次。"), false) {
 			a.save()
 			if p.AutoCheck {
 				a.checkUpdate(false)
 			}
 		}
-		if kit.SettingsToggleField(c, &p.AutoInstall, "自动安装更新", "", "签名验证通过后安装，下次启动使用新版。", !p.AutoCheck) {
+		if kit.SettingsToggleField(c, &p.AutoInstall, tr("自动安装更新"), "", tr("签名验证通过后安装，下次启动使用新版。"), !p.AutoCheck) {
 			a.save()
 			if p.AutoInstall {
 				a.installUpdate()
 			}
 		}
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			glyphButton(c, checkUpdateIcon, "检查更新", false, u.busy || u.installed).Size(32, 32).OnClick(func() { a.checkUpdate(true) })
+			glyphButton(c, checkUpdateIcon, tr("检查更新"), false, u.busy || u.installed).Size(32, 32).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				glyphButton(c, restartIcon, "立即重启", true, a.cancel != nil || a.archiveCancel != nil || a.dragging).Size(32, 32).OnClick(a.restartAfterUpdate)
+				glyphButton(c, restartIcon, tr("立即重启"), true, a.cancel != nil || a.archiveCancel != nil || a.dragging).Size(32, 32).OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
-				glyphButton(c, downloadUpdateIcon, "安装更新", true, u.busy).Size(32, 32).OnClick(a.installUpdate)
+				glyphButton(c, downloadUpdateIcon, tr("安装更新"), true, u.busy).Size(32, 32).OnClick(a.installUpdate)
 			}
-			kit.IconButton(c, "open", "发布页", false, false).OnClick(func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
+			kit.IconButton(c, "open", tr("发布页"), false, false).OnClick(func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
 		})
 		if d := u.download; d != nil {
 			total, received := d.total.Load(), d.downloaded.Load()
@@ -206,7 +206,7 @@ func (a *application) saveIdleSeconds(finished bool) {
 	if err != nil || seconds < 1 {
 		if finished {
 			a.idleSecondsDraft = strconv.Itoa(p.idleSeconds())
-			a.note("请输入大于零的整数秒数")
+			a.note(tr("请输入大于零的整数秒数"))
 		}
 		return
 	}

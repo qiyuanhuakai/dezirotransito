@@ -5,7 +5,7 @@ package main
 import "image"
 
 func openPointer() (func() (image.Point, bool), func(), string) {
-	return nil, func() {}, "此平台不提供全局摇晃检测"
+	return nil, func() {}, tr("此平台不提供全局摇晃检测")
 }
 
 func edgeAvailable() bool { return false }

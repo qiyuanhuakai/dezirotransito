@@ -36,7 +36,7 @@ func (a *application) togglePreview() {
 	keys := a.selectedKeys()
 	paths := a.paths(keys, true)
 	if len(paths) == 0 {
-		a.note("请选择可预览的项目")
+		a.note(tr("请选择可预览的项目"))
 		return
 	}
 	chosen := paths[0]
@@ -88,7 +88,7 @@ func readPreview(ctx context.Context, path string) filePreview {
 	p := filePreview{path: path, ready: true}
 	info, err := os.Stat(path)
 	if err != nil {
-		p.detail = "此位置不可用：" + err.Error()
+		p.detail = tr("此位置不可用：") + err.Error()
 		return p
 	}
 	p.detail = info.ModTime().Format("2006-01-02 15:04")
@@ -115,12 +115,12 @@ func readPreview(ctx context.Context, path string) filePreview {
 			names = append(names, err.Error())
 		}
 		if len(names) == 0 {
-			names = append(names, "空文件夹")
+			names = append(names, tr("空文件夹"))
 		}
 		p.text = strings.Join(names, "\n")
 		return p
 	}
-	p.detail = fmt.Sprintf("%s · %d 字节", p.detail, info.Size())
+	p.detail = fmt.Sprintf(tr("%s · %d 字节"), p.detail, info.Size())
 	if !info.Mode().IsRegular() {
 		return p
 	}
@@ -128,15 +128,15 @@ func readPreview(ctx context.Context, path string) filePreview {
 	switch ext {
 	case ".pdf":
 		if info.Size() > maxPreviewPDF {
-			p.text = "PDF 过大，无法预览"
+			p.text = tr("PDF 过大，无法预览")
 			return p
 		}
 		img, err := renderPDFPreview(ctx, path)
 		if err != nil {
-			p.text = "无法预览 PDF，请用默认应用打开"
+			p.text = tr("无法预览 PDF，请用默认应用打开")
 			return p
 		}
-		p.detail += " · 第 1 页"
+		p.detail += tr(" · 第 1 页")
 		p.image = ui.NewBitmap(img)
 		return p
 	case ".zip", ".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp", ".epub":
@@ -191,7 +191,7 @@ func (a *application) drawPreview(c *ui.Context) {
 			ui.Text(c, filepath.Base(p.path)).FontWeight(650).MaxLines(1).Ellipsis("…").Tooltip(p.path)
 			ui.Text(c, p.detail).FontSize(11).TextColor(c.Theme().TextMuted).MaxLines(1).Ellipsis("…")
 		})
-		glyphButton(c, launchIcon, "用默认应用打开", false, false).OnClick(func() { a.openFile(p.path) })
+		glyphButton(c, launchIcon, tr("用默认应用打开"), false, false).OnClick(func() { a.openFile(p.path) })
 	})
 	panel := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Background(c.Theme().Surface).Radius(8).Clip()
 	panel.Children(func() {
@@ -201,9 +201,9 @@ func (a *application) drawPreview(c *ui.Context) {
 		case p.text != "":
 			ui.Scroll(c).Fill().Children(func() { ui.Text(c, p.text).FillWidth().Wrap().Padding(9) })
 		default:
-			label := "此类型可用默认应用打开"
+			label := tr("此类型可用默认应用打开")
 			if !p.ready {
-				label = "正在读取预览…"
+				label = tr("正在读取预览…")
 			}
 			ui.Box(c).Fill().Center().Children(func() { ui.Text(c, label).TextColor(c.Theme().TextMuted) })
 		}

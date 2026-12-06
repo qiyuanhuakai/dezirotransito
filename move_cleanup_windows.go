@@ -34,7 +34,7 @@ func identityOf(f *os.File) (fileIdentity, bool, error) {
 		return fileIdentity{}, false, err
 	}
 	if i.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return fileIdentity{}, false, fmt.Errorf("路径已变为重解析点：%s", f.Name())
+		return fileIdentity{}, false, fmt.Errorf(tr("路径已变为重解析点：%s"), f.Name())
 	}
 	return fileIdentity{i.VolumeSerialNumber, i.FileIndexHigh, i.FileIndexLow, i.LastWriteTime.Nanoseconds(), int64(i.FileSizeHigh)<<32 | int64(i.FileSizeLow)}, i.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0, nil
 }
@@ -74,7 +74,7 @@ func (batch *transferBatch) cleanMovedTree(ctx context.Context, source, dest str
 			return err
 		}
 		if id != manifest[rel] {
-			return fmt.Errorf("源已更改：%s", src.Name())
+			return fmt.Errorf(tr("源已更改：%s"), src.Name())
 		}
 		dst, err := openMoveFile(filepath.Join(dest, rel), windows.GENERIC_READ, windows.FILE_SHARE_READ)
 		if err != nil {
@@ -86,7 +86,7 @@ func (batch *transferBatch) cleanMovedTree(ctx context.Context, source, dest str
 			return err
 		}
 		if destDir != isDir {
-			return fmt.Errorf("目标类型已更改：%s", dst.Name())
+			return fmt.Errorf(tr("目标类型已更改：%s"), dst.Name())
 		}
 		if !isDir {
 			release, err := batch.acquire(ctx, id.size)
@@ -145,7 +145,7 @@ func (batch *transferBatch) cleanMovedTree(ctx context.Context, source, dest str
 func equalData(ctx context.Context, a, b *os.File, left, right []byte) error {
 	err := wincopy.Equal(ctx, a.Fd(), b.Fd(), left, right)
 	if errors.Is(err, windows.ERROR_CRC) {
-		return fmt.Errorf("源与目标内容不同：%s", a.Name())
+		return fmt.Errorf(tr("源与目标内容不同：%s"), a.Name())
 	}
 	return err
 }
@@ -193,7 +193,7 @@ func namedStreams(f *os.File) ([]string, error) {
 			}
 			buf = buf[next:]
 		}
-		return nil, fmt.Errorf("无效的数据流信息：%s", f.Name())
+		return nil, fmt.Errorf(tr("无效的数据流信息：%s"), f.Name())
 	}
-	return nil, fmt.Errorf("无法枚举全部数据流：%s", f.Name())
+	return nil, fmt.Errorf(tr("无法枚举全部数据流：%s"), f.Name())
 }

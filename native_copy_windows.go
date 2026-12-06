@@ -113,7 +113,7 @@ func copyNativeFileWithFlags(ctx context.Context, source, dest string, directory
 		if status>>16 == 0x8007 {
 			return &fs.PathError{Op: "CopyFile2", Path: source, Err: syscall.Errno(status & 0xffff)}
 		}
-		return fmt.Errorf("CopyFile2 返回 HRESULT 0x%08X", status)
+		return fmt.Errorf(tr("CopyFile2 返回 HRESULT 0x%08X"), status)
 	}
 	if tiny {
 		progressFrom(ctx).add(size)

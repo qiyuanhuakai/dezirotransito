@@ -24,11 +24,12 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.5"
+var version = "0.3.6"
 
 const (
 	appName                 = "dezirotransito"
 	shelfWidth, shelfHeight = 316, 296
+	detailMinWidth          = 360
 	edgeLip, orbSize        = 6, 36
 )
 
@@ -61,14 +62,22 @@ type application struct {
 	window                                *mygo.Window
 	edge                                  edgeWindow
 	tray                                  *mygo.Tray
+	trayMenu                              *mygo.Menu
 	icon                                  *ui.Bitmap
 	view                                  string
 	status, saveIssue                     string
 	shortcut, shortcutKeys, shortcutIssue string
 	recording                             bool
+	started                               bool
+	recordingShelf                        string
+	shelfBindingsOpen                     bool
 	settingsTab                           string
+	languageChoice                        string
 	shelfSize                             mygo.Rectangle
 	orbExpanded, orbPointed               bool
+	orbSawPointer                         bool
+	orbGroup, orbGroupPage, orbFilePage   int
+	orbDrag                               orbGesture
 	openBatches                           map[uint64]bool
 	orbGeneration                         uint64
 	orbTimer                              *time.Timer
@@ -143,11 +152,8 @@ func main() {
 	}
 	mygo.App.SetName(appName)
 	mygo.App.SetVersion(version)
-	if runtime.GOOS == "darwin" {
-		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-			{Label: appName, Submenu: []*mygo.MenuItem{{Label: "退出 " + appName, Role: mygo.RoleQuit}}},
-		}))
-	} else {
+	mygo.App.SetLanguages("zh-Hans", "en", "eo")
+	if runtime.GOOS != "darwin" {
 		mygo.App.SetMenu(nil)
 	}
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -164,7 +170,7 @@ func main() {
 	}
 	a.state, err = loadShelf(a.statePath)
 	if err != nil {
-		a.saveIssue = "无法读取暂存架：" + err.Error()
+		a.saveIssue = tr("无法读取暂存架：") + err.Error()
 		// Preserve damaged state for recovery before writing any updates.
 		if err := os.Rename(a.statePath, a.statePath+".invalid-"+time.Now().Format("20060102T150405.000000000")); err != nil {
 			a.statePath = ""
@@ -178,7 +184,7 @@ func main() {
 		mygo.RunOnMain(func() {
 			a.saveIssue = ""
 			if err != nil {
-				a.saveIssue = "无法保存文件架：" + err.Error()
+				a.saveIssue = tr("无法保存文件架：") + err.Error()
 			}
 			if a.window != nil {
 				a.invalidateShelf()
@@ -194,7 +200,7 @@ func main() {
 		a.handleArgs(args, cwd)
 	})
 	mygo.App.OnActivate(func(visible bool) {
-		if !visible && a.passive == "" {
+		if !visible && a.passive == "" && (a.started || !a.state.Preferences.SilentStart) {
 			a.show("")
 		}
 	})
@@ -206,7 +212,7 @@ func main() {
 			if a.archiveCancel != nil {
 				a.archiveCancel()
 			}
-			a.status = "正在清理文件任务…"
+			a.status = tr("正在清理文件任务…")
 			a.pending = true
 			e.PreventDefault()
 			return
@@ -254,7 +260,7 @@ func (a *application) createShelfWindow() {
 			a.blurTimer.Stop()
 		}
 	})
-	a.window.OnBlur(func() { a.recording = false; a.armBlur() })
+	a.window.OnBlur(func() { a.recording = false; a.recordingShelf = ""; a.armBlur() })
 	_ = a.window.SetIcon(iconPNG)
 	a.applyMaterial()
 }
@@ -323,49 +329,70 @@ func (a *application) start(args []string) {
 		go a.probeFiles()
 	}
 
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "打开文件架", Click: func(*mygo.MenuItem, *mygo.Window) { a.closeDetail(); a.show("") }},
-		{Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings(); a.show("") }},
-		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+	setLanguage(mygo.App.Locale())
+	a.languageChoice = mygo.App.ChosenLocale()
+	a.setMacAppMenu()
+	a.trayMenu = a.newTrayMenu()
+	mygo.App.OnLocaleChanged(func(language string) {
+		setLanguage(language)
+		a.languageChoice = mygo.App.ChosenLocale()
+		a.setMacAppMenu()
+		a.trayMenu = a.newTrayMenu()
+		if a.tray != nil && runtime.GOOS != "darwin" {
+			a.tray.SetMenu(a.trayMenu)
+		}
+		a.invalidateShelf()
+		if a.edge != nil {
+			a.edge.Invalidate()
+		}
 	})
 	var err error
-	a.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: iconPNG, ToolTip: appName, Menu: menu})
+	a.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: iconPNG, ToolTip: appName, Menu: a.trayMenu})
 	if err == nil {
 		if runtime.GOOS == "darwin" {
 			a.tray.SetMenu(nil)
-			a.tray.OnRightClick(func() { menu.Popup(nil) })
+			a.tray.OnRightClick(func() { a.trayMenu.Popup(nil) })
 		}
 		a.tray.OnClick(a.toggleShelf)
 	} else {
-		a.status = "当前桌面未显示托盘入口"
+		a.status = tr("当前桌面未显示托盘入口")
 	}
 	a.bindShortcut(a.state.Preferences.Shortcut)
 	a.placeEdge()
 	mygo.Screen.OnDisplaysChanged(a.placeEdge)
-	if !mygo.App.WasOpenedAtLogin() || a.state.Preferences.Pinned || a.tray == nil {
+	canReopen := a.shortcut != "" || a.edge != nil || a.canShake && a.state.Preferences.Shake
+	if showShelfAtLaunch(a.state.Preferences, mygo.App.WasOpenedAtLogin(), a.tray != nil, canReopen) {
 		a.show("")
 	}
 	cwd, _ := os.Getwd()
 	a.handleArgs(args, cwd)
+	a.started = true
 	if !a.shelfVisible() {
 		a.scheduleIdle()
 	}
 }
 
+func showShelfAtLaunch(p preferences, openedAtLogin, hasTray, canReopen bool) bool {
+	if p.SilentStart {
+		return !hasTray && !canReopen
+	}
+	return !openedAtLogin || p.Pinned || !hasTray
+}
+
 func (a *application) handleArgs(args []string, cwd string) {
 	if len(args) == 2 && args[0] == "--paste-to" && runtime.GOOS == "windows" {
 		if a.cancel != nil {
-			a.note("已有复制正在进行")
+			a.note(tr("已有复制正在进行"))
 			return
 		}
 		directory, err := canonicalDirectory(filepath.Clean(args[1]))
 		if err != nil {
-			a.note("目标目录不可用：" + err.Error())
+			a.note(tr("目标目录不可用：") + err.Error())
 			return
 		}
 		paths, err := mygo.Clipboard.ReadFiles()
 		if err != nil || len(paths) == 0 {
-			a.note("系统剪贴板中没有可粘贴的文件")
+			a.note(tr("系统剪贴板中没有可粘贴的文件"))
 			return
 		}
 		a.transferPaths, a.destination = paths, directory
@@ -397,17 +424,18 @@ func (a *application) bindShortcut(next string) bool {
 	a.shortcutIssue, a.shortcutKeys = "", ""
 	if next != "" {
 		err := mygo.GlobalShortcut.RegisterWith(next, mygo.GlobalShortcutOptions{
-			Description: "打开 dezirotransito 文件架",
+			Description: tr("打开 dezirotransito 文件架"),
 			OnKeys: func(keys string) {
 				a.shortcutKeys = keys
 				if keys == "" {
-					a.shortcutIssue = "系统未绑定此快捷键"
+					a.shortcutIssue = tr("系统未绑定此快捷键")
 				}
 				a.invalidateShelf()
 			},
 		}, func() {
-			if a.recording {
+			if a.recording || a.recordingShelf != "" {
 				a.recording = false
+				a.recordingShelf = ""
 				a.shortcutIssue = ""
 				a.invalidateShelf()
 				return
@@ -420,7 +448,7 @@ func (a *application) bindShortcut(next string) bool {
 			}
 		})
 		if err != nil {
-			a.shortcutIssue = "快捷键不可用：" + err.Error()
+			a.shortcutIssue = tr("快捷键不可用：") + err.Error()
 			return false
 		}
 	}
@@ -446,13 +474,14 @@ func (a *application) openDetail(view string) {
 		if a.view == "" {
 			a.shelfSize = mygo.Rectangle{Width: w, Height: h}
 		}
-		a.window.SetMinimumSize(360, 300)
+		a.window.SetMinimumSize(detailMinWidth, 300)
 		if a.view == "" {
 			a.window.SetSize(396, max(480, min(h, 620)))
 		}
 	}
 	a.view = view
 	a.recording = false
+	a.recordingShelf = ""
 	if a.window != nil {
 		a.invalidateShelf()
 	}
@@ -617,6 +646,7 @@ func (a *application) placeEdge() {
 	if !a.canEdge || a.state.Preferences.Edge == "off" {
 		a.edgeKind = ""
 		a.orbPointed, a.orbExpanded, a.edgeHover = false, false, false
+		a.orbSawPointer = false
 		a.orbGeneration++
 		a.edge = nil
 		for kind, window := range a.edgeWindows {
@@ -629,7 +659,7 @@ func (a *application) placeEdge() {
 	if work.Width < orbSize || work.Height < orbSize {
 		return
 	}
-	b := edgeBounds(work, a.state.Preferences.Edge, a.orbExpanded, a.state.Preferences.EdgeOffset)
+	b := edgeBounds(work, a.state.Preferences.Edge, false, a.state.Preferences.EdgeOffset)
 	kind := "edge"
 	fixed := runtime.GOOS != "windows"
 	if fixed {
@@ -638,8 +668,11 @@ func (a *application) placeEdge() {
 		if b.Width > b.Height {
 			kind = "horizontal"
 		}
-		if a.orbExpanded {
-			kind = "orb"
+	}
+	if a.orbExpanded {
+		geometry := orbGeometry(a.state.Preferences.Edge)
+		if bounds := geometry.bounds(work, a.state.Preferences.EdgeOffset); bounds.Width != 0 {
+			kind, b = "orb", bounds
 		}
 	}
 	if a.edgeWindows == nil {
@@ -649,9 +682,9 @@ func (a *application) placeEdge() {
 	a.edgeKind = kind
 	next := a.edgeWindows[kind]
 	if next == nil {
-		title := appName + " · 边缘入口"
+		title := appName + tr(" · 边缘入口")
 		if kind == "orb" {
-			title = appName + " · 悬浮球"
+			title = appName + tr(" · 悬浮球")
 		}
 		opts := mygo.WindowOptions{
 			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
@@ -663,7 +696,12 @@ func (a *application) placeEdge() {
 			opts.MinWidth, opts.MinHeight = b.Width, b.Height
 			opts.MaxWidth, opts.MaxHeight = b.Width, b.Height
 		}
-		next = createEdgeWindow(a, opts)
+		if kind == "orb" {
+			opts.DisableShadow = true
+			next = mygo.NewWindow(opts)
+		} else {
+			next = createEdgeWindow(a, opts)
+		}
 		a.edgeWindows[kind] = next
 	}
 	a.edge = next
@@ -675,6 +713,12 @@ func (a *application) placeEdge() {
 	}
 	if previous != nil && previous != next {
 		previous.Hide()
+		if previous == a.edgeWindows["orb"] {
+			delete(a.edgeWindows, "orb")
+			previous.Destroy()
+			a.orbDrag = orbGesture{}
+			a.orbSawPointer = false
+		}
 	}
 	next.Invalidate()
 }
@@ -731,7 +775,7 @@ func (a *application) togglePin() {
 
 func (a *application) hide() {
 	if a.window != nil && a.tray == nil && a.shortcut == "" && (!a.canEdge || a.state.Preferences.Edge == "off") {
-		a.note("请先启用快捷键或边缘入口")
+		a.note(tr("请先启用快捷键或边缘入口"))
 		return
 	}
 	a.closeDetail()
@@ -786,7 +830,7 @@ func (a *application) receiveFiles(paths []string) {
 func (a *application) add(paths []string) {
 	count, matched := a.state.add(paths)
 	if len(matched) == 0 {
-		a.note("没有可暂存的本地文件")
+		a.note(tr("没有可暂存的本地文件"))
 		return
 	}
 	a.selected.Clear()
@@ -802,9 +846,9 @@ func (a *application) add(paths []string) {
 		a.save()
 	}
 	if count == len(matched) {
-		a.note(fmt.Sprintf("已加入 %d 项", count))
+		a.note(fmt.Sprintf(tr("已加入 %d 项"), count))
 	} else {
-		a.note(fmt.Sprintf("已加入 %d 项 · 已选中 %d 项重复文件", count, len(matched)-count))
+		a.note(fmt.Sprintf(tr("已加入 %d 项 · 已选中 %d 项重复文件"), count, len(matched)-count))
 	}
 }
 
@@ -832,7 +876,7 @@ func (a *application) remove(paths map[string]bool) {
 		})
 	})
 	a.save()
-	a.note(fmt.Sprintf("已移除 %d 项", len(removed)))
+	a.note(fmt.Sprintf(tr("已移除 %d 项"), len(removed)))
 }
 
 func (a *application) restore() {
@@ -842,7 +886,7 @@ func (a *application) restore() {
 	a.state.undo(a.undo)
 	a.undo = nil
 	a.save()
-	a.note("已撤销移除")
+	a.note(tr("已撤销移除"))
 }
 
 func (a *application) selectedKeys() map[string]bool {
@@ -895,7 +939,7 @@ func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf b
 				a.edge.Invalidate()
 			}
 			if result.Err != nil {
-				a.note("拖放失败：" + result.Err.Error())
+				a.note(tr("拖放失败：") + result.Err.Error())
 			}
 			if result.Canceled || result.Err != nil || result.Operation != transfer.Copy {
 				a.armBlur()
@@ -908,7 +952,7 @@ func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf b
 				}
 				a.remove(keys)
 			} else {
-				a.note(fmt.Sprintf("已拖出 %d 项", len(dragged)))
+				a.note(fmt.Sprintf(tr("已拖出 %d 项"), len(dragged)))
 			}
 			if a.state.Preferences.HideAfterDrag && !a.state.Preferences.Pinned {
 				a.hide()
@@ -920,7 +964,7 @@ func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf b
 func (a *application) clipboardPaste() {
 	paths, err := mygo.Clipboard.ReadFiles()
 	if err != nil || len(paths) == 0 {
-		a.note("系统剪贴板中没有文件")
+		a.note(tr("系统剪贴板中没有文件"))
 		return
 	}
 	a.add(paths)
@@ -929,7 +973,7 @@ func (a *application) clipboardPaste() {
 func (a *application) clipboardCopy(keys map[string]bool, pathsOnly bool) {
 	paths := a.paths(keys, !pathsOnly)
 	if len(paths) == 0 {
-		a.note("请选择可复制的项目")
+		a.note(tr("请选择可复制的项目"))
 		return
 	}
 	var err error
@@ -939,16 +983,16 @@ func (a *application) clipboardCopy(keys map[string]bool, pathsOnly bool) {
 		err = mygo.Clipboard.WriteFiles(paths...)
 	}
 	if err != nil {
-		a.note("无法写入剪贴板：" + err.Error())
+		a.note(tr("无法写入剪贴板：") + err.Error())
 		return
 	}
-	a.note(fmt.Sprintf("已复制 %d 项到剪贴板", len(paths)))
+	a.note(fmt.Sprintf(tr("已复制 %d 项到剪贴板"), len(paths)))
 }
 
 func (a *application) addFromDialog(directory bool) {
-	options := mygo.OpenDialogOptions{Parent: a.window, Title: "加入文件", Multiple: true}
+	options := mygo.OpenDialogOptions{Parent: a.window, Title: tr("加入文件"), Multiple: true}
 	if directory {
-		options.Title, options.Directory = "加入文件夹", true
+		options.Title, options.Directory = tr("加入文件夹"), true
 	}
 	paths, err := a.openFileDialog(options)
 	if err != nil {
@@ -960,7 +1004,7 @@ func (a *application) addFromDialog(directory bool) {
 
 func (a *application) chooseDirectory() {
 	paths, err := a.openFileDialog(mygo.OpenDialogOptions{
-		Parent: a.window, Title: "选择复制目标", Directory: true, CreateDirectories: true,
+		Parent: a.window, Title: tr("选择复制目标"), Directory: true, CreateDirectories: true,
 	})
 	if err != nil {
 		a.note(err.Error())
@@ -971,12 +1015,12 @@ func (a *application) chooseDirectory() {
 
 func (a *application) setDestination(paths []string) {
 	if len(paths) != 1 {
-		a.note("请选择一个目录作为目标")
+		a.note(tr("请选择一个目录作为目标"))
 		return
 	}
 	directory, err := canonicalDirectory(paths[0])
 	if err != nil {
-		a.note("目标目录不可用：" + err.Error())
+		a.note(tr("目标目录不可用：") + err.Error())
 		return
 	}
 	a.destination = directory
@@ -1051,7 +1095,7 @@ func (a *application) startTransfer(retry bool, move bool) {
 			a.meter = nil
 			a.transferPaths = nil
 			done, skipped, remaining := a.state.Transfer.counts()
-			a.note(fmt.Sprintf("传输完成 %d · 跳过 %d · 待处理 %d", done, skipped, remaining))
+			a.note(fmt.Sprintf(tr("传输完成 %d · 跳过 %d · 待处理 %d"), done, skipped, remaining))
 			if a.pending && a.archiveCancel == nil {
 				mygo.App.Quit()
 			}
