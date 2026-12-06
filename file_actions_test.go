@@ -122,14 +122,15 @@ func TestBatchActionsRemoveAndRestoreReferences(t *testing.T) {
 func TestPreviewShowsTextAndDirectoryContents(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "notes.txt")
-	text := strings.Repeat("预览", 12000)
+	text := strings.Repeat("预览", previewTextLimit/len("预览")+1)
 	if err := os.WriteFile(file, []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if p := readPreview(t.Context(), file); !p.ready || !strings.HasPrefix(p.text, "预览") || !strings.HasSuffix(p.text, "…") {
-		t.Fatal(p.detail)
+	if p := readPreview(t.Context(), file); !p.ready || !p.hasText || !p.textClipped ||
+		!strings.HasPrefix(p.text, "预览") || !strings.HasPrefix(text, p.text) || len(p.text)%len("预") != 0 {
+		t.Fatalf("text preview did not stop at a character boundary: %d bytes, clipped=%t", len(p.text), p.textClipped)
 	}
-	if p := readPreview(t.Context(), dir); p.text != "notes.txt" {
-		t.Fatal(p.text)
+	if p := readPreview(t.Context(), dir); len(p.entries) != 1 || p.entries[0].name != "notes.txt" || p.entries[0].directory {
+		t.Fatalf("directory entries: %+v", p.entries)
 	}
 }

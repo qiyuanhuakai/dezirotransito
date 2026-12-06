@@ -102,6 +102,8 @@ var pictureIcon = fileGlyph("M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M14 8h1")
 var filmIcon = fileGlyph("M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4 M10 9l4 3-4 3z")
 var musicIcon = fileGlyph("M9 17V6l11-2v11 M9 7l11-2 M9 17c0 4-6 5-6 2 0-2 3-4 6-2 M20 15c0 4-6 5-6 2 0-2 3-4 6-2")
 var archiveIcon = fileGlyph("M3 4h18v5H3z M5 9h14v11H5z M10 13h4")
+var codeFileIcon = fileGlyph("M8 7 3 12l5 5 M16 7l5 5-5 5 M14 5l-4 14")
+var tableFileIcon = fileGlyph("M3 5h18v14H3z M3 10h18 M3 15h18 M9 5v14 M15 5v14")
 
 func fileTypeGlyph(c *ui.Context, path string, m fileMetadata) (*ui.SVG, ui.Color) {
 	icon := documentIcon
@@ -113,8 +115,13 @@ func fileTypeGlyph(c *ui.Context, path string, m fileMetadata) (*ui.SVG, ui.Colo
 		icon, color = filmIcon, c.Theme().Text
 	case ".mp3", ".wav", ".flac", ".m4a", ".ogg":
 		icon, color = musicIcon, c.Theme().Accent
-	case ".zip", ".7z", ".gz", ".rar", ".tar":
+	case ".zip", ".7z", ".gz", ".rar", ".tar", ".bz2", ".xz", ".zst", ".tgz", ".tbz", ".tbz2", ".txz", ".tzst", ".cbz", ".cbr", ".cb7", ".jar", ".apk":
 		icon, color = archiveIcon, c.Theme().Warning
+	case ".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods":
+		icon, color = tableFileIcon, c.Theme().Success
+	case ".go", ".rs", ".c", ".h", ".cpp", ".cs", ".java", ".py", ".lua", ".js", ".jsx", ".ts", ".tsx", ".rb", ".swift",
+		".kt", ".sh", ".ps1", ".bat", ".html", ".css", ".json", ".xml", ".yaml", ".yml", ".toml", ".sql", ".ini":
+		icon = codeFileIcon
 	case ".pdf":
 		color = c.Theme().Danger
 	}

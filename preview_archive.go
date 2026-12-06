@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,51 +12,39 @@ import (
 
 const previewXMLLimit = 1 << 20
 
-func previewArchive(path, ext string) string {
-	info, err := os.Stat(path)
-	if err != nil || info.Size() > 128<<20 {
-		return tr("压缩容器过大或不可读取")
-	}
-	z, err := zip.OpenReader(path)
-	if err != nil {
-		return tr("无法读取压缩容器")
-	}
-	defer z.Close()
+func readOfficeText(source io.ReaderAt, size int64, ext string) string {
+	ext = strings.ToLower(ext)
 	switch ext {
-	case ".docx":
-		if text := archiveXMLText(&z.Reader, "word/document.xml", "t", "p"); text != "" {
-			return text
-		}
-	case ".pptx":
+	case ".docx", ".docm", ".dotx", ".pptx", ".pptm", ".xlsx", ".xlsm", ".odt", ".ods", ".odp", ".epub":
+	default:
+		return ""
+	}
+	if size > 128<<20 {
+		return ""
+	}
+	z, err := zip.NewReader(source, size)
+	if err != nil {
+		return ""
+	}
+	switch ext {
+	case ".docx", ".docm", ".dotx":
+		return archiveXMLText(z, "word/document.xml", "t", "p")
+	case ".pptx", ".pptm":
 		var slides []string
 		for i := 1; i <= 6; i++ {
-			if text := archiveXMLText(&z.Reader, fmt.Sprintf("ppt/slides/slide%d.xml", i), "t", "p"); text != "" {
+			if text := archiveXMLText(z, fmt.Sprintf("ppt/slides/slide%d.xml", i), "t", "p"); text != "" {
 				slides = append(slides, fmt.Sprintf(tr("第 %d 页\n%s"), i, text))
 			}
 		}
-		if len(slides) > 0 {
-			return strings.Join(slides, "\n\n")
-		}
-	case ".xlsx":
-		if text := previewSpreadsheet(&z.Reader); text != "" {
-			return text
-		}
+		return strings.Join(slides, "\n\n")
+	case ".xlsx", ".xlsm":
+		return previewSpreadsheet(z)
 	case ".odt", ".ods", ".odp":
-		if text := archiveXMLText(&z.Reader, "content.xml", "", "p"); text != "" {
-			return text
-		}
+		return archiveXMLText(z, "content.xml", "", "p")
+	case ".epub":
+		return readEPUBText(z)
 	}
-	var names []string
-	for _, item := range z.File[:min(100, len(z.File))] {
-		names = append(names, item.Name)
-	}
-	if len(z.File) > len(names) {
-		names = append(names, "…")
-	}
-	if len(names) == 0 {
-		return tr("空压缩包")
-	}
-	return strings.Join(names, "\n")
+	return ""
 }
 
 func archiveDecoder(z *zip.Reader, name string) (*xml.Decoder, io.Closer) {

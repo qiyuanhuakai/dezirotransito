@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"image"
 	"os"
 	"path/filepath"
@@ -23,6 +24,11 @@ func TestOfficePreviewReadsDocumentAndCells(t *testing.T) {
 		{".docx", map[string]string{"word/document.xml": "<document><p><r><t>交付清单</t></r></p></document>"}, "交付清单"},
 		{".xlsx", map[string]string{"xl/sharedStrings.xml": "<sst><si><t>名称</t></si></sst>",
 			"xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c t='s'><v>0</v></c><c><v>42</v></c></row></sheetData></worksheet>"}, "名称    |    42"},
+		{".epub", map[string]string{
+			"META-INF/container.xml": "<container><rootfiles><rootfile full-path='book/book.opf'/></rootfiles></container>",
+			"book/book.opf":          "<package><manifest><item id='section' href='section.xhtml'/></manifest><spine><itemref idref='section'/></spine></package>",
+			"book/section.xhtml":     "<html><head><title>章标题</title></head><body><p>可以预览的电子书正文</p></body></html>",
+		}, "可以预览的电子书正文"},
 	} {
 		path := filepath.Join(t.TempDir(), "fixture"+test.ext)
 		f, err := os.Create(path)
@@ -45,7 +51,7 @@ func TestOfficePreviewReadsDocumentAndCells(t *testing.T) {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if got := previewArchive(path, test.ext); !strings.Contains(got, test.want) {
+		if got := readPreview(context.Background(), path).text; !strings.Contains(got, test.want) {
 			t.Fatal(test.ext, got)
 		}
 	}

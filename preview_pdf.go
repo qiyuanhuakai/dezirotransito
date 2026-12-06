@@ -22,14 +22,15 @@ const maxPreviewPDF = 32 << 20
 
 // The preview runs in a separate invocation of the app so PDFium and its
 // compiled WebAssembly pages are released when the preview finishes.
-func renderPDFPreview(ctx context.Context, path string) (image.Image, error) {
+func renderPDFPreview(ctx context.Context, source io.Reader) (image.Image, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	exe, err := executablePath()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, exe, "--render-preview-pdf", path)
+	cmd := exec.CommandContext(ctx, exe, "--render-preview-pdf", "-")
+	cmd.Stdin = io.LimitReader(source, maxPreviewPDF+1)
 	data, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -41,19 +42,23 @@ func renderPDFPreview(ctx context.Context, path string) (image.Image, error) {
 }
 
 func writePDFPreview(path string, out io.Writer) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
+	var source io.Reader = os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxPreviewPDF {
+			return errors.New("PDF exceeds preview size limit")
+		}
+		source = f
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxPreviewPDF {
-		return errors.New("PDF exceeds preview size limit")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxPreviewPDF+1))
+	data, err := io.ReadAll(io.LimitReader(source, maxPreviewPDF+1))
 	if err != nil {
 		return err
 	}

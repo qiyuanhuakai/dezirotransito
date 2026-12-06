@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.8"
+var version = "0.3.9"
 
 const (
 	appName                 = "dezirotransito"
@@ -39,18 +39,19 @@ var fileDrop = transfer.DropOptions{
 }
 
 type application struct {
-	stopClipboard func()
-	idleTimer     *time.Timer
-	idleTrimTimer *time.Timer
-	idleEpoch     uint64
-	probeTimer    *time.Timer
-	blurTimer     *time.Timer
-	dialogOpen    bool
-	closingApp    bool
-	archiveCancel context.CancelFunc
-	preview       filePreview
-	lastShelfSize mygo.Rectangle
-	updateState   updateState
+	stopClipboard  func()
+	idleTimer      *time.Timer
+	idleTrimTimer  *time.Timer
+	idleEpoch      uint64
+	probeTimer     *time.Timer
+	blurTimer      *time.Timer
+	dialogOpen     bool
+	closingApp     bool
+	archiveCancel  context.CancelFunc
+	preview        filePreview
+	previewHistory []filePreview
+	lastShelfSize  mygo.Rectangle
+	updateState    updateState
 
 	edgeWindows                           map[string]edgeWindow
 	edgeKind                              string
@@ -537,6 +538,7 @@ func (a *application) closeDetail() {
 		a.preview.request.cancel()
 	}
 	a.preview = filePreview{}
+	a.previewHistory = nil
 	a.recording = false
 }
 
