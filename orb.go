@@ -255,11 +255,12 @@ func (a *application) drawOrb(c *ui.Context) {
 	if over || incoming || a.orbSawPointer {
 		a.trackOrb(over || incoming || g.pressed || a.dragging)
 	}
-	hoverRing, hoverIndex := geometry.hit(ui.Point{X: x, Y: y}, len(inner), len(outer))
+	hoverRing, hoverIndex := -1, -1
+	if over {
+		hoverRing, hoverIndex = geometry.hit(ui.Point{X: x, Y: y}, len(inner), len(outer))
+	}
 	if hoverRing == 1 {
 		box.Tooltip(inner[hoverIndex].name)
-	} else if hoverRing == 2 {
-		box.Tooltip(filepath.Base(outer[hoverIndex]))
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool {
 		point := ui.Point{X: ev.X, Y: ev.Y}
@@ -367,8 +368,16 @@ func (a *application) drawOrb(c *ui.Context) {
 		for i, group := range inner {
 			geometry.label(c, group.name, (orbHub+orbDivider)/2, i, len(inner), false)
 		}
+		var hoveredFile fileMetadata
 		for i, file := range outer {
-			geometry.label(c, filepath.Base(file), (orbDivider+orbRim)/2, i, len(outer), true)
+			meta := a.metadataFor(file)
+			geometry.fileBadge(c, file, meta, i, len(outer))
+			if hoverRing == 2 && hoverIndex == i {
+				hoveredFile = meta
+			}
+		}
+		if hoverRing == 2 && !g.pressed && !a.dragging && !incoming {
+			geometry.fileDetails(c, outer[hoverIndex], hoveredFile)
 		}
 	})
 }
@@ -384,6 +393,38 @@ func (g orbGesture) dragPaths() []string {
 		}
 	}
 	return paths
+}
+
+func (geometry orbGeometry) fileBadge(c *ui.Context, path string, meta fileMetadata, index, count int) {
+	const radius = (orbDivider + orbRim) / 2
+	x, y := geometry.point(radius, (float64(index)+.5)/float64(count))
+	glyph, ink := fileTypeGlyph(c, path, meta)
+	width, _ := geometry.size()
+	ui.Icon(c, glyph).Absolute().Left(max(2, min(x-8, float32(width)-18))).Top(y-18).
+		Size(16, 16).TextColor(ink).PassThrough()
+	geometry.label(c, filepath.Base(path), radius, index, count, true)
+}
+
+func (geometry orbGeometry) fileDetails(c *ui.Context, path string, meta fileMetadata) {
+	kind := tr("文件")
+	if extension := strings.TrimPrefix(filepath.Ext(path), "."); extension != "" {
+		kind = strings.ToUpper(extension)
+	}
+	switch {
+	case meta.missing:
+		kind = tr("位置失效")
+	case meta.directory:
+		kind = tr("文件夹")
+	case !meta.checked.IsZero():
+		kind += " · " + byteLabel(float64(meta.bytes))
+	}
+	x, y := geometry.project(89, 0)
+	ui.Column(c).Absolute().Left(x-67).Top(y-28).Width(134).Height(56).Padding(5, 8).
+		Justify(ui.Center).Gap(2).Radius(8).Border(1, c.Theme().Border).
+		Background(c.Theme().Surface.Alpha(1)).Label(tr("文件详情")).Description(path).PassThrough().Children(func() {
+		ui.Text(c, filepath.Base(path)).MaxLines(2).Ellipsis("…").FontSize(11).FontWeight(650).PassThrough()
+		ui.Text(c, kind).SingleLine().Ellipsis("…").FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
+	})
 }
 
 func (geometry orbGeometry) label(c *ui.Context, label string, radius float64, i, n int, filename bool) {
@@ -402,6 +443,9 @@ func (geometry orbGeometry) label(c *ui.Context, label string, radius float64, i
 				label = name
 			}
 		}
+	}
+	if filename {
+		y += 8
 	}
 	ui.Text(c, label).Absolute().Left(max(4, min(x-width/2, float32(panelWidth)-width-4))).
 		Top(max(1, min(y-9, float32(panelHeight)-19))).Width(width).Height(18).

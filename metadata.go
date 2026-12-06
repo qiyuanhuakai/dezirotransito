@@ -168,6 +168,9 @@ func (a *application) probeFiles() {
 				}
 				a.applyFileMetadata(probe.key, metadata)
 				a.invalidateShelf()
+				if a.edgeKind == "orb" && a.edge != nil {
+					a.edge.Invalidate()
+				}
 			})
 		}
 	}
@@ -250,7 +253,7 @@ func (a *application) probeMetadata(path, key string, m fileMetadata, reloadThum
 		a.metadata[key] = m
 	}
 	if a.probeContext == nil {
-		if a.window != nil && !a.shelfVisible() {
+		if a.window != nil && !a.shelfVisible() && a.edgeKind != "orb" {
 			return
 		}
 		a.probeContext, a.probeCancel = context.WithCancel(context.Background())

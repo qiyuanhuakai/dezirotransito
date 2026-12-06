@@ -1,0 +1,78 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
+	a := testApp(t)
+	a.add([]string{filepath.Join(t.TempDir(), "notes.pdf"), filepath.Join(t.TempDir(), "picture.png")})
+	v := ui.NewTester(a.draw, miniWidth, miniHeight)
+	count, ok := v.Find("2")
+	if !ok || count.X+count.W/2 < miniWidth/2-2 || count.X+count.W/2 > miniWidth/2+2 {
+		t.Fatalf("file count is not centered: %+v", count)
+	}
+	stack, ok := v.Find("文件堆叠")
+	if !ok || v.HasText("添加文件") || v.HasText("拖出全部") || v.HasText("标签管理") {
+		t.Fatal(v.Texts())
+	}
+	x, y := stack.X+stack.W/2, stack.Y+stack.H/2
+	v.Press(x, y)
+	v.Move(x+12, y)
+	if !a.dragging {
+		t.Fatal("dragging the center did not start a file drag")
+	}
+	v.Key(0, ui.KeyEscape)
+	if a.dragging {
+		t.Fatal("cancel left dragging active")
+	}
+	if err := v.RightClick("文件堆叠"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ChooseMenuItem("全选"); err != nil {
+		t.Fatal(v.Menu(), err)
+	}
+	if a.selected.Len() != 2 {
+		t.Fatal("context menu did not act on the shelf")
+	}
+}
+
+func TestOrbCanShowSmallDockWithoutRingsAndDescribeFiles(t *testing.T) {
+	a := testApp(t)
+	p := a.state.Preferences
+	work := mygo.Rectangle{Width: 1200, Height: 800}
+	if bounds, ring := edgePlacement(work, p, true); !ring || bounds.Width != orbRadius {
+		t.Fatal(bounds, ring)
+	}
+	p.DisableOrbRing = true
+	if bounds, ring := edgePlacement(work, p, true); ring || bounds.Width != orbSize || bounds.Height != orbSize {
+		t.Fatal(bounds, ring)
+	}
+	path := filepath.Join(t.TempDir(), "Guide.pdf")
+	a.add([]string{path})
+	a.metadata[pathKey(path)] = fileMetadata{checked: time.Now(), bytes: 2048}
+	a.edgeKind = "orb"
+	geometry := orbGeometry(p.Edge)
+	w, h := geometry.size()
+	v := ui.NewTester(func(c *ui.Context) { a.drawEdge(c, "orb") }, w, h)
+	t.Cleanup(func() {
+		if a.orbTimer != nil {
+			a.orbTimer.Stop()
+		}
+	})
+	x, y := geometry.point(188, .5)
+	v.Move(x, y)
+	if !v.HasText("文件详情") || !v.HasText("Guide.pdf") || !v.HasText("PDF · "+byteLabel(2048)) {
+		t.Fatal(v.Texts())
+	}
+	x, y = geometry.point(100, .5)
+	v.Move(x, y)
+	if v.HasText("文件详情") {
+		t.Fatal("file details persisted outside the file sector")
+	}
+}

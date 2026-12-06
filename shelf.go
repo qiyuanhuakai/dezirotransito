@@ -12,6 +12,8 @@ import (
 )
 
 type preferences struct {
+	DisableOrbRing          bool                  `json:"disableOrbRing,omitempty"`
+	MiniIconLimit           int                   `json:"miniIconLimit,omitempty"`
 	ShelfBindings           map[string]shelfChord `json:"shelfBindings,omitempty"`
 	SilentStart             bool                  `json:"silentStart,omitempty"`
 	TrimWindowsWorkingSet   bool                  `json:"trimWindowsWorkingSet,omitempty"`
@@ -49,6 +51,14 @@ type preferences struct {
 }
 
 const defaultIdleSeconds = 300
+const defaultMiniIconLimit, maxMiniIconLimit = 5, 8
+
+func (p preferences) miniIconLimit() int {
+	if p.MiniIconLimit < 1 {
+		return defaultMiniIconLimit
+	}
+	return min(p.MiniIconLimit, maxMiniIconLimit)
+}
 
 func (p preferences) idleSeconds() int {
 	if p.IdleSeconds > 0 && p.IdleSeconds <= 1<<31-1 {

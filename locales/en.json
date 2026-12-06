@@ -384,5 +384,14 @@
   "正在取消复制…": "Canceling copy…",
   "正在取消移动…": "Canceling move…",
   "复制进度": "Copy progress",
-  "移动进度": "Move progress"
+  "移动进度": "Move progress",
+  "按住拖出全部文件，右键打开菜单": "Drag out all files or right-click to open the menu",
+  "单击展开文件架": "Click to expand the shelf",
+  "个": "icons",
+  "文件堆叠": "File stack",
+  "文件夹": "Folder",
+  "文件图标上限": "File icon limit",
+  "文件详情": "File details",
+  "悬停展开半环": "Show quick rings on hover",
+  "应用图标": "App icon"
 }

@@ -119,6 +119,14 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 						{Value: "left", Label: tr("左侧")}, {Value: "right", Label: tr("右侧")}, {Value: "top", Label: tr("顶部")}, {Value: "bottom", Label: tr("底部")}, {Value: "off", Label: tr("关闭")},
 					}, false, !a.canEdge, func(value string) { p.Edge = value; a.orbExpanded = false; a.trackOrb(false); a.placeEdge(); a.save() })
 					if p.Edge != "off" && a.canEdge {
+						showRing := !p.DisableOrbRing
+						if kit.SettingsToggleField(c, &showRing, tr("悬停展开半环"), "", "", false) {
+							p.DisableOrbRing = !showRing
+							a.orbGeneration++
+							a.orbExpanded, a.orbPointed = false, false
+							a.placeEdge()
+							a.save()
+						}
 						label := tr("沿边水平位置")
 						if p.Edge == "left" || p.Edge == "right" {
 							label = tr("沿边垂直位置")
@@ -153,6 +161,13 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					if kit.SettingsToggleField(c, &p.RemoveAfterDrag, tr("成功拖出后移除引用"), tr("关于移除"), tr("从文件架移除后，原文件仍保留在磁盘上。"), false) {
 						a.save()
 					}
+				})
+				settingsCard(c, kit, tr("迷你文件架"), nil, func() {
+					limit := p.miniIconLimit()
+					gestureSlider(c, kit, tr("文件图标上限"), tr("个"), &limit, 1, maxMiniIconLimit, 1, func() {
+						p.MiniIconLimit = limit
+						a.save()
+					})
 				})
 				a.drawShelfBindings(c, kit)
 			case "copy":

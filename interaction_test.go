@@ -70,7 +70,7 @@ func TestCompactCountAndRestoredLayout(t *testing.T) {
 	a := testApp(t)
 	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
 	v.SetSize(miniWidth, miniHeight)
-	if !v.HasText("0") || !v.HasText("添加文件") || !v.HasText("设置") || !v.HasText("拖出全部") {
+	if !v.HasText("0") || !v.HasText("文件堆叠") || !v.HasText("设置") || v.HasText("拖出全部") || v.HasText("添加文件") {
 		t.Fatal(v.Texts())
 	}
 	path := filepath.Join(t.TempDir(), "example.txt")
@@ -315,7 +315,7 @@ func TestNarrowSettingsKeepNavigationAndActionsInsidePanel(t *testing.T) {
 		a.state.Preferences.ShakeAppMode = "allow"
 		a.view, a.settingsTab = "settings", "entry"
 		a.shakeAppsExpanded = true
-		for _, width := range []int{detailMinWidth, miniWidth} {
+		for _, width := range []int{detailMinWidth, 224} {
 			a.settingsTab = "entry"
 			v := ui.NewTester(a.draw, width, 1800)
 			nav, ok := v.Find("设置分类")

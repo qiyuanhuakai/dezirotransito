@@ -380,7 +380,7 @@ func TestMiniHeaderAnimatesIconAndControls(t *testing.T) {
 	midCount, midButton := read()
 	v.Advance(120 * time.Millisecond)
 	finalCount, finalButton := read()
-	if !(startCount > midCount && midCount > finalCount && startButton > midButton && midButton > finalButton) {
+	if !(startCount < midCount && midCount < finalCount && startButton > midButton && midButton > finalButton) {
 		t.Fatalf("count x positions %v/%v/%v; pin widths %v/%v/%v", startCount, midCount, finalCount, startButton, midButton, finalButton)
 	}
 }
@@ -391,22 +391,24 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 		a.state.Preferences.Material = material
 		v := ui.NewTester(a.draw, 420, shelfHeight)
 		for _, test := range []struct {
-			width int
-			title string
+			width      int
+			title      string
+			buttonSize float32
 		}{
-			{420, "DeziroTransito"},
-			{shelfWidth, "DT"},
-			{258, "0"},
-			{miniWidth, ""},
-			{shelfWidth, "DT"},
+			{420, "DeziroTransito", 32},
+			{shelfWidth, "DT", 32},
+			{258, "0", 32},
+			{205, "0", 24},
+			{miniWidth, "", 24},
+			{shelfWidth, "DT", 32},
 		} {
 			v.SetSize(test.width, shelfHeight)
 			v.Advance(200 * time.Millisecond)
 			if test.title == "" {
-				if !v.HasText("展开文件架") || !v.HasText("拖出全部") || v.HasText("排列方式") {
+				if !v.HasText("应用图标") || !v.HasText("文件堆叠") || v.HasText("排列方式") || v.HasText("标签管理") || v.HasText("拖出全部") {
 					t.Fatalf("%s at %d: expected mini shelf, got %v", material, test.width, v.Texts())
 				}
-				for _, label := range []string{"展开文件架", "保持展开", "标签管理", "设置", "收起文件架"} {
+				for _, label := range []string{"保持展开", "设置", "收起文件架"} {
 					button, ok := v.Find(label)
 					if !ok || button.W < 23.9 || button.W > 24.1 || button.H < 23.9 || button.H > 24.1 {
 						t.Fatalf("%s at %d: %q has unexpected bounds %+v", material, test.width, label, button)
@@ -422,12 +424,12 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 			if test.title == "0" && (v.HasText("DT") || v.HasText("DeziroTransito")) {
 				t.Fatalf("%s at %d: expected the file count without title text, got %v", material, test.width, v.Texts())
 			}
-			if !ok || title.X < shelfPadding+headerIconSize || v.HasText("展开文件架") {
+			if !ok || title.X < shelfPadding+19 || v.HasText("文件堆叠") {
 				t.Fatalf("%s at %d: expected %q with app icon, got %+v (%v)", material, test.width, test.title, title, v.Texts())
 			}
 			for _, label := range []string{"排列方式", "保持展开", "标签管理", "设置", "收起文件架"} {
 				button, ok := v.Find(label)
-				if !ok || button.W != 32 || button.H != 32 || button.X < title.X+title.W || button.X+button.W > float32(test.width) {
+				if !ok || button.W != test.buttonSize || button.H != test.buttonSize || button.X < title.X+title.W || button.X+button.W > float32(test.width) {
 					t.Fatalf("%s at %d: %q has unexpected bounds %+v", material, test.width, label, button)
 				}
 			}

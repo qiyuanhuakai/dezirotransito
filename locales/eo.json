@@ -384,5 +384,14 @@
   "正在取消复制…": "Nuligante kopiadon…",
   "正在取消移动…": "Nuligante movadon…",
   "复制进度": "Kopiada progreso",
-  "移动进度": "Movada progreso"
+  "移动进度": "Movada progreso",
+  "按住拖出全部文件，右键打开菜单": "Trenu ĉiujn dosierojn eksteren aŭ dekstre alklaku por la menuo",
+  "单击展开文件架": "Alklaku por pligrandigi la breton",
+  "个": "bildsimboloj",
+  "文件堆叠": "Dosierstako",
+  "文件夹": "Dosierujo",
+  "文件图标上限": "Limo de dosieraj bildsimboloj",
+  "文件详情": "Dosieraj detaloj",
+  "悬停展开半环": "Montri rapidringojn ĉe ŝvebo",
+  "应用图标": "Aplikaĵa bildsimbolo"
 }

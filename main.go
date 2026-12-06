@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.6"
+var version = "0.3.7"
 
 const (
 	appName                 = "dezirotransito"
@@ -659,7 +659,8 @@ func (a *application) placeEdge() {
 	if work.Width < orbSize || work.Height < orbSize {
 		return
 	}
-	b := edgeBounds(work, a.state.Preferences.Edge, false, a.state.Preferences.EdgeOffset)
+	p := a.state.Preferences
+	b, ring := edgePlacement(work, p, a.orbExpanded)
 	kind := "edge"
 	fixed := runtime.GOOS != "windows"
 	if fixed {
@@ -668,12 +669,12 @@ func (a *application) placeEdge() {
 		if b.Width > b.Height {
 			kind = "horizontal"
 		}
-	}
-	if a.orbExpanded {
-		geometry := orbGeometry(a.state.Preferences.Edge)
-		if bounds := geometry.bounds(work, a.state.Preferences.EdgeOffset); bounds.Width != 0 {
-			kind, b = "orb", bounds
+		if !ring && a.orbExpanded {
+			kind = "orb-small"
 		}
+	}
+	if ring {
+		kind = "orb"
 	}
 	if a.edgeWindows == nil {
 		a.edgeWindows = make(map[string]edgeWindow)
@@ -716,6 +717,9 @@ func (a *application) placeEdge() {
 		if previous == a.edgeWindows["orb"] {
 			delete(a.edgeWindows, "orb")
 			previous.Destroy()
+			if !a.shelfVisible() {
+				a.stopFileProbes()
+			}
 			a.orbDrag = orbGesture{}
 			a.orbSawPointer = false
 		}

@@ -150,7 +150,7 @@ func TestCompactListStillSelectsFiles(t *testing.T) {
 }
 
 func TestTagManagerHeaderAtSmallSizes(t *testing.T) {
-	for _, size := range [][2]int{{miniWidth, miniHeight}, {258, shelfHeight}, {shelfWidth, shelfHeight}} {
+	for _, size := range [][2]int{{205, shelfHeight}, {258, shelfHeight}, {shelfWidth, shelfHeight}} {
 		a := testApp(t)
 		v := ui.NewTester(a.draw, size[0], size[1])
 		tag, ok := v.Find("标签管理")

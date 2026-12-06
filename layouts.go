@@ -103,11 +103,11 @@ var filmIcon = fileGlyph("M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 
 var musicIcon = fileGlyph("M9 17V6l11-2v11 M9 7l11-2 M9 17c0 4-6 5-6 2 0-2 3-4 6-2 M20 15c0 4-6 5-6 2 0-2 3-4 6-2")
 var archiveIcon = fileGlyph("M3 4h18v5H3z M5 9h14v11H5z M10 13h4")
 
-func fileIcon(c *ui.Context, e shelfEntry, m fileMetadata, size float32) {
+func fileTypeGlyph(c *ui.Context, path string, m fileMetadata) (*ui.SVG, ui.Color) {
 	icon := documentIcon
 	color := c.Theme().Accent
-	switch strings.ToLower(filepath.Ext(e.Path)) {
-	case ".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg", ".tif", ".heic":
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg", ".tif", ".tiff", ".bmp", ".heic":
 		icon, color = pictureIcon, c.Theme().Success
 	case ".mp4", ".mov", ".mkv", ".webm", ".avi":
 		icon, color = filmIcon, c.Theme().Text
@@ -124,6 +124,11 @@ func fileIcon(c *ui.Context, e shelfEntry, m fileMetadata, size float32) {
 	if m.missing {
 		color = c.Theme().Warning
 	}
+	return icon, color
+}
+
+func fileIcon(c *ui.Context, e shelfEntry, m fileMetadata, size float32) {
+	icon, color := fileTypeGlyph(c, e.Path, m)
 	ui.Column(c).Size(size, size).Center().Radius(6).Background(color.Alpha(.09)).PassThrough().Children(func() {
 		if m.thumbnail != nil {
 			ui.Image(c, m.thumbnail).Fit(ui.Contain).Size(size, size).Radius(5).Clip().PassThrough()
@@ -226,43 +231,80 @@ type edgeWindow interface {
 	Destroy()
 }
 
-const miniWidth, miniHeight = 224, 84
+const miniWidth, miniHeight = 112, 84
 
-func (a *application) drawMini(c *ui.Context, kit uikit.Kit, compact float32) {
-	box := ui.Column(c).Fill().Padding(6).Gap(3).Justify(ui.Center).Label(tr("迷你文件架"))
-	if a.receiveShelf(box) {
-		box.Border(1, c.Theme().Accent)
+func (a *application) drawMini(c *ui.Context, compact, transition float32) {
+	area := ui.Column(c).Fill().Padding(5).Gap(1).Label(tr("迷你文件架"))
+	if a.receiveShelf(area) {
+		area.Border(1, c.Theme().Accent)
 	}
-	box.Children(func() {
-		ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(4).Children(func() {
-			title := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(5).DragWindow().Label(tr("文件数量")).Tooltip(tr("拖动窗口 · 双击展开"))
-			title.Children(func() {
+	area.Children(func() {
+		ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Gap(2).DragWindow().Children(func() {
+			logo := ui.ButtonBase(c).Size(21, 24).Shrink(0).Center().Radius(5).
+				Label(tr("应用图标")).Tooltip(tr("单击展开文件架")).Cursor(ui.CursorPointer).
+				FocusRing(true).OnClick(a.expandShelf)
+			if logo.Hovered() {
+				logo.Background(c.Theme().SurfaceHover)
+			}
+			logo.Children(func() {
 				if a.icon != nil {
 					a.drawHeaderIcon(c, compact)
+				} else {
+					ui.Icon(c, headerGlyphs["list"]).Size(15, 15).PassThrough()
 				}
-				ui.Text(c, fmt.Sprint(len(a.state.Entries))).FontSize(compactCountSize).FontWeight(compactCountWeight).PassThrough()
 			})
-			if title.WindowDoubleClicked() {
-				a.expandShelf()
-			}
-			headerButton(c, "list", tr("展开文件架"), false, true, compact).OnClick(a.expandShelf)
+			ui.Box(c).Grow(1).MinWidth(0).FillHeight().DragWindow()
 			headerButton(c, "pin", tr("保持展开"), a.state.Preferences.Pinned, true, compact).OnClick(a.togglePin)
-			headerButton(c, "tag", tr("标签管理"), false, true, compact).OnClick(func() { a.openTagManager(nil) })
 			headerButton(c, "settings", tr("设置"), false, true, compact).OnClick(a.openSettings)
 			headerButton(c, "hide", tr("收起文件架"), false, true, compact).OnClick(a.hide)
 		})
-		if _, h := c.Size(); h >= 120 {
-			zone := ui.Row(c).FillWidth().Grow(1).Center().DragWindow().Radius(8).Border(1, c.Theme().Border)
-			zone.Children(func() {
-				ui.Text(c, tr("拖入文件或文件夹")).FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
-			})
-			if zone.WindowDoubleClicked() {
-				a.expandShelf()
-			}
+		center := ui.Box(c).FillWidth().Grow(1).MinHeight(0).Center().Radius(9).
+			Label(tr("文件堆叠")).Tooltip(tr("按住拖出全部文件，右键打开菜单")).
+			ContextMenu(a.shelfActionsMenu)
+		count := len(a.state.Entries)
+		if count > 0 {
+			center.Cursor(ui.CursorGrab)
+			a.dragSource(center, func() []string { return a.paths(nil, true) })
 		}
-		a.drawActions(c, kit, true)
+		if center.Hovered() {
+			center.Background(c.Theme().SurfaceHover)
+		}
+		center.Children(func() { a.drawMiniStack(c, transition) })
 	})
+}
 
+func (a *application) drawMiniStack(c *ui.Context, transition float32) {
+	width, height := c.Size()
+	entries := a.state.Entries
+	limit := min(len(entries), a.state.Preferences.miniIconLimit())
+	nudge := 1 - transition
+	ui.Box(c).Size(84, 44).AlignSelf(ui.Center).PassThrough().
+		Translate((39-width/2)*nudge, -7+(30-height/2)*nudge).Children(func() {
+		const chip = 23
+		for i, entry := range entries[:limit] {
+			meta := a.metadataFor(entry.Path)
+			glyph, ink := fileTypeGlyph(c, entry.Path, meta)
+			offset := float32(i) - float32(limit-1)/2
+			ui.Box(c.Key(entry.Path)).Absolute().Left(31+offset*8).Top(22).Size(chip, chip).Center().
+				Rotate(offset*7).Radius(5).Border(1, c.Theme().Border).
+				Background(c.Theme().Surface).PassThrough().Children(func() {
+				ui.Icon(c, glyph).Size(14, 14).TextColor(ink).PassThrough()
+			})
+		}
+		ui.Row(c).Absolute().Top(7).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
+			ui.Text(c, fmt.Sprint(len(entries))).TextAlign(ui.Center).FontSize(16).FontWeight(compactCountWeight).
+				PaddingX(5).Radius(6).Background(c.Theme().Surface).PassThrough()
+		})
+	})
+}
+
+func edgePlacement(work mygo.Rectangle, p preferences, expanded bool) (mygo.Rectangle, bool) {
+	if expanded && !p.DisableOrbRing {
+		if ring := orbGeometry(p.Edge).bounds(work, p.EdgeOffset); ring.Width != 0 {
+			return ring, true
+		}
+	}
+	return edgeBounds(work, p.Edge, expanded, p.EdgeOffset), false
 }
 
 func edgeBounds(work mygo.Rectangle, side string, expanded bool, offset float64) mygo.Rectangle {
@@ -369,6 +411,9 @@ func (a *application) afterOrb(delay time.Duration, run func()) {
 }
 
 func (a *application) expandShelf() {
+	if a.window == nil {
+		return
+	}
 	w, h := a.expandedShelf.Width, a.expandedShelf.Height
 	if w <= 0 || h <= 0 {
 		w, h = shelfWidth, shelfHeight

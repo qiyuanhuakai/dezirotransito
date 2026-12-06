@@ -63,8 +63,8 @@ func (a *application) previewFile(path string) {
 	a.preview = filePreview{path: path, request: req}
 	if a.window != nil {
 		w, h := a.window.Size()
-		if compactShelf(float32(w), float32(h)) {
-			a.expandShelf()
+		if w < detailMinWidth || h < minShelfListHeight {
+			a.window.SetSize(max(w, a.expandedShelf.Width, detailMinWidth), max(h, a.expandedShelf.Height, shelfHeight))
 		}
 	}
 	a.view = "preview"
