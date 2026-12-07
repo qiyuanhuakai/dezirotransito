@@ -76,9 +76,12 @@ func (a *application) setMacAppMenu() {
 }
 
 func (a *application) newTrayMenu() *mygo.Menu {
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: tr("打开文件架"), Click: func(*mygo.MenuItem, *mygo.Window) { a.closeDetail(); a.show("") }},
-		{Label: tr("设置"), Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings(); a.show("") }},
-		{Label: tr("退出"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	})
+	actions := a.trayActions()
+	items := make([]*mygo.MenuItem, 0, len(actions))
+	for _, action := range actions {
+		items = append(items, &mygo.MenuItem{
+			Label: action.Label, Click: func(*mygo.MenuItem, *mygo.Window) { action.Run() },
+		})
+	}
+	return mygo.NewMenu(items)
 }

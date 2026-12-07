@@ -72,16 +72,7 @@ func (a *application) drawShakeAppFilter(c *ui.Context, kit uikit.Kit) {
 		width, _ := c.Size()
 		narrow := width < 412
 		action := func(label string, run func()) {
-			palette := c.Theme()
-			b := ui.ButtonBase(c).MinWidth(0).Height(32).PaddingX(8).Center().Radius(palette.Radius).
-				Label(label).Tooltip(label).Cursor(ui.CursorPointer).FocusRing(true).
-				Background(palette.Surface).Border(1, palette.Border).OnClick(run)
-			if b.Hovered() {
-				b.Background(palette.SurfaceHover)
-			}
-			b.Children(func() {
-				ui.Text(c, label).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).FontWeight(600).PassThrough()
-			})
+			b := button(c, kit, label, run).MinWidth(0).Tooltip(label)
 			if narrow {
 				b.FillWidth()
 			} else {

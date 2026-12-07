@@ -189,10 +189,6 @@ func (a *application) installUpdate() {
 	}()
 }
 
-var checkUpdateIcon = fileGlyph("M20 10 A8 8 0 1 0 18 18 M20 4 V10 H14")
-var downloadUpdateIcon = fileGlyph("M12 3 V16 M8 12 L12 16 L16 12 M4 17 V21 H20 V17")
-var restartIcon = fileGlyph("M12 3 V11 M6 6 A8 8 0 1 0 18 6")
-
 func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
 	settingsCard(c, kit, tr("后台内存"), nil, func() {
@@ -248,27 +244,28 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 				a.installUpdate()
 			}
 		}
-		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			glyphButton(c, checkUpdateIcon, tr("检查更新"), false, u.busy || u.installed).Size(32, 32).OnClick(func() { a.checkUpdate(true) })
+		kit.UpdateActions(c, func() {
+			kit.UpdateAction(c, uikit.UpdateCheck, tr("检查更新"), u.busy || u.installed).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				glyphButton(c, restartIcon, tr("立即重启"), true, a.cancel != nil || a.archiveCancel != nil || a.dragging).Size(32, 32).OnClick(a.restartAfterUpdate)
+				kit.Button(c, uikit.ButtonOptions{Label: tr("立即重启"), Primary: true, Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).
+					OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
-				glyphButton(c, downloadUpdateIcon, tr("安装更新"), true, u.busy).Size(32, 32).OnClick(a.installUpdate)
+				kit.UpdateAction(c, uikit.UpdateInstall, tr("安装更新"), u.busy).OnClick(a.installUpdate)
 			}
-			kit.IconButton(c, "open", tr("发布页"), false, false).OnClick(func() { mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases") })
+			kit.UpdateAction(c, uikit.UpdateReleases, tr("发布页"), false).OnClick(func() {
+				mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases")
+			})
 		})
 		if d := u.download; d != nil {
 			total, received := d.total.Load(), d.downloaded.Load()
 			fraction := float64(-1)
+			amount := ""
 			if total > 0 {
 				fraction = min(1, float64(received)/float64(total))
+				amount = fmt.Sprintf("%.1f / %.1f MiB", float64(received)/(1<<20), float64(total)/(1<<20))
 			}
-			ui.Progress(c, fraction).FillWidth()
-			if total > 0 {
-				ui.Text(c, fmt.Sprintf("%.1f / %.1f MiB", float64(received)/(1<<20), float64(total)/(1<<20))).FontSize(11).TextColor(c.Theme().TextMuted)
-			}
-		}
-		if u.status != "" {
+			kit.UpdateProgress(c, uikit.UpdateProgressOptions{Status: u.status, Amount: amount, Label: tr("安装更新"), Fraction: fraction})
+		} else if u.status != "" {
 			ui.Text(c, u.status).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
 		}
 	})

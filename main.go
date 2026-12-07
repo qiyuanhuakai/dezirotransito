@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc2"
+var version = "0.4.0-rc3"
 
 const (
 	appName                 = "dezirotransito"
@@ -65,7 +65,7 @@ type application struct {
 	window                                *mygo.Window
 	edge                                  edgeWindow
 	tray                                  *mygo.Tray
-	trayMenu                              *mygo.Menu
+	trayWindow                            *mygo.Window
 	icon                                  *ui.Bitmap
 	view                                  string
 	status, saveIssue                     string
@@ -75,6 +75,7 @@ type application struct {
 	recordingShelf                        string
 	shelfBindingsOpen                     bool
 	settingsTab                           string
+	restoreSettingsOpen                   bool
 	languageChoice                        string
 	shelfSize                             mygo.Rectangle
 	orbExpanded, orbPointed               bool
@@ -210,7 +211,7 @@ func main() {
 		a.handleArgs(args, cwd)
 	})
 	mygo.App.OnActivate(func(visible bool) {
-		if !visible && a.passive == "" && (a.started || !a.state.Preferences.SilentStart) {
+		if !visible && a.trayWindow == nil && a.passive == "" && (a.started || !a.state.Preferences.SilentStart) {
 			a.show("")
 		}
 	})
@@ -346,14 +347,15 @@ func (a *application) start(args []string) {
 	if err := a.registerDesktopActions(); err != nil {
 		log.Printf("desktop integration: %v", err)
 	}
-	a.trayMenu = a.newTrayMenu()
 	mygo.App.OnLocaleChanged(func(language string) {
 		setLanguage(language)
 		a.languageChoice = mygo.App.ChosenLocale()
 		a.setMacAppMenu()
-		a.trayMenu = a.newTrayMenu()
-		if a.tray != nil && runtime.GOOS != "darwin" {
-			a.tray.SetMenu(a.trayMenu)
+		if a.tray != nil && runtime.GOOS == "linux" {
+			a.tray.SetMenu(a.newTrayMenu())
+		}
+		if a.trayWindow != nil {
+			a.trayWindow.Invalidate()
 		}
 		a.invalidateShelf()
 		if a.edge != nil {
@@ -380,24 +382,25 @@ func (a *application) start(args []string) {
 
 func (a *application) syncTray() error {
 	if a.state.Preferences.HideTray {
+		if a.trayWindow != nil {
+			a.trayWindow.Destroy()
+		}
 		if a.tray != nil {
 			a.tray.Destroy()
 			a.tray = nil
 		}
 	} else if a.tray == nil {
-		if a.trayMenu == nil {
-			a.trayMenu = a.newTrayMenu()
-		}
-		menu := a.trayMenu
-		if runtime.GOOS == "darwin" {
-			menu = nil
+		var menu *mygo.Menu
+		if runtime.GOOS == "linux" {
+			// StatusNotifier hosts draw their exported menu and send no secondary clicks.
+			menu = a.newTrayMenu()
 		}
 		tray, err := mygo.NewTray(mygo.TrayOptions{Icon: iconPNG, ToolTip: appName, Menu: menu})
 		if err != nil {
 			return err
 		}
-		if runtime.GOOS == "darwin" {
-			tray.OnRightClick(func() { a.trayMenu.Popup(nil) })
+		if runtime.GOOS != "linux" {
+			tray.OnRightClick(a.showTrayMenu)
 		}
 		tray.OnClick(a.toggleShelf)
 		a.tray = tray
@@ -538,6 +541,7 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
+	a.restoreSettingsOpen = false
 	if a.view == "transfer" {
 		a.targetEpoch++
 		a.targetChecks = nil

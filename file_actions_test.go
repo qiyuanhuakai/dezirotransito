@@ -89,7 +89,7 @@ func TestBatchActionsRemoveAndRestoreReferences(t *testing.T) {
 			a.state.Preferences.Layout = layout
 			a.state.add([]string{first, second})
 			a.state.add([]string{third})
-			v := ui.NewTester(func(c *ui.Context) { c.SetMenuPresentation(ui.PopoverMenus); a.draw(c) }, 356, 350)
+			v := ui.NewTester(a.draw, 356, 350)
 			target := "1.txt"
 			if layout == "rack" {
 				target = "批次 1"

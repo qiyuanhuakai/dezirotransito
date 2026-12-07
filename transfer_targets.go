@@ -91,17 +91,17 @@ func (a *application) canSend(path string) bool {
 	return len(a.transferPaths) > 0 && path != "" && a.targetChecks[pathKey(path)] == targetReady
 }
 
-func (a *application) targetLabel(c *ui.Context, path string) {
-	label, color := tr("检查中…"), c.Theme().TextMuted
+func (a *application) targetLabel(c *ui.Context, kit uikit.Kit, path string) {
+	label, tone := tr("检查中…"), uikit.ItemStatusPending
 	switch a.targetChecks[pathKey(path)] {
 	case targetReady:
-		label, color = tr("可用"), c.Theme().Accent
+		label, tone = tr("可用"), uikit.ItemStatusPositive
 	case targetMissing:
-		label, color = tr("不可用"), c.Theme().Warning
+		label, tone = tr("不可用"), uikit.ItemStatusNegative
 	case targetTimeout:
-		label, color = tr("检查超时"), c.Theme().Warning
+		label, tone = tr("检查超时"), uikit.ItemStatusNegative
 	}
-	ui.Text(c, label).FontSize(11).TextColor(color)
+	kit.ItemCardStatus(c, label, tone)
 }
 
 func (a *application) pinButton(c *ui.Context, kit uikit.Kit, path string) {
@@ -144,30 +144,34 @@ func (a *application) drawTargetList(c *ui.Context, kit uikit.Kit) {
 				}
 				kind = tr("最近使用")
 			}
-			ui.Column(c.Key(pathKey(path))).FillWidth().Padding(8).Gap(5).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, kind).FontSize(11).Grow(1).TextColor(c.Theme().TextMuted)
-					a.targetLabel(c, path)
-				})
-				ui.Text(c, path).FillWidth().Wrap().FontSize(12).Selectable().Tooltip(path)
-				ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-					a.pinButton(c, kit, path)
-					ui.Box(c).Grow(1).MinWidth(0)
-					for _, move := range []bool{false, true} {
-						title := tr("复制")
-						if move {
-							title = tr("移动")
-						}
-						kit.Button(c, uikit.ButtonOptions{Label: title, Disabled: !a.canSend(path)}).Height(26).OnClick(func() {
-							if !a.canSend(path) {
-								return
-							}
-							a.destination = path
-							a.startTransfer(false, move)
+			kit.ItemCard(c.Key(pathKey(path)), uikit.ItemCardOptions{
+				Summary: path, ReadOnly: true, FlushHorizontal: true,
+				Media: func(float32) {
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, kind).FontSize(11).Grow(1).TextColor(c.Theme().TextMuted)
+							a.targetLabel(c, kit, path)
 						})
-					}
-				})
-			})
+						ui.Text(c, path).FillWidth().Wrap().FontSize(12).Selectable().Tooltip(path)
+						ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
+							a.pinButton(c, kit, path)
+							ui.Box(c).Grow(1).MinWidth(0)
+							for _, move := range []bool{false, true} {
+								title := tr("复制")
+								if move {
+									title = tr("移动")
+								}
+								kit.Button(c, uikit.ButtonOptions{Label: title, Disabled: !a.canSend(path)}).Height(26).OnClick(func() {
+									if a.canSend(path) {
+										a.destination = path
+										a.startTransfer(false, move)
+									}
+								})
+							}
+						})
+					})
+				},
+			}).FillWidth()
 		}
 	}
 }

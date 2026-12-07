@@ -2,12 +2,13 @@ package main
 
 import (
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
 var layouts = []struct {
@@ -61,42 +62,8 @@ var inboxIcon = fileGlyph("M4 14 L7 8 L9 8 M15 8 L17 8 L20 14 M4 14 L8 14 L10 17
 var launchIcon = fileGlyph("M5 4 H12 L17 9 V20 H5 Z M12 4 V9 H17 M9 16 L13 12 M10 12 H13 V15")
 var copyToIcon = fileGlyph("M8 8 H3 V21 H15 V17 M8 3 H16 L20 7 V15 H8 Z M16 3 V7 H20")
 var dragAllIcon = fileGlyph("M11 5 H4 V20 H19 V13 M11 13 L21 3 M14 3 H21 V10")
-var headerGlyphs = map[string]*ui.SVG{
-	"list":     fileGlyph("M8 6H20 M8 12H20 M8 18H20 M4 6h.01 M4 12h.01 M4 18h.01"),
-	"pin":      fileGlyph("M15 3 21 9 M19 7 14 12 14 16 11 19 5 13 8 10 12 10 17 5 M8 16 3 21"),
-	"tag":      fileGlyph("M3 3H12L21 12 12 21 3 12Z M8 8h.01"),
-	"settings": fileGlyph("M10 3H14L15 6 18 6 20 9 18 12 20 15 18 18 15 18 14 21H10L9 18 6 18 4 15 6 12 4 9 6 6 9 6Z M15 12A3 3 0 1 0 9 12A3 3 0 1 0 15 12"),
-	"hide":     fileGlyph("M6 6 18 18 M18 6 6 18"),
-}
-
 var undoIcon = fileGlyph("M9 4 L3 10 L9 16 M4 10 H14 C22 10 22 20 14 20")
-
-func glyphButton(c *ui.Context, icon *ui.SVG, label string, active, disabled bool) ui.Element {
-	return glyphControl(c, icon, label, active, disabled, 28, 17)
-}
-
-func glyphControl(c *ui.Context, icon *ui.SVG, label string, active, disabled bool, size, glyph float32) ui.Element {
-	b := ui.ButtonBase(c).Size(size, size).Center().Radius(size / 4).FocusRing(true).Label(label).Tooltip(label).Disabled(disabled).Selected(active)
-	ink := c.Theme().Text
-	if active {
-		ink = c.Theme().AccentText
-		b.Background(c.Theme().Accent)
-	}
-	if disabled {
-		ink = c.Theme().TextMuted.Alpha(.55)
-	} else {
-		b.Cursor(ui.CursorPointer)
-	}
-	if b.Hovered() || b.FocusVisible() {
-		if active {
-			b.Background(c.Theme().AccentHover)
-		} else {
-			b.Background(c.Theme().SurfaceHover)
-		}
-	}
-	b.Children(func() { ui.Icon(c, icon).Size(glyph, glyph).TextColor(ink).PassThrough() })
-	return b
-}
+var shelfListIcon = fileGlyph("M8 6H20 M8 12H20 M8 18H20 M4 6h.01 M4 12h.01 M4 18h.01")
 
 var pictureIcon = fileGlyph("M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M14 8h1")
 var filmIcon = fileGlyph("M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4 M10 9l4 3-4 3z")
@@ -192,7 +159,7 @@ func (a *application) drawRack(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			}
 			a.openBatches[e.Batch] = !a.openBatches[e.Batch]
 		})
-		stack.ContextMenu(func(m *ui.Menu) { a.batchMenu(m, e.Batch) })
+		attachMenu(c, kit, stack, false, func() []uikit.MenuAction { return []uikit.MenuAction{a.batchAction(e.Batch)} })
 		a.dragSource(stack, func() []string {
 			var paths []string
 			for _, item := range entries[s.index : s.index+s.count] {
@@ -240,7 +207,7 @@ type edgeWindow interface {
 
 const miniWidth, miniHeight = 112, 84
 
-func (a *application) drawMini(c *ui.Context, compact, transition float32) {
+func (a *application) drawMini(c *ui.Context, kit uikit.Kit, compact, transition float32) {
 	area := ui.Column(c).Fill().Padding(5).Gap(1).Label(tr("迷你文件架"))
 	if a.receiveShelf(area) {
 		area.Border(1, c.Theme().Accent)
@@ -251,13 +218,13 @@ func (a *application) drawMini(c *ui.Context, compact, transition float32) {
 		title.Children(func() {
 			a.shelfModeIcon(c, compact, true)
 			ui.Box(c).Grow(1).MinWidth(0).FillHeight().PassThrough()
-			headerButton(c, "pin", tr("保持展开"), a.state.Preferences.Pinned, true, compact).OnClick(a.togglePin)
-			headerButton(c, "settings", tr("设置"), false, true, compact).OnClick(a.openSettings)
-			headerButton(c, "hide", tr("收起文件架"), false, true, compact).OnClick(a.hide)
+			headerButton(c, kit, "pin", tr("保持展开"), a.state.Preferences.Pinned, true, compact).OnClick(a.togglePin)
+			headerButton(c, kit, "settings", tr("设置"), false, true, compact).OnClick(a.openSettings)
+			headerButton(c, kit, "hide", tr("收起文件架"), false, true, compact).OnClick(a.hide)
 		})
 		center := ui.Box(c).FillWidth().Grow(1).MinHeight(0).Center().Radius(9).
-			Label(tr("文件堆叠")).Tooltip(tr("按住拖出全部文件，右键打开菜单")).
-			ContextMenu(a.shelfActionsMenu)
+			Label(tr("文件堆叠")).Tooltip(tr("按住拖出全部文件，右键打开菜单"))
+		attachMenu(c, kit, center, false, a.shelfActionsMenu)
 		count := len(a.state.Entries)
 		if count > 0 {
 			center.Cursor(ui.CursorGrab)

@@ -218,10 +218,10 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "v"+version).FontSize(11).TextColor(c.Theme().TextMuted).Grow(1)
 				if a.settingsTab == "system" {
-					glyphButton(c, feedbackIcon, tr("问题反馈"), false, false).Size(32, 32).OnClick(func() {
+					glyphButton(c, kit, feedbackIcon, tr("问题反馈"), false, false, 32).OnClick(func() {
 						mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/issues/new")
 					})
-					glyphButton(c, undoIcon, tr("恢复初始设置"), false, false).Size(32, 32).OnClick(a.confirmRestoreSettings)
+					glyphButton(c, kit, undoIcon, tr("恢复初始设置"), false, false, 32).OnClick(func() { a.restoreSettingsOpen = true })
 				}
 			})
 		})
@@ -386,24 +386,17 @@ func localizedFontChoices() []uikit.SelectOption {
 	return localized
 }
 
-func (a *application) confirmRestoreSettings() {
-	if a.dialogOpen {
-		return
-	}
-	a.dialogOpen = true
-	result, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent: a.window, Type: mygo.MessageQuestion, Title: tr("恢复初始设置"),
-		Message: tr("要恢复初始设置吗？"), Detail: tr("文件架、文件标签与复制记录会保留。"),
-		Buttons: []string{tr("恢复"), tr("取消")}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0},
+func (a *application) drawRestoreConfirmation(c *ui.Context, kit uikit.Kit) {
+	kit.Confirmation(c, &a.restoreSettingsOpen, uikit.ConfirmationOptions{
+		DialogViewOptions: uikit.DialogViewOptions{Title: tr("恢复初始设置"), CloseLabel: tr("取消")},
+		Message:           tr("要恢复初始设置吗？") + "\n" + tr("文件架、文件标签与复制记录会保留。"),
+		CancelLabel:       tr("取消"),
+		ConfirmLabel:      tr("恢复"),
+		Confirm: func() {
+			a.restoreSettingsOpen = false
+			a.restoreSettings()
+		},
 	})
-	a.dialogOpen = false
-	if err != nil {
-		a.note(err.Error())
-		return
-	}
-	if result.Button == 0 {
-		a.restoreSettings()
-	}
 }
 
 func (a *application) restoreSettings() {

@@ -40,6 +40,8 @@ func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
 const (
 	shelfPadding       = 10
 	headerActionGap    = 3
+	headerButtonSize   = 32
+	compactButtonSize  = 24
 	headerBrandGap     = 7
 	headerIconSize     = 24
 	headerTitleSize    = 16
@@ -92,7 +94,7 @@ func (a *application) draw(c *ui.Context) {
 		compact := surface.Animate("header-compact", compactTarget, 160*time.Millisecond)
 		miniProgress := surface.Animate("mini-content", miniTarget, 180*time.Millisecond)
 		if mini {
-			a.drawMini(c, compact, miniProgress)
+			a.drawMini(c, kit, compact, miniProgress)
 			return
 		}
 		ui.Column(c).Fill().Padding(shelfPadding).Gap(6).Children(func() {
@@ -100,6 +102,9 @@ func (a *application) draw(c *ui.Context) {
 			switch a.view {
 			case "settings":
 				a.drawSettings(c, kit)
+				if a.restoreSettingsOpen {
+					a.drawRestoreConfirmation(c, kit)
+				}
 			case "transfer":
 				a.drawTransfer(c, kit)
 			case "preview":
@@ -128,9 +133,9 @@ func button(c *ui.Context, kit uikit.Kit, label string, fn func()) ui.Element {
 
 func (a *application) shelfHeaderTitle(c *ui.Context, condensed bool) (title string, fits bool) {
 	width, _ := c.Size()
-	buttonSize, iconSize := float32(32), float32(headerIconSize)
+	buttonSize, iconSize := float32(headerButtonSize), float32(headerIconSize)
 	if condensed {
-		buttonSize, iconSize = 24, 19
+		buttonSize, iconSize = compactButtonSize, 19
 	}
 	available := width - 2*shelfPadding - 5*(buttonSize+headerActionGap)
 	if a.icon != nil {
@@ -161,7 +166,7 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, con
 	}
 	ui.Row(c).FillWidth().Height(34).AlignItems(ui.Center).Gap(headerActionGap).Children(func() {
 		if a.view != "" {
-			kit.IconButton(c, "back", tr("返回文件架"), false, false).OnClick(a.closeDetail)
+			headerButton(c, kit, "back", tr("返回文件架"), false, false, 0).OnClick(a.closeDetail)
 		}
 		brand := ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(headerBrandGap).DragWindow()
 		brand.WindowDoubleClicked()
@@ -188,19 +193,12 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, con
 		})
 		if a.view == "" {
 			p := &a.state.Preferences
-			headerButton(c, "list", tr("排列方式"), false, condensed, compact).PopoverMenuButton(func(m *ui.Menu) {
-				for _, mode := range layouts {
-					if m.Item(tr(mode.label)).Checked(p.Layout == mode.id || p.Layout == "" && mode.id == "list").Chosen() {
-						p.Layout = mode.id
-						a.save()
-					}
-				}
-			})
-			headerButton(c, "pin", tr("保持展开"), p.Pinned, condensed, compact).OnClick(a.togglePin)
-			headerButton(c, "tag", tr("标签管理"), false, condensed, compact).OnClick(func() { a.openTagManager(nil) })
-			headerButton(c, "settings", tr("设置"), false, condensed, compact).OnClick(a.openSettings)
+			attachMenu(c, kit, headerButton(c, kit, "list", tr("排列方式"), false, condensed, compact), true, a.layoutMenu)
+			headerButton(c, kit, "pin", tr("保持展开"), p.Pinned, condensed, compact).OnClick(a.togglePin)
+			headerButton(c, kit, "tag", tr("标签管理"), false, condensed, compact).OnClick(func() { a.openTagManager(nil) })
+			headerButton(c, kit, "settings", tr("设置"), false, condensed, compact).OnClick(a.openSettings)
 		}
-		headerButton(c, "hide", tr("收起文件架"), false, condensed, compact).OnClick(a.hide)
+		headerButton(c, kit, "hide", tr("收起文件架"), false, condensed, compact).OnClick(a.hide)
 	})
 }
 
@@ -227,7 +225,7 @@ func (a *application) shelfModeIcon(c *ui.Context, compact float32, mini bool) {
 		if a.icon != nil {
 			a.drawHeaderIcon(c, compact)
 		} else {
-			ui.Icon(c, headerGlyphs["list"]).Size(15, 15).PassThrough()
+			ui.Icon(c, shelfListIcon).Size(15, 15).PassThrough()
 		}
 	})
 }
@@ -237,17 +235,13 @@ func (a *application) drawHeaderIcon(c *ui.Context, compact float32) {
 	ui.Image(c, a.icon).Size(size, size).Shrink(0).PassThrough()
 }
 
-func headerButton(c *ui.Context, icon, label string, active, condensed bool, compact float32) ui.Element {
-	size, scale := float32(32), 1-compact/4
+func headerButton(c *ui.Context, kit uikit.Kit, icon, label string, active, condensed bool, compact float32) ui.Element {
+	size, scale := float32(headerButtonSize), 1-compact/4
 	if condensed {
-		size = 24
-		scale *= 4.0 / 3
+		size = compactButtonSize
+		scale *= float32(headerButtonSize) / compactButtonSize
 	}
-	button := glyphControl(c, headerGlyphs[icon], label, active, false, size, size/2)
-	if !active && !button.Hovered() {
-		button.Background(c.Theme().Surface)
-	}
-	return button.Border(1, c.Theme().Border).Shrink(0).Scale(scale, scale)
+	return buttonIcon(c, kit, icon, label, active, false, size).Scale(scale, scale)
 }
 
 func (a *application) locateCurrentFile() {
@@ -289,72 +283,34 @@ func (a *application) drawShelf(c *ui.Context, kit uikit.Kit, condensed bool) {
 
 func (a *application) drawActions(c *ui.Context, kit uikit.Kit, condensed bool) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-		kit.IconButton(c, "add", tr("添加文件"), false, false).OnClick(func() { a.addFromDialog(false) }).ContextMenu(func(m *ui.Menu) {
-			if m.Item(tr("添加文件夹")).Chosen() {
-				a.addFromDialog(true)
-			}
-			if m.Item(tr("粘贴文件")).Chosen() {
-				a.clipboardPaste()
+		add := kit.IconButton(c, "add", tr("添加文件"), false, false).OnClick(func() { a.addFromDialog(false) })
+		attachMenu(c, kit, add, false, func() []uikit.MenuAction {
+			return []uikit.MenuAction{
+				{Label: tr("添加文件夹"), Run: func() { a.addFromDialog(true) }},
+				{Label: tr("粘贴文件"), Run: a.clipboardPaste},
 			}
 		})
 		if runtime.GOOS == "windows" {
-			glyphButton(c, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false).OnClick(a.openShelfTransfer)
+			glyphButton(c, kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
 		}
 		ui.Box(c).Grow(1).MinWidth(0).Height(30)
 		count := len(a.state.Entries)
 		if !condensed && len(a.undo) > 0 {
-			glyphButton(c, undoIcon, tr("撤销"), false, false).OnClick(a.restore)
+			glyphButton(c, kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
 		}
 		if !condensed && a.selected.Len() > 0 {
 			ui.Text(c, fmt.Sprintf(tr("已选 %d"), a.selected.Len())).FontSize(11).TextColor(c.Theme().TextMuted)
 		}
-		all := glyphButton(c, dragAllIcon, tr("拖出全部"), true, count == 0)
+		all := glyphButton(c, kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
 		all.Tooltip(tr("按住并拖到另一应用"))
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
 		}
 		actions := kit.IconButton(c, "more", tr("文件架操作"), false, false)
-		actions.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tr("迷你文件架")).Chosen() {
-				a.shrinkShelf()
-			}
-			m.Separator()
-			a.shelfActionsMenu(m)
+		attachMenu(c, kit, actions, true, func() []uikit.MenuAction {
+			return append([]uikit.MenuAction{{Label: tr("迷你文件架"), Run: a.shrinkShelf}}, a.shelfActionsMenu()...)
 		})
 	})
-}
-
-func (a *application) shelfActionsMenu(m *ui.Menu) {
-	empty := len(a.state.Entries) == 0
-	if m.Item(tr("添加文件")).Chosen() {
-		a.addFromDialog(false)
-	}
-	if m.Item(tr("添加文件夹")).Chosen() {
-		a.addFromDialog(true)
-	}
-	if m.Item(tr("粘贴文件")).Chosen() {
-		a.clipboardPaste()
-	}
-	if m.Item(tr("标签管理")).Chosen() {
-		a.openTagManager(nil)
-	}
-	if runtime.GOOS == "windows" && m.Item(tr("复制或移动到文件夹")).Chosen() {
-		a.openShelfTransfer()
-	}
-	m.Separator()
-	if m.Item(tr("全选")).Disabled(empty).Chosen() {
-		a.selectAll()
-	}
-	if m.Item(tr("撤销")).Disabled(len(a.undo) == 0).Chosen() {
-		a.restore()
-	}
-	a.selectionMenu(m, a.selectedKeys(), true)
-	if m.Item(tr("移除所选")).Disabled(a.selected.Len() == 0).Chosen() {
-		a.remove(a.selectedKeys())
-	}
-	if m.Item(tr("清空文件架")).Disabled(empty).Chosen() {
-		a.remove(nil)
-	}
 }
 
 func (a *application) openShelfTransfer() {
@@ -395,7 +351,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	if size == 0 && a.state.Preferences.Layout != "rack" && a.state.Preferences.Batches && (i == 0 || entries[i-1].Batch != entry.Batch) {
 		batch := ui.Row(c).Key("batch").Height(23).FillWidth().PaddingX(9).AlignItems(ui.Center)
 		batch.Tooltip(tr("拖动此行可拖出整批"))
-		batch.ContextMenu(func(m *ui.Menu) { a.batchMenu(m, entry.Batch) })
+		attachMenu(c, kit, batch, false, func() []uikit.MenuAction { return []uikit.MenuAction{a.batchAction(entry.Batch)} })
 		batch.Children(func() {
 			ui.Text(c, fmt.Sprintf(tr("批次 %d"), entry.Batch)).FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
 		})
@@ -432,36 +388,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 	if row.DoubleClicked() && !metadata.missing {
 		mygo.Shell.ShowItemInFolder(entry.Path)
 	}
-	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item(tr("预览")).Disabled(metadata.missing).Chosen() {
-			a.previewFile(entry.Path)
-		}
-		if m.Item(tr("用默认应用打开")).Disabled(metadata.missing).Chosen() {
-			a.openFile(entry.Path)
-		}
-		if m.Item(tr("打开所在位置")).Disabled(metadata.missing).Chosen() {
-			mygo.Shell.ShowItemInFolder(entry.Path)
-		}
-		keys := map[string]bool{key: true}
-		if a.selected.Has(key) {
-			keys = a.selectedKeys()
-		}
-		a.selectionMenu(m, keys, false)
-		if m.Item(tr("重新定位…")).Disabled(!metadata.missing).Chosen() {
-			a.relocate(entry, metadata.directory)
-		}
-		if metadata.missing && !metadata.directory && m.Item(tr("重新定位文件夹…")).Chosen() {
-			a.relocate(entry, true)
-		}
-		if runtime.GOOS == "windows" && m.Item(tr("复制或移动到…")).Disabled(metadata.missing).Chosen() {
-			a.prepareTransfer(a.rowPaths(key))
-		}
-		m.Separator()
-		if m.Item(tr("移除此项")).Chosen() {
-			a.remove(map[string]bool{key: true})
-		}
-		a.batchMenu(m, entry.Batch)
-	})
+	attachMenu(c, kit, row, false, func() []uikit.MenuAction { return a.fileMenu(entry, metadata) })
 	if !metadata.missing {
 		a.dragSource(row, func() []string { return a.rowPaths(key) })
 	}
@@ -505,7 +432,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			})
 			fileAction(c, kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { mygo.Shell.ShowItemInFolder(entry.Path) })
 		}
-		open := glyphButton(c, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing).Size(24, 24)
+		open := glyphButton(c, kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
 		if size > 0 {
 			open.Absolute().Left(2).Top(2)
 		}
@@ -721,40 +648,26 @@ func (a *application) receiveShelf(surface ui.Element) bool {
 }
 
 func fileAction(c *ui.Context, kit uikit.Kit, icon, label string, disabled bool) ui.Element {
-	b := kit.IconButton(c, icon, label, false, disabled).Size(26, 26).Padding(0).Center().NoShadow().BorderWidth(0).Radius(6)
-	if b.Hovered() || b.FocusVisible() {
-		b.Background(c.Theme().SurfaceHover)
-	} else {
-		b.Background(c.Theme().Surface.Alpha(0))
-	}
-	return b
+	return buttonIcon(c, kit, icon, label, false, disabled, 26)
 }
 
-func (a *application) batchMenu(m *ui.Menu, batch uint64) {
-	if m.Item(tr("删除整个批次")).Chosen() {
-		a.removeBatch(batch)
-	}
+func buttonIcon(c *ui.Context, kit uikit.Kit, icon, label string, active, disabled bool, size float32) ui.Element {
+	return kit.IconButton(c, icon, label, active, disabled).Size(size, size).Padding(0).Center().Shrink(0)
 }
 
-func (a *application) selectionMenu(m *ui.Menu, keys map[string]bool, toolbar bool) {
-	empty := len(keys) == 0
-	if m.Item(tr("给所选文件打标签…")).Disabled(empty).Chosen() {
-		a.openTagManager(a.paths(keys, false))
+// Only the symbol is app-owned. The Kit draws and handles the button.
+func glyphButton(c *ui.Context, kit uikit.Kit, icon *ui.SVG, label string, primary, disabled bool, size float32) ui.Element {
+	b := kit.Button(c, uikit.ButtonOptions{Primary: primary, Disabled: disabled}).
+		Label(label).Tooltip(label).Size(size, size).Padding(0).Center().Shrink(0)
+	ink := c.Theme().Text
+	if disabled {
+		ink = c.Theme().TextMuted
+	} else if primary {
+		ink = c.Theme().AccentText
 	}
-	if toolbar && m.Item(tr("复制选中文件")).Disabled(empty).Chosen() {
-		a.clipboardCopy(keys, false)
-	}
-	label := tr("复制路径")
-	if toolbar || len(keys) > 1 {
-		label = tr("复制所选文件路径")
-	}
-	if m.Item(label).Disabled(empty).Chosen() {
-		a.clipboardCopy(keys, true)
-	}
-	if m.Item(tr("将选中文件压缩为 ZIP…")).Disabled(empty || a.archiveCancel != nil).Chosen() {
-		a.compressSelected(keys, false)
-	}
-	if m.Item(tr("压缩为 ZIP 并暂存到文件架")).Disabled(empty || a.archiveCancel != nil).Chosen() {
-		a.compressSelected(keys, true)
-	}
+	return b.Children(func() {
+		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Center().PassThrough().Children(func() {
+			ui.Icon(c, icon).Size(17, 17).TextColor(ink).PassThrough()
+		})
+	})
 }

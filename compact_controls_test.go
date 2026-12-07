@@ -37,8 +37,16 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 	if err := v.RightClick("文件堆叠"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.ChooseMenuItem("全选"); err != nil {
-		t.Fatal(v.Menu(), err)
+	// The themed popup scrolls inside the miniature window.
+	for range 8 {
+		item, ok := v.Find("全选")
+		if ok && item.Y+item.H/2 > 6 && item.Y+item.H/2 < miniHeight-6 {
+			break
+		}
+		v.Scroll(miniWidth/2, miniHeight/2, 0, 30)
+	}
+	if err := v.Click("全选"); err != nil {
+		t.Fatal(v.Texts(), err)
 	}
 	if a.selected.Len() != 2 {
 		t.Fatal("context menu did not act on the shelf")

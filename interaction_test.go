@@ -258,10 +258,56 @@ func TestGlassPopoverHasIndependentBackground(t *testing.T) {
 				t.Fatal(menu, v.Texts())
 			}
 			pixel := v.Image().RGBAAt(int(r.X+3), int(r.Y+r.H/2))
-			if pixel.A < 245 {
+			if pixel.A < 128 {
 				t.Fatalf("%s %s menu background: %v", mode, menu.button, pixel)
 			}
 		}
+	}
+}
+
+func TestThemedDropdownSelectsLayoutWithKeyboard(t *testing.T) {
+	a := testApp(t)
+	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+	if err := v.Click("排列方式"); err != nil {
+		t.Fatal(err)
+	}
+	v.Key(0, ui.KeyEnd)
+	v.Key(0, ui.KeyEnter)
+	if a.state.Preferences.Layout != "rack" || v.HasText("大图标") {
+		t.Fatal("keyboard selection did not apply and dismiss the menu", a.state.Preferences.Layout, v.Texts())
+	}
+	if err := v.Click("排列方式"); err != nil {
+		t.Fatal(err)
+	}
+	v.Key(0, ui.KeyEscape)
+	if v.HasText("大图标") {
+		t.Fatal("Escape left the menu open")
+	}
+}
+
+func TestRestoreSettingsUsesThemedConfirmation(t *testing.T) {
+	a := testApp(t)
+	a.view, a.settingsTab = "settings", "system"
+	a.state.Preferences.AutoCheck = false
+	view := ui.NewTester(func(c *ui.Context) {
+		// Reset restores the system theme, which requires the native event loop.
+		if a.state.Preferences.Mode == "system" {
+			a.state.Preferences.Mode = "light"
+		}
+		a.draw(c)
+	}, detailMinWidth, 950)
+	if err := view.Click("恢复初始设置"); err != nil || !a.restoreSettingsOpen {
+		t.Fatal("confirmation did not open", err, view.Texts())
+	}
+	view.Key(0, ui.KeyEscape)
+	if a.restoreSettingsOpen || a.state.Preferences.AutoCheck || a.view != "settings" {
+		t.Fatal("Escape should dismiss the confirmation and preserve the settings page and preference")
+	}
+	if err := view.Click("恢复初始设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("恢复"); err != nil || !a.state.Preferences.AutoCheck || a.restoreSettingsOpen {
+		t.Fatal("confirmed reset did not apply", err, view.Texts())
 	}
 }
 

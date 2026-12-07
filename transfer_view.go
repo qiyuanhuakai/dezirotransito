@@ -7,28 +7,40 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
 func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 	running := a.cancel != nil
 	p := &a.state.Preferences
+	var activeTab ui.Element
+	var tabLabel string
 	if !running && (a.hasTargets() || len(a.state.History) > 0) {
-		tabs := []uikit.SelectOption{{Value: "transfer", Label: tr("复制或移动")}}
+		tabs := []controls.TabOption{{ID: "transfer", Label: tr("复制或移动")}}
 		if a.hasTargets() {
-			tabs = append(tabs, uikit.SelectOption{Value: "quick", Label: tr("快捷目标")})
+			tabs = append(tabs, controls.TabOption{ID: "quick", Label: tr("快捷目标")})
 		}
 		if len(a.state.History) > 0 {
-			tabs = append(tabs, uikit.SelectOption{Value: "history", Label: tr("任务历史")})
+			tabs = append(tabs, controls.TabOption{ID: "history", Label: tr("任务历史")})
 		}
 		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Children(func() {
-			kit.SettingsChoices(c, tr("传输记录"), a.transferTab, tabs, true, false, func(value string) {
-				a.transferTab = value
-				a.checkTargets()
-			})
+			selected, trigger := (controls.Kit{}).TabStrip(c, controls.TabsOptions{
+				Label: tr("传输记录"), Value: a.transferTab, Tabs: tabs,
+				OnChange: func(value string) {
+					a.transferTab = value
+					a.checkTargets()
+				},
+			}, true)
+			activeTab, tabLabel = trigger, selected.Label
 		})
 	}
-	ui.Scroll(c.Key(fmt.Sprintf("transfer-%t-%s", running, a.transferTab))).Grow(1).MinHeight(0).FillWidth().Children(func() {
+	panel := ui.Scroll(c.Key(fmt.Sprintf("transfer-%t-%s", running, a.transferTab))).Grow(1).MinHeight(0).FillWidth()
+	if tabLabel != "" {
+		panel.Role(ui.RoleTabPanel).Label(tabLabel).LabelledBy(activeTab)
+		activeTab.Controls(panel)
+	}
+	panel.Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Padding(4, 4, 10, 4).Gap(14).Children(func() {
 			if a.transferTab == "history" && !running {
 				a.drawHistory(c, kit)
@@ -71,8 +83,7 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 }
 
 func (a *application) drawDestination(c *ui.Context, kit uikit.Kit) {
-	target := ui.Column(c).FillWidth().Padding(10).Gap(7).Radius(9).
-		Border(1, c.Theme().Border).Background(c.Theme().Surface)
+	target := (controls.Kit{}).Card(c).FillWidth()
 	if _, over := ui.DataDragOver(target, fileDrop); over {
 		target.BorderColor(c.Theme().Accent).Background(c.Theme().Selection)
 	}
@@ -85,7 +96,7 @@ func (a *application) drawDestination(c *ui.Context, kit uikit.Kit) {
 	}
 	target.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, tr("目标文件夹")).Grow(1).FontSize(12).FontWeight(650)
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() { kit.SettingsLabel(c, tr("目标文件夹")) })
 			button(c, kit, tr("选择…"), a.chooseDirectory).Height(27)
 		})
 		label := a.destination
@@ -95,8 +106,8 @@ func (a *application) drawDestination(c *ui.Context, kit uikit.Kit) {
 		ui.Text(c, label).FillWidth().Wrap().Selectable().FontSize(11).
 			TextColor(c.Theme().TextMuted).Tooltip(a.destination)
 		if a.destination != "" {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				a.targetLabel(c, a.destination)
+			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+				a.targetLabel(c, kit, a.destination)
 				ui.Box(c).Grow(1).MinWidth(0)
 				if a.targetChecks[pathKey(a.destination)] != targetReady {
 					button(c, kit, tr("刷新"), a.checkTargets).Height(26)
@@ -141,14 +152,13 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 					fraction = float64(done+skipped) / float64(len(job.Items))
 				}
 			}
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).Grow(1).FontSize(12).FontWeight(600)
-				if running && progress.Total > 0 {
-					speed := byteLabel(progress.Speed) + "/s"
-					ui.Text(c, speed).FontSize(12).TextColor(c.Theme().Accent)
-				}
+			speed := ""
+			if running && progress.Total > 0 {
+				speed = byteLabel(progress.Speed) + "/s"
+			}
+			kit.UpdateProgress(c, uikit.UpdateProgressOptions{
+				Status: label, Amount: speed, Label: progressLabel, Fraction: fraction,
 			})
-			ui.Progress(c, fraction).FillWidth().Height(6).Label(progressLabel)
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			summary := fmt.Sprintf(tr("完成 %d · 跳过 %d · 待处理 %d"), done, skipped, attention)
@@ -190,11 +200,7 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 			needsAttention := item.Status == "failed" || item.Status == "retained" || item.Status == "interrupted"
 			row.Children(func() {
 				ui.Text(c, filepath.Base(item.Source)).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").FontSize(12)
-				color := c.Theme().TextMuted
-				if needsAttention {
-					color = c.Theme().Warning
-				}
-				ui.Text(c, status).FontSize(11).TextColor(color)
+				kit.ItemCardStatus(c, status, transferStatusTone(item.Status))
 			})
 			if item.Detail != "" && needsAttention {
 				ui.Text(c, tr(item.Detail)).FillWidth().MaxLines(2).Ellipsis("…").FontSize(10).

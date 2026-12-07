@@ -304,8 +304,6 @@ func (p *filePreview) readContent(ctx context.Context, f io.ReadSeeker, size int
 	}
 }
 
-var previewBackIcon = fileGlyph("M14 5 L7 12 L14 19")
-
 func (a *application) drawPreview(c *ui.Context, kit uikit.Kit) {
 	p := a.preview
 	tabs := p.tabs()
@@ -316,7 +314,7 @@ func (a *application) drawPreview(c *ui.Context, kit uikit.Kit) {
 	if mode == "image" && p.image != nil {
 		a.drawImagePreviewToolbar(c, kit, p)
 	} else {
-		a.drawPreviewHeading(c, p)
+		a.drawPreviewHeading(c, kit, p)
 	}
 	var activeTab ui.Element
 	var panelLabel string
@@ -325,23 +323,10 @@ func (a *application) drawPreview(c *ui.Context, kit uikit.Kit) {
 		for _, tab := range tabs {
 			options = append(options, controls.TabOption{ID: tab.mode, Label: tab.label})
 		}
-		selected, trigger := controls.TabStrip(c, controls.TabsOptions{
+		selected, trigger := (controls.Kit{}).WithCompactControls().TabStrip(c, controls.TabsOptions{
 			Label: tr("预览模式"), Value: mode, Tabs: options,
 			OnChange: func(value string) { a.preview.mode = value },
-		}, controls.TabAppearance{
-			List: func(list ui.Element) { list.FillWidth().Gap(4) },
-			Tab: func(button ui.Element, tab controls.TabOption, selected bool) {
-				button.Height(28).PaddingX(10).Center().Radius(6)
-				ink := c.Theme().Text
-				if selected {
-					button.Background(c.Theme().Accent)
-					ink = c.Theme().AccentText
-				} else if button.Hovered() {
-					button.Background(c.Theme().SurfaceHover)
-				}
-				button.Children(func() { ui.Text(c, tab.Label).TextColor(ink).FontSize(12).PassThrough() })
-			},
-		})
+		}, false)
 		mode, panelLabel, activeTab = selected.ID, selected.Label, trigger
 	}
 	panel := ui.Column(c.Key(p.displayPath() + "#" + mode)).FillWidth().Grow(1).MinHeight(0).Background(c.Theme().Surface).Radius(8).Clip()
@@ -349,7 +334,7 @@ func (a *application) drawPreview(c *ui.Context, kit uikit.Kit) {
 		panel.Role(ui.RoleTabPanel).Label(panelLabel).LabelledBy(activeTab)
 		activeTab.Controls(panel)
 	}
-	panel.Children(func() { a.drawPreviewContent(c, p, mode) })
+	panel.Children(func() { a.drawPreviewContent(c, kit, p, mode) })
 }
 
 func (a *application) drawImagePreviewToolbar(c *ui.Context, kit uikit.Kit, p filePreview) {
@@ -379,10 +364,10 @@ func (a *application) drawImagePreviewToolbar(c *ui.Context, kit uikit.Kit, p fi
 	})
 }
 
-func (a *application) drawPreviewHeading(c *ui.Context, p filePreview) {
+func (a *application) drawPreviewHeading(c *ui.Context, kit uikit.Kit, p filePreview) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		if len(a.previewHistory) > 0 {
-			glyphButton(c, previewBackIcon, tr("返回上一级预览"), false, false).OnClick(a.previousPreview)
+			buttonIcon(c, kit, "back", tr("返回上一级预览"), false, false, 28).OnClick(a.previousPreview)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, p.name()).FontWeight(650).MaxLines(1).Ellipsis("…").Tooltip(p.displayPath())
@@ -390,18 +375,18 @@ func (a *application) drawPreviewHeading(c *ui.Context, p filePreview) {
 		})
 		if p.entry.member == "" {
 			if runtime.GOOS == "darwin" {
-				glyphButton(c, pictureIcon, "Quick Look", false, false).OnClick(func() {
+				glyphButton(c, kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
 					if err := a.quickLook(p.path); err != nil {
 						a.note(err.Error())
 					}
 				})
 			}
-			glyphButton(c, launchIcon, tr("用默认应用打开"), false, false).OnClick(func() { a.openFile(p.path) })
+			glyphButton(c, kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
 		}
 	})
 }
 
-func (a *application) drawPreviewContent(c *ui.Context, p filePreview, mode string) {
+func (a *application) drawPreviewContent(c *ui.Context, kit uikit.Kit, p filePreview, mode string) {
 	switch mode {
 	case "image":
 		switch {
@@ -425,7 +410,7 @@ func (a *application) drawPreviewContent(c *ui.Context, p filePreview, mode stri
 	case "table":
 		p.table.draw(c)
 	case "entries":
-		a.drawPreviewEntries(c, p)
+		a.drawPreviewEntries(c, kit, p)
 	default:
 		label := p.issue
 		switch {
@@ -514,7 +499,7 @@ func drawPreviewText(c *ui.Context, p filePreview, mode string) {
 	})
 }
 
-func (a *application) drawPreviewEntries(c *ui.Context, p filePreview) {
+func (a *application) drawPreviewEntries(c *ui.Context, kit uikit.Kit, p filePreview) {
 	if p.issue != "" {
 		ui.Text(c, p.issue).Padding(6, 9).Wrap().TextColor(c.Theme().TextMuted)
 	}
@@ -529,22 +514,21 @@ func (a *application) drawPreviewEntries(c *ui.Context, p filePreview) {
 	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Padding(4).Gap(1).Children(func() {
 			for i, entry := range p.entries {
-				row := ui.ButtonBase(c.Key(i)).FillWidth().Height(30).PaddingX(7).Gap(8).AlignItems(ui.Center).
-					Radius(5).Label(entry.name).FocusRing(true).Cursor(ui.CursorPointer)
-				if row.Hovered() || row.FocusVisible() {
-					row.Background(c.Theme().SurfaceHover)
-				}
-				row.OnClick(func() { a.previewChild(entry) })
-				row.Children(func() {
-					glyph, ink := fileTypeGlyph(c, entry.name, fileMetadata{directory: entry.directory})
-					ui.Icon(c, glyph).Size(17, 17).TextColor(ink).PassThrough()
-					ui.Text(c, entry.name).Grow(1).MinWidth(0).Ellipsis("…").SingleLine().PassThrough()
-					if entry.directory {
-						ui.Text(c, "›").PassThrough().TextColor(c.Theme().TextMuted)
-					} else if entry.size >= 0 {
-						ui.Text(c, byteLabel(float64(entry.size))).FontSize(11).TextColor(c.Theme().TextMuted).PassThrough()
-					}
-				})
+				kit.ItemCard(c.Key(i), uikit.ItemCardOptions{
+					Summary: entry.name, FlushHorizontal: true, Activate: func() { a.previewChild(entry) },
+					Media: func(float32) {
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							glyph, ink := fileTypeGlyph(c, entry.name, fileMetadata{directory: entry.directory})
+							ui.Icon(c, glyph).Size(17, 17).TextColor(ink).PassThrough()
+							ui.Text(c, entry.name).Grow(1).MinWidth(0).Ellipsis("…").SingleLine().PassThrough()
+							if entry.directory {
+								ui.Text(c, "›").PassThrough().TextColor(c.Theme().TextMuted)
+							} else if entry.size >= 0 {
+								ui.Text(c, byteLabel(float64(entry.size))).FontSize(11).TextColor(c.Theme().TextMuted).PassThrough()
+							}
+						})
+					},
+				}).FillWidth().Height(30).Margin(0).Padding(3, 7).FocusRing(true)
 			}
 			if p.listClipped {
 				ui.Text(c, tr("仅显示部分项目")).Padding(6, 7).TextColor(c.Theme().TextMuted)

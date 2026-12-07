@@ -75,7 +75,7 @@ func (a *application) drawHistory(c *ui.Context, kit uikit.Kit) {
 					if recordPriority(it.Status) <= 2 {
 						color = c.Theme().Warning
 					}
-					ui.Text(c, label).FontSize(11).TextColor(color)
+					kit.ItemCardStatus(c, label, transferStatusTone(it.Status))
 					ui.Text(c, it.Source).FillWidth().Wrap().FontSize(12).Selectable()
 					if it.Destination != "" {
 						ui.Text(c, "→ "+it.Destination).FillWidth().Wrap().FontSize(11).Selectable().TextColor(c.Theme().TextMuted)
@@ -86,6 +86,19 @@ func (a *application) drawHistory(c *ui.Context, kit uikit.Kit) {
 				})
 			}
 		})
+	}
+}
+
+func transferStatusTone(status string) uikit.ItemStatusTone {
+	switch status {
+	case "moved", "copied":
+		return uikit.ItemStatusPositive
+	case "failed", "retained", "interrupted":
+		return uikit.ItemStatusNegative
+	case "copying":
+		return uikit.ItemStatusPending
+	default:
+		return uikit.ItemStatusNeutral
 	}
 }
 
