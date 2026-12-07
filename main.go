@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc5"
+var version = "0.4.0-rc6"
 
 const (
 	appName                 = "dezirotransito"

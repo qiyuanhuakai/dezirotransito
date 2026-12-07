@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	miniMenuWidth = 220
+	miniMenuWidth = 280
 	miniTipWidth  = 280
 )
 
@@ -60,11 +60,7 @@ func (a *application) showMiniMenu(anchor mygo.Rectangle) {
 }
 
 func (a *application) drawMiniMenu(c *ui.Context, open *bool, actions func() []uikit.MenuAction) {
-	kit, _ := a.appearance(c)
-	transparentFlyout(c, func() {
-		anchor := ui.Box(c).Size(1, 1)
-		kit.AttachContextMenu(c, anchor, open, actions)
-	})
+	a.drawFloatingMenu(c, open, actions, ui.Point{})
 }
 
 func (a *application) miniTooltipFor(c *ui.Context, target ui.Element, label string, next *miniTooltip) {

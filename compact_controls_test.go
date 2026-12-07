@@ -63,6 +63,14 @@ func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
 	if !ok || last.Y <= miniHeight || last.Y+last.H > float32(height) {
 		t.Fatalf("last menu row should be visible beyond the mini shelf's bounds: %+v", last)
 	}
+	img := menu.Image()
+	for y := int(last.Y+last.H) + 6; y < height; y++ {
+		for x := 0; x < miniMenuWidth; x++ {
+			if img.RGBAAt(x, y).A != 0 {
+				t.Fatalf("floating menu painted a shadow below the last row at (%d, %d)", x, y)
+			}
+		}
+	}
 	if err := menu.Click("全选"); err != nil || a.selected.Len() != 1 || open {
 		t.Fatal("floating menu did not apply the command and dismiss", err)
 	}

@@ -89,9 +89,27 @@ func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
 }
 
 func (a *application) drawTrayMenu(c *ui.Context, open *bool, actions func() []uikit.MenuAction) {
+	width, height := c.Size()
+	anchor := ui.Point{X: width, Y: height}
+	if a.tray != nil && a.trayWindow != nil {
+		icon := a.tray.Bounds()
+		if icon.Width > 0 && icon.Height > 0 {
+			window := a.trayWindow.Bounds()
+			// Project the icon into the flyout so the visible menu follows
+			// the icon even when the native window flips above the taskbar.
+			anchor.X = float32(icon.X + icon.Width/2 - window.X)
+			anchor.Y = float32(icon.Y + icon.Height/2 - window.Y)
+		}
+	}
+	a.drawFloatingMenu(c, open, actions, anchor)
+}
+
+func (a *application) drawFloatingMenu(c *ui.Context, open *bool, actions func() []uikit.MenuAction, at ui.Point) {
 	a.appearance(c)
 	transparentFlyout(c, func() {
-		anchor := ui.Box(c).Size(1, 1)
+		width, height := c.Size()
+		anchor := ui.Box(c).Absolute().Size(1, 1).
+			Left(max(0, min(at.X, width-1))).Top(max(0, min(at.Y, height-1)))
 		items := actions()
 		choices := make([]controls.MenuChoice, len(items))
 		for i, item := range items {

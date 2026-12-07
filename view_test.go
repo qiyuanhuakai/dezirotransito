@@ -46,11 +46,27 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 					t.Fatalf("tray menu painted the host window at %v, alpha %d", p, alpha)
 				}
 			}
+			last, _ := view.Find("退出")
+			if rightInset, bottomInset := trayMenuWidth-item.X-item.W, trayMenuHeight-last.Y-last.H; rightInset > 12 || bottomInset > 12 {
+				t.Fatalf("menu leaves too much space between its visible edge and the tray: right %.1f, bottom %.1f", rightInset, bottomInset)
+			}
 			view.Key(0, ui.KeyEscape)
 			if open || view.HasText("打开文件架") {
 				t.Fatal("Escape did not dismiss the tray menu")
 			}
 		})
+	}
+}
+
+func TestTrayMenuCanAlignToIconAboveFlyout(t *testing.T) {
+	a := testApp(t)
+	open := true
+	view := ui.NewTester(func(c *ui.Context) {
+		a.drawFloatingMenu(c, &open, a.trayActions, ui.Point{X: trayMenuWidth, Y: -16})
+	}, trayMenuWidth, trayMenuHeight)
+	item, ok := view.Find("打开文件架")
+	if !ok || item.Y > 12 || trayMenuWidth-item.X-item.W > 12 {
+		t.Fatalf("menu should follow an icon at the top right: %+v", item)
 	}
 }
 
