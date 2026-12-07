@@ -103,7 +103,7 @@ func (a *application) draw(c *ui.Context) {
 			case "transfer":
 				a.drawTransfer(c, kit)
 			case "preview":
-				a.drawPreview(c)
+				a.drawPreview(c, kit)
 			case "tags":
 				a.drawTags(c, kit)
 			default:

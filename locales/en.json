@@ -1,4 +1,13 @@
 {
+  "预览模式": "Preview mode",
+  "放大": "Zoom in",
+  "缩小": "Zoom out",
+  "实际大小": "Actual size",
+  "适合窗口": "Fit to window",
+  "适合": "Fit",
+  "更新渠道": "Update channel",
+  "仅正式版": "Stable only",
+  "含预发布版": "Include prereleases",
   "传输记录": "Transfers",
   "任务历史": "History",
   "快捷目标": "Quick targets",

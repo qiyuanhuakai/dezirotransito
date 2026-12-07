@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"image"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,6 +25,37 @@ func writePreviewFixture(t *testing.T, name, contents string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestImagePreviewZoomAtMinimumWidth(t *testing.T) {
+	a := testApp(t)
+	a.view = "preview"
+	a.preview = filePreview{
+		previewLocation: previewLocation{path: "image.png"},
+		image:           ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 800, 600))),
+		ready:           true,
+	}
+	view := ui.NewTester(a.draw, detailMinWidth, 420)
+	for _, step := range []struct {
+		label string
+		fit   bool
+	}{
+		{"实际大小", false},
+		{"放大", false},
+		{"适合窗口", true},
+	} {
+		r, ok := view.Find(step.label)
+		if !ok || r.X < 0 || r.X+r.W > detailMinWidth {
+			t.Fatalf("%s is clipped: %+v", step.label, r)
+		}
+		if err := view.Click(step.label); err != nil {
+			t.Fatal(err)
+		}
+		scale, fit := a.preview.imageView.Zoom()
+		if fit != step.fit || (step.label == "实际大小" && scale != 1) || (step.label == "放大" && scale <= 1) {
+			t.Fatalf("%s set scale %v and fit %t", step.label, scale, fit)
+		}
+	}
 }
 
 func TestSVGPreviewShowsImageAndHighlightedSource(t *testing.T) {

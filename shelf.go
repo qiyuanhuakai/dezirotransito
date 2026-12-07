@@ -30,6 +30,7 @@ type preferences struct {
 	CollectCopies           bool                  `json:"collectCopies"`
 	AutoCheck               bool                  `json:"autoCheck"`
 	AutoInstall             bool                  `json:"autoInstall"`
+	UpdateChannel           string                `json:"updateChannel,omitempty"`
 	ReleaseRenderer         bool                  `json:"releaseRenderer"`
 	IdleMinutes             int                   `json:"idleMinutes,omitempty"`
 	IdleSeconds             int                   `json:"idleSeconds"`

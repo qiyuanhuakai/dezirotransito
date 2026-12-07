@@ -29,9 +29,34 @@ type updateDownload struct {
 	downloaded, total atomic.Int64
 }
 
+const (
+	updateStable  = "stable"
+	updatePreview = "preview"
+)
+
+func (p preferences) updateChannel(currentVersion string) string {
+	switch p.UpdateChannel {
+	case updateStable, updatePreview:
+		return p.UpdateChannel
+	}
+	releaseVersion, _, _ := strings.Cut(currentVersion, "+")
+	if strings.Contains(releaseVersion, "-") {
+		return updatePreview
+	}
+	return updateStable
+}
+
+func (a *application) updateChannelChanged() {
+	u := &a.updateState
+	if u.installed || u.download != nil {
+		return
+	}
+	u.available, u.status = nil, ""
+	u.due = time.Now()
+	a.scheduleUpdates()
+}
+
 func (a *application) startUpdates() {
-	releaseVersion, _, _ := strings.Cut(version, "+")
-	mygo.Updater.SetPrereleases(strings.Contains(releaseVersion, "-"))
 	a.updateState.due = time.Now().Add(15 * time.Second)
 	a.scheduleUpdates()
 }
@@ -84,13 +109,18 @@ func (a *application) checkUpdate(manual bool) {
 	a.scheduleUpdates()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	u.cancel = cancel
+	channel := a.state.Preferences.updateChannel(version)
+	mygo.Updater.SetPrereleases(channel == updatePreview)
 	go func() {
 		defer cancel()
 		next, err := mygo.Updater.Check(ctx)
 		mygo.RunOnMain(func() {
 			u.busy, u.cancel, u.automatic = false, nil, false
 			defer a.finishBackgroundWork()
-			if !manual && !a.state.Preferences.AutoCheck {
+			if channel != a.state.Preferences.updateChannel(version) {
+				// Settings can be reset while a check is in flight.
+				a.updateChannelChanged()
+			} else if !manual && !a.state.Preferences.AutoCheck {
 				u.status = ""
 			} else if err != nil {
 				u.status = tr("检查失败：") + err.Error()
@@ -190,6 +220,20 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		}
 	})
 	settingsCard(c, kit, tr("应用更新"), nil, func() {
+		settingsGroup(c, func() {
+			kit.SettingsLabel(c, tr("更新渠道"))
+			channel := p.updateChannel(version)
+			kit.SettingsChoices(c, tr("更新渠道"), channel, []uikit.SelectOption{
+				{Value: updateStable, Label: tr("仅正式版")},
+				{Value: updatePreview, Label: tr("含预发布版")},
+			}, true, u.busy || u.installed, func(value string) {
+				if value != channel {
+					p.UpdateChannel = value
+					a.save()
+					a.updateChannelChanged()
+				}
+			})
+		})
 		if kit.SettingsToggleField(c, &p.AutoCheck, tr("自动检查更新"), "", tr("每 12 小时检查一次。隐藏时延至下次唤出，自动安装除外。"), false) {
 			a.save()
 			a.scheduleUpdates()

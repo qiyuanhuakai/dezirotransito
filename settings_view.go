@@ -407,6 +407,7 @@ func (a *application) confirmRestoreSettings() {
 }
 
 func (a *application) restoreSettings() {
+	previousChannel := a.state.Preferences.updateChannel(version)
 	a.state.Preferences = defaultPreferences()
 	a.idleSecondsDraft = strconv.Itoa(defaultIdleSeconds)
 	a.recording = false
@@ -415,7 +416,11 @@ func (a *application) restoreSettings() {
 	a.shakeAvailableApps = nil
 	a.syncShake()
 	a.syncClipboard()
-	a.scheduleUpdates()
+	if a.state.Preferences.updateChannel(version) != previousChannel {
+		a.updateChannelChanged()
+	} else {
+		a.scheduleUpdates()
+	}
 
 	var issues []string
 	if a.started {

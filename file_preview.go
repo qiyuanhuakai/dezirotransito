@@ -13,6 +13,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 )
@@ -45,6 +47,7 @@ type filePreview struct {
 	ready   bool
 
 	image       *ui.Bitmap
+	imageView   uikit.PreviewImage
 	vector      *ui.SVG
 	visualIssue string
 	visualNote  string
@@ -303,8 +306,80 @@ func (p *filePreview) readContent(ctx context.Context, f io.ReadSeeker, size int
 
 var previewBackIcon = fileGlyph("M14 5 L7 12 L14 19")
 
-func (a *application) drawPreview(c *ui.Context) {
+func (a *application) drawPreview(c *ui.Context, kit uikit.Kit) {
 	p := a.preview
+	tabs := p.tabs()
+	mode := p.mode
+	if mode == "" && len(tabs) != 0 {
+		mode = tabs[0].mode
+	}
+	if mode == "image" && p.image != nil {
+		a.drawImagePreviewToolbar(c, kit, p)
+	} else {
+		a.drawPreviewHeading(c, p)
+	}
+	var activeTab ui.Element
+	var panelLabel string
+	if len(tabs) > 1 {
+		options := make([]controls.TabOption, 0, len(tabs))
+		for _, tab := range tabs {
+			options = append(options, controls.TabOption{ID: tab.mode, Label: tab.label})
+		}
+		selected, trigger := controls.TabStrip(c, controls.TabsOptions{
+			Label: tr("预览模式"), Value: mode, Tabs: options,
+			OnChange: func(value string) { a.preview.mode = value },
+		}, controls.TabAppearance{
+			List: func(list ui.Element) { list.FillWidth().Gap(4) },
+			Tab: func(button ui.Element, tab controls.TabOption, selected bool) {
+				button.Height(28).PaddingX(10).Center().Radius(6)
+				ink := c.Theme().Text
+				if selected {
+					button.Background(c.Theme().Accent)
+					ink = c.Theme().AccentText
+				} else if button.Hovered() {
+					button.Background(c.Theme().SurfaceHover)
+				}
+				button.Children(func() { ui.Text(c, tab.Label).TextColor(ink).FontSize(12).PassThrough() })
+			},
+		})
+		mode, panelLabel, activeTab = selected.ID, selected.Label, trigger
+	}
+	panel := ui.Column(c.Key(p.displayPath() + "#" + mode)).FillWidth().Grow(1).MinHeight(0).Background(c.Theme().Surface).Radius(8).Clip()
+	if panelLabel != "" {
+		panel.Role(ui.RoleTabPanel).Label(panelLabel).LabelledBy(activeTab)
+		activeTab.Controls(panel)
+	}
+	panel.Children(func() { a.drawPreviewContent(c, p, mode) })
+}
+
+func (a *application) drawImagePreviewToolbar(c *ui.Context, kit uikit.Kit, p filePreview) {
+	var actions []uikit.ViewerToolbarAction
+	if len(a.previewHistory) > 0 {
+		actions = append(actions, uikit.ViewerToolbarAction{Label: tr("返回上一级预览"), Icon: "back", Run: a.previousPreview})
+	}
+	if p.entry.member == "" {
+		if runtime.GOOS == "darwin" {
+			actions = append(actions, uikit.ViewerToolbarAction{Label: "Quick Look", Icon: "reveal", Run: func() {
+				if err := a.quickLook(p.path); err != nil {
+					a.note(err.Error())
+				}
+			}})
+		}
+		actions = append(actions, uikit.ViewerToolbarAction{Label: tr("用默认应用打开"), Icon: "open", Run: func() { a.openFile(p.path) }})
+	}
+	scale, fit := a.preview.imageView.Zoom()
+	kit.ViewerToolbar(c, uikit.ViewerToolbarOptions{
+		Title: p.name(), Actions: actions,
+		Zoom: &uikit.ViewerMagnification{
+			Labels: uikit.ImageZoomLabels{
+				In: tr("放大"), Out: tr("缩小"), Actual: tr("实际大小"), Fit: tr("适合窗口"), FitLabel: tr("适合"),
+			},
+			Scale: scale, Fit: fit, Change: a.preview.imageView.SetZoom,
+		},
+	})
+}
+
+func (a *application) drawPreviewHeading(c *ui.Context, p filePreview) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		if len(a.previewHistory) > 0 {
 			glyphButton(c, previewBackIcon, tr("返回上一级预览"), false, false).OnClick(a.previousPreview)
@@ -324,69 +399,46 @@ func (a *application) drawPreview(c *ui.Context) {
 			glyphButton(c, launchIcon, tr("用默认应用打开"), false, false).OnClick(func() { a.openFile(p.path) })
 		}
 	})
+}
 
-	tabs := p.tabs()
-	mode := p.mode
-	if mode == "" && len(tabs) != 0 {
-		mode = tabs[0].mode
-	}
-	if len(tabs) > 1 {
-		ui.Row(c).FillWidth().Gap(4).Children(func() {
-			for _, tab := range tabs {
-				button := ui.ButtonBase(c.Key(tab.mode)).Height(28).PaddingX(10).Center().Radius(6).
-					Label(tab.label).FocusRing(true).Selected(tab.mode == mode)
-				ink := c.Theme().Text
-				if tab.mode == mode {
-					button.Background(c.Theme().Accent)
-					ink = c.Theme().AccentText
-				} else if button.Hovered() {
-					button.Background(c.Theme().SurfaceHover)
-				}
-				button.OnClick(func() { a.preview.mode = tab.mode })
-				button.Children(func() { ui.Text(c, tab.label).TextColor(ink).FontSize(12).PassThrough() })
+func (a *application) drawPreviewContent(c *ui.Context, p filePreview, mode string) {
+	switch mode {
+	case "image":
+		switch {
+		case p.image != nil:
+			a.preview.imageView.Draw(c, p.image, p.name())
+		case p.vector != nil:
+			if p.visualNote != "" {
+				ui.Text(c, p.visualNote).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
 			}
-		})
-	}
-	panel := ui.Column(c.Key(p.displayPath() + "#" + mode)).FillWidth().Grow(1).MinHeight(0).Background(c.Theme().Surface).Radius(8).Clip()
-	panel.Children(func() {
-		switch mode {
-		case "image":
-			switch {
-			case p.image != nil:
-				ui.Image(c, p.image).Fill().Fit(ui.Contain)
-			case p.vector != nil:
-				if p.visualNote != "" {
-					ui.Text(c, p.visualNote).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
-				}
-				ui.Image(c, p.vector).FillWidth().Grow(1).MinHeight(0).Fit(ui.Contain)
-			default:
-				previewMessage(c, p.visualIssue)
-			}
-		case "code", "text":
-			drawPreviewText(c, p, mode)
-		case "markdown":
-			if p.textClipped {
-				ui.Text(c, tr("只显示文件开头")).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
-			}
-			drawMarkdownPreview(c, p.text)
-		case "table":
-			p.table.draw(c)
-		case "entries":
-			a.drawPreviewEntries(c, p)
+			ui.Image(c, p.vector).FillWidth().Grow(1).MinHeight(0).Fit(ui.Contain)
 		default:
-			label := p.issue
-			switch {
-			case !p.ready:
-				label = tr("正在读取预览…")
-			case label == "":
-				label = tr("此类型可用默认应用打开")
-				if p.entry.member != "" {
-					label = tr("暂不支持预览此文件类型")
-				}
-			}
-			previewMessage(c, label)
+			previewMessage(c, p.visualIssue)
 		}
-	})
+	case "code", "text":
+		drawPreviewText(c, p, mode)
+	case "markdown":
+		if p.textClipped {
+			ui.Text(c, tr("只显示文件开头")).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
+		}
+		drawMarkdownPreview(c, p.text)
+	case "table":
+		p.table.draw(c)
+	case "entries":
+		a.drawPreviewEntries(c, p)
+	default:
+		label := p.issue
+		switch {
+		case !p.ready:
+			label = tr("正在读取预览…")
+		case label == "":
+			label = tr("此类型可用默认应用打开")
+			if p.entry.member != "" {
+				label = tr("暂不支持预览此文件类型")
+			}
+		}
+		previewMessage(c, label)
+	}
 }
 
 type previewTab struct{ mode, label string }
