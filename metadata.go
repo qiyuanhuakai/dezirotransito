@@ -148,9 +148,41 @@ func readMetadata(probe *fileProbe) fileMetadata {
 	return m
 }
 
+// Keep at most two reads in flight across rapid hide/show cycles, including
+// when the OS is still completing a read from an unavailable share.
+func (a *application) startProbeWorker() {
+	if a.shutdown == nil {
+		return
+	}
+	for {
+		n := a.probeWorkers.Load()
+		if n >= 2 {
+			return
+		}
+		if a.probeWorkers.CompareAndSwap(n, n+1) {
+			break
+		}
+	}
+	go a.probeFiles()
+}
+
 func (a *application) probeFiles() {
+	defer func() {
+		a.probeWorkers.Add(-1)
+		// A producer may have seen two workers just as both were exiting.
+		if len(a.probes) > 0 {
+			select {
+			case <-a.shutdown:
+				return
+			default:
+				a.startProbeWorker()
+			}
+		}
+	}()
 	for {
 		select {
+		default:
+			return
 		case <-a.shutdown:
 			return
 		case probe := <-a.probes:
@@ -269,6 +301,7 @@ func (a *application) probeMetadata(path, key string, m fileMetadata, reloadThum
 	probe := &fileProbe{path: path, key: key, previous: m, reloadThumbnail: reloadThumbnail, ctx: ctx, cancel: cancel}
 	select {
 	case a.probes <- probe:
+		a.startProbeWorker()
 		if a.metadata == nil {
 			a.metadata = make(map[string]fileMetadata)
 		}

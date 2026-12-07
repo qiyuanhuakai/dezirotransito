@@ -74,12 +74,15 @@ type shelfEntry struct {
 }
 
 type shelfState struct {
-	Entries     []shelfEntry `json:"entries"`
-	LastBatch   uint64       `json:"lastBatch"`
-	Preferences preferences  `json:"preferences"`
-	Tags        []fileTag    `json:"tags,omitempty"`
-	Transfer    *transferJob `json:"transfer,omitempty"`
-	tagLabels   map[string]string
+	Entries       []shelfEntry     `json:"entries"`
+	LastBatch     uint64           `json:"lastBatch"`
+	Preferences   preferences      `json:"preferences"`
+	Tags          []fileTag        `json:"tags,omitempty"`
+	Transfer      *transferJob     `json:"transfer,omitempty"`
+	RecentTargets []string         `json:"recentTargets,omitempty"`
+	PinnedTargets []string         `json:"pinnedTargets,omitempty"`
+	History       []transferRecord `json:"history,omitempty"`
+	tagLabels     map[string]string
 }
 
 type undoEntry struct {
@@ -137,6 +140,7 @@ func loadShelf(path string) (shelfState, error) {
 		}
 		job.Active = false
 	}
+	loaded.normalizeTransfers()
 	loaded.normalizeTags()
 	seen := make(map[string]bool, len(loaded.Entries))
 	loaded.Entries = slices.DeleteFunc(loaded.Entries, func(entry shelfEntry) bool {

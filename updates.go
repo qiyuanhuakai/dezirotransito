@@ -15,6 +15,9 @@ import (
 )
 
 type updateState struct {
+	timer           *time.Timer
+	due             time.Time
+	automatic       bool
 	available       *mygo.Update
 	status          string
 	busy, installed bool
@@ -29,23 +32,37 @@ type updateDownload struct {
 func (a *application) startUpdates() {
 	releaseVersion, _, _ := strings.Cut(version, "+")
 	mygo.Updater.SetPrereleases(strings.Contains(releaseVersion, "-"))
-	go func() {
-		timer := time.NewTimer(15 * time.Second)
-		defer timer.Stop()
-		for {
-			select {
-			case <-a.shutdown:
+	a.updateState.due = time.Now().Add(15 * time.Second)
+	a.scheduleUpdates()
+}
+
+// Defer ordinary checks while hidden. Only unattended installation needs
+// to wake a tray-only process. Keep the deadline across hide/show cycles.
+func (a *application) scheduleUpdates() {
+	u, p := &a.updateState, a.state.Preferences
+	if u.timer != nil {
+		u.timer.Stop()
+		u.timer = nil
+	}
+	if !p.AutoCheck && u.automatic && u.cancel != nil {
+		u.cancel()
+	}
+	if !p.AutoCheck || u.installed || a.shutdown == nil || (!p.AutoInstall && !a.shelfVisible()) || !mygo.Updater.Enabled() {
+		return
+	}
+	due := u.due
+	u.timer = time.AfterFunc(max(time.Until(due), time.Second), func() {
+		mygo.RunOnMain(func() {
+			if u.timer == nil || u.due != due || a.closingApp {
 				return
-			case <-timer.C:
-				mygo.RunOnMain(func() {
-					if a.state.Preferences.AutoCheck {
-						a.checkUpdate(false)
-					}
-				})
-				timer.Reset(12 * time.Hour)
 			}
-		}
-	}()
+			u.timer = nil
+			if !a.state.Preferences.AutoInstall && !a.shelfVisible() {
+				return
+			}
+			a.checkUpdate(false)
+		})
+	})
 }
 
 // Automatic installation stages the new build without interrupting transfers.
@@ -61,15 +78,21 @@ func (a *application) checkUpdate(manual bool) {
 		}
 		return
 	}
-	u.busy, u.status = true, tr("正在检查更新…")
+	a.beginBackgroundWork()
+	u.busy, u.status, u.automatic = true, tr("正在检查更新…"), !manual
+	u.due = time.Now().Add(12 * time.Hour)
+	a.scheduleUpdates()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	u.cancel = cancel
 	go func() {
 		defer cancel()
 		next, err := mygo.Updater.Check(ctx)
 		mygo.RunOnMain(func() {
-			u.busy, u.cancel = false, nil
-			if err != nil {
+			u.busy, u.cancel, u.automatic = false, nil, false
+			defer a.finishBackgroundWork()
+			if !manual && !a.state.Preferences.AutoCheck {
+				u.status = ""
+			} else if err != nil {
 				u.status = tr("检查失败：") + err.Error()
 			} else if next == nil {
 				u.available = nil
@@ -80,7 +103,9 @@ func (a *application) checkUpdate(manual bool) {
 					a.installUpdate()
 				}
 			}
-			a.invalidateShelf()
+			if a.shelfVisible() {
+				a.invalidateShelf()
+			}
 		})
 	}()
 }
@@ -91,6 +116,7 @@ func (a *application) installUpdate() {
 		return
 	}
 	next := u.available
+	a.beginBackgroundWork()
 	u.busy, u.status = true, tr("正在下载并验证 v")+next.Version+"…"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	u.cancel = cancel
@@ -120,10 +146,12 @@ func (a *application) installUpdate() {
 		})
 		mygo.RunOnMain(func() {
 			u.busy, u.cancel, u.download = false, nil, nil
+			defer a.finishBackgroundWork()
 			if err != nil {
 				u.status = tr("安装失败：") + err.Error()
 			} else {
 				u.installed = true
+				a.scheduleUpdates()
 				u.status = "v" + next.Version + tr(" 已就绪，下次启动生效")
 			}
 			a.invalidateShelf()
@@ -153,7 +181,7 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 			})
 		}
 		if runtime.GOOS == "windows" {
-			if kit.SettingsToggleField(c.Key("working-set-trim"), &p.TrimWindowsWorkingSet, tr("隐藏后裁切工作集"), "", tr("窗口隐藏 5 秒后执行一次。再次访问被裁切的页时会产生缺页。"), false) {
+			if kit.SettingsToggleField(c.Key("working-set-trim"), &p.TrimWindowsWorkingSet, tr("隐藏后裁切工作集"), "", tr("空闲清理完成后裁切一次。再次访问被裁切的页时会产生缺页。"), false) {
 				a.save()
 			}
 			if kit.SettingsToggleField(c.Key("software-renderer"), &p.WindowsSoftwareRenderer, tr("使用软件渲染"), "", tr("减少 GPU 渲染相关内存。重新启动应用后生效。"), false) {
@@ -162,14 +190,16 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 		}
 	})
 	settingsCard(c, kit, tr("应用更新"), nil, func() {
-		if kit.SettingsToggleField(c, &p.AutoCheck, tr("自动检查更新"), "", tr("启动后和每 12 小时检查一次。"), false) {
+		if kit.SettingsToggleField(c, &p.AutoCheck, tr("自动检查更新"), "", tr("每 12 小时检查一次。隐藏时延至下次唤出，自动安装除外。"), false) {
 			a.save()
+			a.scheduleUpdates()
 			if p.AutoCheck {
 				a.checkUpdate(false)
 			}
 		}
 		if kit.SettingsToggleField(c, &p.AutoInstall, tr("自动安装更新"), "", tr("签名验证通过后安装，下次启动使用新版。"), !p.AutoCheck) {
 			a.save()
+			a.scheduleUpdates()
 			if p.AutoInstall {
 				a.installUpdate()
 			}

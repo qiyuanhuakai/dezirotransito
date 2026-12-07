@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.3.9"
+var version = "0.4.0-rc1"
 
 const (
 	appName                 = "dezirotransito"
@@ -43,6 +43,8 @@ type application struct {
 	idleTimer      *time.Timer
 	idleTrimTimer  *time.Timer
 	idleEpoch      uint64
+	idleGC         *idleGCPolicy
+	idleDeferred   bool
 	probeTimer     *time.Timer
 	blurTimer      *time.Timer
 	dialogOpen     bool
@@ -122,12 +124,18 @@ type application struct {
 	metadata      map[string]fileMetadata
 	thumbnails    thumbnailCache
 	probes        chan *fileProbe
+	probeWorkers  atomic.Int32
 	probeContext  context.Context
 	probeCancel   context.CancelFunc
 	probeDeadline time.Time
 	metadataFrame uint64
 
 	destination     string
+	targetChecks    map[string]targetStatus
+	targetEpoch     uint64
+	targetBusy      map[string]bool
+	transferTab     string
+	historyOpen     int
 	transferPaths   []string
 	cancel          context.CancelFunc
 	login, explorer bool
@@ -224,6 +232,10 @@ func main() {
 	mygo.App.OnQuitCanceled(func() { a.closingApp = false })
 	mygo.App.OnQuit(func() {
 		a.stopIdle()
+		if a.updateState.timer != nil {
+			a.updateState.timer.Stop()
+			a.updateState.timer = nil
+		}
 		if a.updateState.cancel != nil {
 			a.updateState.cancel()
 		}
@@ -327,9 +339,6 @@ func (a *application) start(args []string) {
 	} else {
 		release()
 	}
-	for range 2 {
-		go a.probeFiles()
-	}
 
 	setLanguage(mygo.App.Locale())
 	a.languageChoice = mygo.App.ChosenLocale()
@@ -424,6 +433,7 @@ func (a *application) handleArgs(args []string, cwd string) {
 		}
 		a.transferPaths, a.destination = paths, directory
 		a.openDetail("transfer")
+		a.checkTargets()
 		a.show("")
 		return
 	}
@@ -516,6 +526,10 @@ func (a *application) openDetail(view string) {
 		}
 	}
 	a.view = view
+	if view == "transfer" {
+		a.transferTab = "transfer"
+		a.historyOpen = -1
+	}
 	a.recording = false
 	a.recordingShelf = ""
 	if a.window != nil {
@@ -524,6 +538,13 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
+	if a.view == "transfer" {
+		a.targetEpoch++
+		a.targetChecks = nil
+		if a.cancel == nil {
+			a.transferPaths = nil
+		}
+	}
 	if a.view == "tags" {
 		a.tagPending = nil
 	}
@@ -586,7 +607,7 @@ func (a *application) watchPointer(read func() (image.Point, bool), release func
 			}
 		}
 		p, held := read()
-		delay := 52 * time.Millisecond
+		delay := 100 * time.Millisecond
 		if held {
 			delay = 14 * time.Millisecond
 		}
@@ -665,6 +686,7 @@ func (a *application) show(why string) {
 		a.window.Show()
 		a.window.Focus()
 	}
+	a.scheduleUpdates()
 	a.invalidateShelf()
 }
 
@@ -825,6 +847,7 @@ func (a *application) hide() {
 	a.shelfHover = false
 	if a.window != nil {
 		a.window.Hide()
+		a.scheduleUpdates()
 		a.stopFileProbes()
 		a.scheduleIdle()
 	}
@@ -976,6 +999,7 @@ func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf b
 		Operations: transfer.Copy,
 		Done: func(result transfer.Result) {
 			a.dragging = false
+			a.finishBackgroundWork()
 			a.invalidateShelf()
 			if a.edge != nil {
 				a.edge.Invalidate()
@@ -1066,6 +1090,10 @@ func (a *application) setDestination(paths []string) {
 		return
 	}
 	a.destination = directory
+	if a.targetChecks == nil {
+		a.targetChecks = make(map[string]targetStatus)
+	}
+	a.targetChecks[pathKey(directory)] = targetReady
 	a.note("")
 }
 
@@ -1073,6 +1101,12 @@ func (a *application) prepareTransfer(paths []string) {
 	a.openDetail("transfer")
 	if a.cancel == nil {
 		a.transferPaths = paths
+		if len(paths) == 0 && len(a.state.History) > 0 {
+			a.transferTab = "history"
+		} else if a.hasTargets() && len(paths) > 0 {
+			a.transferTab = "quick"
+		}
+		a.checkTargets()
 	}
 	a.invalidateShelf()
 }
@@ -1096,7 +1130,11 @@ func (a *application) startTransfer(retry bool, move bool) {
 			job.AdaptiveIOCP = job.IndependentIO && p.AdaptiveIOCP
 		}
 		job.Move = move
+		job.StartedAt = time.Now().UnixNano()
 	}
+	a.state.rememberTarget(job.Destination)
+	a.transferTab = "transfer"
+	a.historyOpen = -1
 	ctx, cancel := context.WithCancel(context.Background())
 	meter := &copyMeter{}
 	ctx = context.WithValue(ctx, progressKey{}, meter)
@@ -1128,6 +1166,9 @@ func (a *application) startTransfer(retry bool, move bool) {
 			mygo.RunOnMain(func() {
 				a.applyMovedPaths(a.state.Transfer, snapshot)
 				a.state.Transfer = snapshot
+				if !snapshot.Active {
+					a.state.recordTransfer(snapshot)
+				}
 				a.save()
 				a.invalidateShelf()
 			})
@@ -1136,6 +1177,10 @@ func (a *application) startTransfer(retry bool, move bool) {
 			a.cancel = nil
 			a.meter = nil
 			a.transferPaths = nil
+			if a.view == "transfer" {
+				a.checkTargets()
+			}
+			a.finishBackgroundWork()
 			done, skipped, remaining := a.state.Transfer.counts()
 			a.note(fmt.Sprintf(tr("传输完成 %d · 跳过 %d · 待处理 %d"), done, skipped, remaining))
 			if a.pending && a.archiveCancel == nil {

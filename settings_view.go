@@ -415,6 +415,7 @@ func (a *application) restoreSettings() {
 	a.shakeAvailableApps = nil
 	a.syncShake()
 	a.syncClipboard()
+	a.scheduleUpdates()
 
 	var issues []string
 	if a.started {

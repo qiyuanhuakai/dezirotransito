@@ -298,7 +298,7 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, condensed bool) 
 			}
 		})
 		if runtime.GOOS == "windows" {
-			glyphButton(c, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, len(a.state.Entries) == 0 && a.cancel == nil).OnClick(a.openShelfTransfer)
+			glyphButton(c, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false).OnClick(a.openShelfTransfer)
 		}
 		ui.Box(c).Grow(1).MinWidth(0).Height(30)
 		count := len(a.state.Entries)
@@ -338,7 +338,7 @@ func (a *application) shelfActionsMenu(m *ui.Menu) {
 	if m.Item(tr("标签管理")).Chosen() {
 		a.openTagManager(nil)
 	}
-	if runtime.GOOS == "windows" && m.Item(tr("复制或移动到文件夹")).Disabled(empty).Chosen() {
+	if runtime.GOOS == "windows" && m.Item(tr("复制或移动到文件夹")).Chosen() {
 		a.openShelfTransfer()
 	}
 	m.Separator()

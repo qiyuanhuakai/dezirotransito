@@ -77,6 +77,7 @@ func (a *application) compressSelected(keys map[string]bool, stash bool) {
 		}
 		mygo.RunOnMain(func() {
 			a.archiveCancel = nil
+			a.finishBackgroundWork()
 			if err != nil {
 				a.note(tr("压缩失败：") + err.Error())
 			} else if stash {

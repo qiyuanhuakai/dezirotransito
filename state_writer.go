@@ -32,6 +32,10 @@ func newStateWriter(path string, notify func(error)) *stateWriter {
 func (w *stateWriter) save(state shelfState) {
 	state.tagLabels = nil
 	state.Entries = slices.Clone(state.Entries)
+	state.RecentTargets = slices.Clone(state.RecentTargets)
+	state.PinnedTargets = slices.Clone(state.PinnedTargets)
+	// Record contents are immutable after publication.
+	state.History = slices.Clone(state.History)
 	state.Tags = slices.Clone(state.Tags)
 	for i := range state.Tags {
 		state.Tags[i].Paths = slices.Clone(state.Tags[i].Paths)

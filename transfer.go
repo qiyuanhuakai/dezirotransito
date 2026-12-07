@@ -15,6 +15,7 @@ import (
 )
 
 type transferJob struct {
+	StartedAt     int64          `json:"startedAt,omitempty"`
 	Elapsed       time.Duration  `json:"elapsedNanos,omitempty"`
 	ZeroTailFiles int64          `json:"zeroTailFiles,omitempty"`
 	IOCPFiles     int64          `json:"iocpFiles,omitempty"`
