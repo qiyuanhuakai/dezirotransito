@@ -7,39 +7,31 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
 func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 	running := a.cancel != nil
 	p := &a.state.Preferences
-	var activeTab ui.Element
-	var tabLabel string
 	if !running && (a.hasTargets() || len(a.state.History) > 0) {
-		tabs := []controls.TabOption{{ID: "transfer", Label: tr("复制或移动")}}
+		tabs := []uikit.SelectOption{{Value: "transfer", Label: tr("复制或移动")}}
 		if a.hasTargets() {
-			tabs = append(tabs, controls.TabOption{ID: "quick", Label: tr("快捷目标")})
+			tabs = append(tabs, uikit.SelectOption{Value: "quick", Label: tr("快捷目标")})
 		}
 		if len(a.state.History) > 0 {
-			tabs = append(tabs, controls.TabOption{ID: "history", Label: tr("任务历史")})
+			tabs = append(tabs, uikit.SelectOption{Value: "history", Label: tr("任务历史")})
 		}
-		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Children(func() {
-			selected, trigger := (controls.Kit{}).TabStrip(c, controls.TabsOptions{
-				Label: tr("传输记录"), Value: a.transferTab, Tabs: tabs,
-				OnChange: func(value string) {
-					a.transferTab = value
-					a.checkTargets()
-				},
-			}, true)
-			activeTab, tabLabel = trigger, selected.Label
+		if !slices.ContainsFunc(tabs, func(tab uikit.SelectOption) bool { return tab.Value == a.transferTab }) {
+			a.transferTab = "transfer"
+		}
+		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).PaddingX(4).FocusGroup(ui.Horizontal).Children(func() {
+			kit.SettingsChoices(c, tr("传输记录"), a.transferTab, tabs, true, false, func(value string) {
+				a.transferTab = value
+				a.checkTargets()
+			})
 		})
 	}
 	panel := ui.Scroll(c.Key(fmt.Sprintf("transfer-%t-%s", running, a.transferTab))).Grow(1).MinHeight(0).FillWidth()
-	if tabLabel != "" {
-		panel.Role(ui.RoleTabPanel).Label(tabLabel).LabelledBy(activeTab)
-		activeTab.Controls(panel)
-	}
 	panel.Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(settingsCardWidth).AlignSelf(ui.Center).Padding(4, 4, 10, 4).Gap(14).Children(func() {
 			if a.transferTab == "history" && !running {
@@ -69,9 +61,9 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 					})
 					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, fmt.Sprintf(tr("已选 %d 项"), len(a.transferPaths))).Grow(1).FontSize(12).TextColor(c.Theme().TextMuted)
-						kit.Button(c, uikit.ButtonOptions{Label: tr("移动"), Disabled: !a.canSend(a.destination)}).OnClick(func() { a.startTransfer(false, true) })
+						kit.CompactSettingsAction(c, tr("移动"), !a.canSend(a.destination)).OnClick(func() { a.startTransfer(false, true) })
 						kit.Button(c, uikit.ButtonOptions{Label: tr("开始复制"), Primary: true,
-							Disabled: !a.canSend(a.destination)}).OnClick(func() { a.startTransfer(false, false) })
+							Disabled: !a.canSend(a.destination)}).Height(28).OnClick(func() { a.startTransfer(false, false) })
 					})
 				})
 			}
@@ -83,9 +75,35 @@ func (a *application) drawTransfer(c *ui.Context, kit uikit.Kit) {
 }
 
 func (a *application) drawDestination(c *ui.Context, kit uikit.Kit) {
-	target := (controls.Kit{}).Card(c).FillWidth()
+	label := a.destination
+	if label == "" {
+		label = tr("选择或拖入一个文件夹")
+	}
+	target := kit.ItemCard(c, uikit.ItemCardOptions{
+		Summary: tr("目标文件夹"), ReadOnly: true, FlushHorizontal: true,
+		Media: func(float32) {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() { kit.SettingsLabel(c, tr("目标文件夹")) })
+					kit.CompactSettingsAction(c, tr("选择…"), false).OnClick(a.chooseDirectory)
+				})
+				ui.Text(c, label).FillWidth().Wrap().Selectable().FontSize(12).
+					TextColor(c.Theme().TextMuted).Tooltip(a.destination)
+				if a.destination != "" {
+					ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+						a.targetLabel(c, kit, a.destination)
+						ui.Box(c).Grow(1).MinWidth(0)
+						if a.targetChecks[pathKey(a.destination)] != targetReady {
+							kit.CompactSettingsAction(c, tr("刷新"), false).OnClick(a.checkTargets)
+						}
+						a.pinButton(c, kit, a.destination)
+					})
+				}
+			})
+		},
+	}).FillWidth()
 	if _, over := ui.DataDragOver(target, fileDrop); over {
-		target.BorderColor(c.Theme().Accent).Background(c.Theme().Selection)
+		target.BorderColor(c.Theme().Accent)
 	}
 	if drop, ok := ui.DropData(target, fileDrop); ok {
 		if paths, err := drop.Data.Files(); err == nil {
@@ -94,28 +112,6 @@ func (a *application) drawDestination(c *ui.Context, kit uikit.Kit) {
 			a.note(tr("请拖入一个实际的文件夹"))
 		}
 	}
-	target.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { kit.SettingsLabel(c, tr("目标文件夹")) })
-			button(c, kit, tr("选择…"), a.chooseDirectory).Height(27)
-		})
-		label := a.destination
-		if label == "" {
-			label = tr("选择或拖入一个文件夹")
-		}
-		ui.Text(c, label).FillWidth().Wrap().Selectable().FontSize(11).
-			TextColor(c.Theme().TextMuted).Tooltip(a.destination)
-		if a.destination != "" {
-			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-				a.targetLabel(c, kit, a.destination)
-				ui.Box(c).Grow(1).MinWidth(0)
-				if a.targetChecks[pathKey(a.destination)] != targetReady {
-					button(c, kit, tr("刷新"), a.checkTargets).Height(26)
-				}
-				a.pinButton(c, kit, a.destination)
-			})
-		}
-	})
 }
 
 func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transferJob, running bool) {
@@ -170,12 +166,12 @@ func (a *application) drawTransferJob(c *ui.Context, kit uikit.Kit, job *transfe
 				label.Tooltip(fmt.Sprintf(tr("IOCP 读写 %d 个文件 · 内核分块或块克隆 %d 个文件 · 已校验零尾部 %d 个文件"), job.IOCPFiles, job.ChunkFiles, job.ZeroTailFiles))
 			}
 			if running {
-				button(c, kit, tr("取消"), func() {
+				kit.CompactSettingsAction(c, tr("取消"), false).OnClick(func() {
 					a.cancel()
 					a.note(canceling)
 				})
 			} else if job.retryable() {
-				button(c, kit, tr("重试未完成项"), func() { a.startTransfer(true, false) })
+				kit.CompactSettingsAction(c, tr("重试未完成项"), false).OnClick(func() { a.startTransfer(true, false) })
 			}
 		})
 		if !running && job.Elapsed > 0 {

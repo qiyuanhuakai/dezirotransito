@@ -215,13 +215,13 @@ func (a *application) drawSettings(c *ui.Context, kit uikit.Kit) {
 					}
 				})
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().PaddingEnd(8).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "v"+version).FontSize(11).TextColor(c.Theme().TextMuted).Grow(1)
 				if a.settingsTab == "system" {
-					glyphButton(c, kit, feedbackIcon, tr("问题反馈"), false, false, 32).OnClick(func() {
+					a.glyphButton(c, kit, feedbackIcon, tr("问题反馈"), false, false, 32).OnClick(func() {
 						mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/issues/new")
 					})
-					glyphButton(c, kit, undoIcon, tr("恢复初始设置"), false, false, 32).OnClick(func() { a.restoreSettingsOpen = true })
+					a.glyphButton(c, kit, undoIcon, tr("恢复初始设置"), false, false, 32).OnClick(func() { a.restoreSettingsOpen = true })
 				}
 			})
 		})

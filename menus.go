@@ -9,6 +9,12 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
+// The two app presets use a 180-DIP context menu with 32-DIP rows.
+const (
+	trayMenuWidth  = 192
+	trayMenuHeight = 122
+)
+
 func (a *application) trayActions() []uikit.MenuAction {
 	return []uikit.MenuAction{
 		{Label: tr("打开文件架"), Run: func() { a.closeDetail(); a.show("") }},
@@ -46,11 +52,9 @@ func (a *application) showTrayMenu() {
 	}
 	window = mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray: a.tray, Placement: mygo.PlacementBottomEnd, Gap: 4,
-		Width: 290, Height: 160, Hidden: true, Focusable: true,
+		Width: trayMenuWidth, Height: trayMenuHeight, Hidden: true, Focusable: true,
 		Content: ui.View(func(c *ui.Context) {
-			kit, _ := a.appearance(c)
-			anchor := ui.Box(c).Size(1, 1)
-			kit.AttachContextMenu(c, anchor, &open, func() []uikit.MenuAction {
+			a.drawTrayMenu(c, &open, func() []uikit.MenuAction {
 				actions := a.trayActions()
 				for i := range actions {
 					run := actions[i].Run
@@ -70,6 +74,18 @@ func (a *application) showTrayMenu() {
 		}
 	})
 	window.Show()
+}
+
+func (a *application) drawTrayMenu(c *ui.Context, open *bool, actions func() []uikit.MenuAction) {
+	kit, _ := a.appearance(c)
+	palette := *c.Theme()
+	clear := palette
+	clear.Background = ui.Transparent
+	c.SetTheme(&clear)
+	ui.Themed(c, &palette).Fill().Background(ui.Transparent).Children(func() {
+		anchor := ui.Box(c).Size(1, 1)
+		kit.AttachContextMenu(c, anchor, open, actions)
+	})
 }
 
 // Both secondary clicks and dropdown buttons use the same Deziro UI popup.

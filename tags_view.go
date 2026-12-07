@@ -13,6 +13,8 @@ import (
 var addTagFolderIcon = fileGlyph("M3 6 H9 L11 8 H20 V20 H3 Z M9 14 H14 M11.5 11.5 V16.5")
 var addTagFileIcon = fileGlyph("M5 3 H13 L19 9 V21 H5 Z M13 3 V9 H19 M9 14 H15 M12 11 V17")
 
+const tagButtonSize = 32
+
 func (a *application) openTagManager(paths []string) {
 	a.tagPending = paths
 	name := ""
@@ -45,37 +47,38 @@ func (a *application) commitTag() {
 
 func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
 	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(8).Children(func() {
-		kit.TagToolbar(c, func() {
+		ui.Grid(c).FillWidth().ColumnTracks(ui.Fr(1), ui.Fixed(tagButtonSize)).GapX(6).GapY(8).AlignItems(ui.Center).Children(func() {
 			options := make([]uikit.SelectOption, 0, len(a.state.Tags))
 			for _, tag := range a.state.Tags {
 				options = append(options, uikit.SelectOption{Value: tag.Name, Label: fmt.Sprintf(tr("%s · %d 项"), tag.Name, len(tag.Paths))})
 			}
 			if len(options) == 0 {
-				ui.Text(c, tr("暂无标签")).Grow(1).TextColor(c.Theme().TextMuted)
+				ui.Text(c, tr("暂无标签")).FillWidth().TextColor(c.Theme().TextMuted)
 			} else {
 				choice := a.tagActive
 				dropdown, changed := kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
 					Label: tr("选择标签"), Placeholder: tr("选择标签"), NoMatches: tr("没有匹配的标签"),
 					Value: &choice, Choices: options,
 				})
-				dropdown.Grow(1).MinWidth(0)
+				dropdown.FillWidth().MinWidth(0)
 				if changed {
 					a.selectTag(choice)
 				}
 			}
-		}, []uikit.HeaderAction{
-			{Icon: "add", Label: tr("新建标签"), Run: func() { a.selectTag("") }},
-		}, nil)
-		if count := len(a.tagPending); count > 0 {
-			ui.Text(c, fmt.Sprintf(tr("待添加 %d 项。可选择现有标签或新建。"), count)).Wrap().TextColor(c.Theme().TextMuted)
-		}
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			field := kit.TextField(c, &a.tagNameDraft, tr("标签名称")).Placeholder(tr("标签名称")).Grow(1).MinWidth(0)
+			// Keep the two field actions in the same column even when the
+			// theme offsets a hovered or active icon button.
+			buttonIcon(c, kit, "add", tr("新建标签"), false, false, tagButtonSize).
+				Transform(ui.Transform{}).OnClick(func() { a.selectTag("") })
+			if count := len(a.tagPending); count > 0 {
+				ui.Text(c, fmt.Sprintf(tr("待添加 %d 项。可选择现有标签或新建。"), count)).
+					ColumnSpan(2).FillWidth().Wrap().TextColor(c.Theme().TextMuted)
+			}
+			field := kit.TextField(c, &a.tagNameDraft, tr("标签名称")).Placeholder(tr("标签名称")).FillWidth().MinWidth(0)
 			label := tr("创建标签")
 			if a.tagActive != "" {
 				label = tr("保存标签")
 			}
-			kit.TagToolbarButton(c, uikit.HeaderAction{Icon: "done", Label: label, Active: true}).OnClick(a.commitTag)
+			buttonIcon(c, kit, "done", label, true, false, tagButtonSize).Transform(ui.Transform{}).OnClick(a.commitTag)
 			if field.Submitted() {
 				a.commitTag()
 			}
@@ -89,14 +92,14 @@ func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
 			canDrag := slices.ContainsFunc(tag.Paths, func(path string) bool {
 				return !a.metadata[pathKey(path)].missing
 			})
-			full := glyphButton(c, kit, dragAllIcon, tr("拖出整个标签"), true, !canDrag, 32).
+			full := a.glyphButton(c, kit, dragAllIcon, tr("拖出整个标签"), true, !canDrag, tagButtonSize).
 				Tooltip(tr("按住并拖动以送出整个标签"))
 			a.dragFiles(full, func() []string { return a.tagDragPaths(tag.Paths, false) }, false)
-			glyphButton(c, kit, inboxIcon, tr("加入文件架"), false, len(tag.Paths) == 0, 32).
+			a.glyphButton(c, kit, inboxIcon, tr("加入文件架"), false, len(tag.Paths) == 0, tagButtonSize).
 				OnClick(func() { a.add(tag.Paths) })
-			glyphButton(c, kit, addTagFileIcon, tr("添加文件…"), false, false, 32).OnClick(func() { a.addTagFiles(tag.Name, false) })
-			glyphButton(c, kit, addTagFolderIcon, tr("添加文件夹…"), false, false, 32).OnClick(func() { a.addTagFiles(tag.Name, true) })
-			kit.TagToolbarButton(c, uikit.HeaderAction{Icon: "clear", Label: tr("删除标签")}).
+			a.glyphButton(c, kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
+			a.glyphButton(c, kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
+			buttonIcon(c, kit, "clear", tr("删除标签"), false, false, tagButtonSize).
 				OnClick(func() { a.deleteTag(tag.Name) })
 		})
 		paths := tag.Paths

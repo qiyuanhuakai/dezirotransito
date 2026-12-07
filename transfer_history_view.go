@@ -33,13 +33,13 @@ func (a *application) drawHistory(c *ui.Context, kit uikit.Kit) {
 				label = tr("收起")
 			}
 			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-				button(c, kit, label, func() {
+				kit.CompactSettingsAction(c, label, false).OnClick(func() {
 					a.historyOpen = index
 					if expanded {
 						a.historyOpen = -1
 					}
 				})
-				button(c, kit, tr("打开目标位置"), func() {
+				kit.CompactSettingsAction(c, tr("打开目标位置"), false).OnClick(func() {
 					go func() {
 						dir, err := canonicalDirectory(r.Destination)
 						mygo.RunOnMain(func() {
@@ -57,7 +57,7 @@ func (a *application) drawHistory(c *ui.Context, kit uikit.Kit) {
 			}
 			if r.Failed > 0 {
 				paths := r.failures()
-				kit.Button(c, uikit.ButtonOptions{Label: fmt.Sprintf(tr("复制失败项列表 (%d/%d)"), len(paths), r.Failed), Disabled: len(paths) == 0}).OnClick(func() {
+				kit.CompactSettingsAction(c, fmt.Sprintf(tr("复制失败项列表 (%d/%d)"), len(paths), r.Failed), len(paths) == 0).OnClick(func() {
 					if err := mygo.Clipboard.Write(transfer.TextData(strings.Join(paths, "\n"))); err != nil {
 						a.note(err.Error())
 						return
@@ -91,8 +91,6 @@ func (a *application) drawHistory(c *ui.Context, kit uikit.Kit) {
 
 func transferStatusTone(status string) uikit.ItemStatusTone {
 	switch status {
-	case "moved", "copied":
-		return uikit.ItemStatusPositive
 	case "failed", "retained", "interrupted":
 		return uikit.ItemStatusNegative
 	case "copying":

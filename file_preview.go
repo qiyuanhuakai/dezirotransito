@@ -375,13 +375,13 @@ func (a *application) drawPreviewHeading(c *ui.Context, kit uikit.Kit, p filePre
 		})
 		if p.entry.member == "" {
 			if runtime.GOOS == "darwin" {
-				glyphButton(c, kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
+				a.glyphButton(c, kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
 					if err := a.quickLook(p.path); err != nil {
 						a.note(err.Error())
 					}
 				})
 			}
-			glyphButton(c, kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
+			a.glyphButton(c, kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
 		}
 	})
 }

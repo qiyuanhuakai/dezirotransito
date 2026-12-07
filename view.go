@@ -291,17 +291,17 @@ func (a *application) drawActions(c *ui.Context, kit uikit.Kit, condensed bool) 
 			}
 		})
 		if runtime.GOOS == "windows" {
-			glyphButton(c, kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
+			a.glyphButton(c, kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
 		}
 		ui.Box(c).Grow(1).MinWidth(0).Height(30)
 		count := len(a.state.Entries)
 		if !condensed && len(a.undo) > 0 {
-			glyphButton(c, kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
+			a.glyphButton(c, kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
 		}
 		if !condensed && a.selected.Len() > 0 {
 			ui.Text(c, fmt.Sprintf(tr("已选 %d"), a.selected.Len())).FontSize(11).TextColor(c.Theme().TextMuted)
 		}
-		all := glyphButton(c, kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
+		all := a.glyphButton(c, kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
 		all.Tooltip(tr("按住并拖到另一应用"))
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
@@ -432,7 +432,7 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			})
 			fileAction(c, kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { mygo.Shell.ShowItemInFolder(entry.Path) })
 		}
-		open := glyphButton(c, kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
+		open := a.glyphButton(c, kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
 		if size > 0 {
 			open.Absolute().Left(2).Top(2)
 		}
@@ -655,19 +655,19 @@ func buttonIcon(c *ui.Context, kit uikit.Kit, icon, label string, active, disabl
 	return kit.IconButton(c, icon, label, active, disabled).Size(size, size).Padding(0).Center().Shrink(0)
 }
 
-// Only the symbol is app-owned. The Kit draws and handles the button.
-func glyphButton(c *ui.Context, kit uikit.Kit, icon *ui.SVG, label string, primary, disabled bool, size float32) ui.Element {
-	b := kit.Button(c, uikit.ButtonOptions{Primary: primary, Disabled: disabled}).
-		Label(label).Tooltip(label).Size(size, size).Padding(0).Center().Shrink(0)
+// Reserve the stock icon button's face for an app-specific symbol.
+func (a *application) glyphButton(c *ui.Context, kit uikit.Kit, icon *ui.SVG, label string, active, disabled bool, size float32) ui.Element {
+	b := buttonIcon(c, kit, "", "", active, disabled, size).Label(label).Tooltip(label)
 	ink := c.Theme().Text
-	if disabled {
-		ink = c.Theme().TextMuted
-	} else if primary {
+	if active {
 		ink = c.Theme().AccentText
+		if kit.Mode == "dark" || a.state.Preferences.Material == "liquid-glass" {
+			ink = c.Theme().Accent
+		}
 	}
 	return b.Children(func() {
 		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Center().PassThrough().Children(func() {
-			ui.Icon(c, icon).Size(17, 17).TextColor(ink).PassThrough()
+			ui.Icon(c, icon).Size(16, 16).TextColor(ink).PassThrough()
 		})
 	})
 }

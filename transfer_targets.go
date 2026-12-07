@@ -95,7 +95,7 @@ func (a *application) targetLabel(c *ui.Context, kit uikit.Kit, path string) {
 	label, tone := tr("检查中…"), uikit.ItemStatusPending
 	switch a.targetChecks[pathKey(path)] {
 	case targetReady:
-		label, tone = tr("可用"), uikit.ItemStatusPositive
+		label, tone = tr("可用"), uikit.ItemStatusNeutral
 	case targetMissing:
 		label, tone = tr("不可用"), uikit.ItemStatusNegative
 	case targetTimeout:
@@ -109,7 +109,7 @@ func (a *application) pinButton(c *ui.Context, kit uikit.Kit, path string) {
 	if targetIndex(a.state.PinnedTargets, path) >= 0 {
 		label = tr("取消固定")
 	}
-	button(c, kit, label, func() {
+	kit.CompactSettingsAction(c, label, false).OnClick(func() {
 		if !a.state.toggleTarget(path) {
 			a.note(fmt.Sprintf(tr("最多固定 %d 个目录"), pinLimit))
 			return
@@ -119,7 +119,7 @@ func (a *application) pinButton(c *ui.Context, kit uikit.Kit, path string) {
 			a.checkTargets()
 		}
 		a.save()
-	}).Height(26)
+	})
 }
 
 func (a *application) hasTargets() bool {
@@ -133,7 +133,7 @@ func (a *application) drawTargetList(c *ui.Context, kit uikit.Kit) {
 	}
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf(tr("已选 %d 项"), len(a.transferPaths))).Grow(1).FontWeight(650).FontSize(12)
-		button(c, kit, tr("刷新"), a.checkTargets).Height(26)
+		kit.CompactSettingsAction(c, tr("刷新"), false).OnClick(a.checkTargets)
 	})
 	for i, paths := range [][]string{s.PinnedTargets, s.RecentTargets} {
 		for _, path := range paths {
@@ -161,7 +161,7 @@ func (a *application) drawTargetList(c *ui.Context, kit uikit.Kit) {
 								if move {
 									title = tr("移动")
 								}
-								kit.Button(c, uikit.ButtonOptions{Label: title, Disabled: !a.canSend(path)}).Height(26).OnClick(func() {
+								kit.CompactSettingsAction(c, title, !a.canSend(path)).OnClick(func() {
 									if a.canSend(path) {
 										a.destination = path
 										a.startTransfer(false, move)

@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -21,6 +22,94 @@ func TestPopulatedShelfRendersWithBothPresets(t *testing.T) {
 					t.Fatal("file row is missing from the native shelf")
 				}
 			})
+		}
+	}
+}
+
+func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		t.Run(material, func(t *testing.T) {
+			a := testApp(t)
+			a.state.Preferences.Material = material
+			open := true
+			view := ui.NewTester(func(c *ui.Context) { a.drawTrayMenu(c, &open, a.trayActions) }, trayMenuWidth, trayMenuHeight)
+			if !view.HasText("打开文件架") || !view.HasText("退出") {
+				t.Fatal("tray menu items or their labels are missing", view.Texts())
+			}
+			img := view.Image()
+			for _, p := range [][2]int{{0, 0}, {trayMenuWidth - 1, 0}, {0, trayMenuHeight - 1}, {trayMenuWidth - 1, trayMenuHeight - 1}} {
+				if alpha := img.RGBAAt(p[0], p[1]).A; alpha > 64 {
+					t.Fatalf("tray menu painted the host window at %v, alpha %d", p, alpha)
+				}
+			}
+			view.Key(0, ui.KeyEscape)
+			if open || view.HasText("打开文件架") {
+				t.Fatal("Escape did not dismiss the tray menu")
+			}
+		})
+	}
+}
+
+func TestCustomGlyphButtonKeepsStockBorderAndHighlight(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		for _, mode := range []string{"light", "dark"} {
+			t.Run(material+"/"+mode, func(t *testing.T) {
+				a := testApp(t)
+				a.state.Preferences.Material, a.state.Preferences.Mode = material, mode
+				for _, active := range []bool{false, true} {
+					draw := func(custom bool) *ui.Tester {
+						return ui.NewTester(func(c *ui.Context) {
+							kit, background := a.appearance(c)
+							ui.Box(c).Fill().Background(background).Center().Children(func() {
+								if custom {
+									a.glyphButton(c, kit, inboxIcon, "Action", active, false, 32)
+								} else {
+									buttonIcon(c, kit, "add", "Action", active, false, 32)
+								}
+							})
+						}, 72, 72)
+					}
+					custom, stock := draw(true), draw(false)
+					for _, hovered := range []bool{false, true} {
+						if hovered {
+							for _, v := range []*ui.Tester{custom, stock} {
+								v.Move(36, 36)
+								v.Advance(250 * time.Millisecond)
+							}
+						}
+						got, want := custom.Image(), stock.Image()
+						for x := 16; x <= 26; x++ {
+							if got.RGBAAt(x, 36) != want.RGBAAt(x, 36) {
+								t.Fatalf("custom button disagrees with stock button at x=%d, active=%t, hovered=%t", x, active, hovered)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestTagAddAndSaveShareTrailingColumn(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		a := testApp(t)
+		a.state.Preferences.Material = material
+		file := filepath.Join(t.TempDir(), "notes.txt")
+		for _, label := range []string{"创建标签", "保存标签"} {
+			if label == "保存标签" {
+				if err := a.state.saveTag("", "Release", []string{file}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.openTagManager([]string{file})
+			for _, width := range []int{detailMinWidth, 520} {
+				view := ui.NewTester(a.draw, width, 480)
+				add, hasAdd := view.Find("新建标签")
+				save, hasSave := view.Find(label)
+				if !hasAdd || !hasSave || add.X != save.X || add.W != save.W || add.H != save.H {
+					t.Fatalf("%s at %d: add %+v and %s %+v do not align", material, width, add, label, save)
+				}
+			}
 		}
 	}
 }
