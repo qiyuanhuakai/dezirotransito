@@ -37,6 +37,10 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 				t.Fatal("tray menu items or their labels are missing", view.Texts())
 			}
 			img := view.Image()
+			item, _ := view.Find("打开文件架")
+			if alpha := img.RGBAAt(int(item.X+3), int(item.Y+item.H/2)).A; alpha != 255 {
+				t.Fatalf("the tray menu surface shows the desktop through, alpha %d", alpha)
+			}
 			for _, p := range [][2]int{{0, 0}, {trayMenuWidth - 1, 0}, {0, trayMenuHeight - 1}, {trayMenuWidth - 1, trayMenuHeight - 1}} {
 				if alpha := img.RGBAAt(p[0], p[1]).A; alpha > 64 {
 					t.Fatalf("tray menu painted the host window at %v, alpha %d", p, alpha)

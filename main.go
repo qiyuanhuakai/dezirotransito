@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc4"
+var version = "0.4.0-rc5"
 
 const (
 	appName                 = "dezirotransito"
@@ -66,6 +66,9 @@ type application struct {
 	edge                                  edgeWindow
 	tray                                  *mygo.Tray
 	trayWindow                            *mygo.Window
+	miniMenuWindow, miniTipWindow         *mygo.Window
+	miniMode                              bool
+	miniHint                              miniTooltip
 	icon                                  *ui.Bitmap
 	view                                  string
 	status, saveIssue                     string
@@ -515,6 +518,7 @@ func (a *application) openSettings() {
 }
 
 func (a *application) openDetail(view string) {
+	a.closeMiniPopups()
 	if a.shutdown != nil {
 		a.createShelfWindow()
 	}
@@ -541,6 +545,7 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
+	a.closeMiniPopups()
 	a.restoreSettingsOpen = false
 	if a.view == "transfer" {
 		a.targetEpoch++
@@ -802,7 +807,7 @@ func (a *application) armPassive() {
 	}
 	a.edgeTimer = time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
-			if a.edgeGeneration == generation && a.passive != "" && !a.edgeHover && !a.shelfHover && !a.state.Preferences.Pinned && !a.dragging && !a.dialogOpen && a.view == "" {
+			if a.edgeGeneration == generation && a.passive != "" && !a.edgeHover && !a.shelfHover && !a.state.Preferences.Pinned && !a.dragging && !a.dialogOpen && a.miniMenuWindow == nil && a.view == "" {
 				a.hide()
 			}
 		})
@@ -814,12 +819,12 @@ func (a *application) armBlur() {
 		a.blurTimer.Stop()
 	}
 	w := a.window
-	if w == nil || a.state.Preferences.Pinned {
+	if w == nil || a.state.Preferences.Pinned || a.miniMenuWindow != nil {
 		return
 	}
 	a.blurTimer = time.AfterFunc(160*time.Millisecond, func() {
 		mygo.RunOnMain(func() {
-			if a.window == w && a.shelfVisible() && !w.IsFocused() && !a.state.Preferences.Pinned &&
+			if a.window == w && a.shelfVisible() && !w.IsFocused() && !a.state.Preferences.Pinned && a.miniMenuWindow == nil &&
 				a.view == "" && a.passive == "" && !a.dragging && !a.dialogOpen {
 				a.hide()
 			}

@@ -37,7 +37,7 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 	if err := v.RightClick("文件堆叠"); err != nil {
 		t.Fatal(err)
 	}
-	// The themed popup scrolls inside the miniature window.
+	// The headless shelf has no native parent for a separate popup.
 	for range 8 {
 		item, ok := v.Find("全选")
 		if ok && item.Y+item.H/2 > 6 && item.Y+item.H/2 < miniHeight-6 {
@@ -50,6 +50,27 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 	}
 	if a.selected.Len() != 2 {
 		t.Fatal("context menu did not act on the shelf")
+	}
+}
+
+func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
+	a := testApp(t)
+	a.state.add([]string{filepath.Join(t.TempDir(), "notes.pdf")})
+	open := true
+	height := min(580, 40*len(a.shelfActionsMenu())+16)
+	menu := ui.NewTester(func(c *ui.Context) { a.drawMiniMenu(c, &open, a.shelfActionsMenu) }, miniMenuWidth, height)
+	last, ok := menu.Find("清空文件架")
+	if !ok || last.Y <= miniHeight || last.Y+last.H > float32(height) {
+		t.Fatalf("last menu row should be visible beyond the mini shelf's bounds: %+v", last)
+	}
+	if err := menu.Click("全选"); err != nil || a.selected.Len() != 1 || open {
+		t.Fatal("floating menu did not apply the command and dismiss", err)
+	}
+	label := tr("按住拖出全部文件，右键打开菜单")
+	tip := ui.NewTester(func(c *ui.Context) { a.drawMiniTooltip(c, label) }, miniTipWidth, 54)
+	bounds, ok := tip.Find(label)
+	if !ok || bounds.W <= miniWidth || bounds.X+bounds.W > miniTipWidth {
+		t.Fatalf("tooltip should use the width of its own floating window: %+v", bounds)
 	}
 }
 

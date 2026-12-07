@@ -208,6 +208,7 @@ type edgeWindow interface {
 const miniWidth, miniHeight = 112, 84
 
 func (a *application) drawMini(c *ui.Context, kit uikit.Kit, compact, transition float32) {
+	var hint miniTooltip
 	area := ui.Column(c).Fill().Padding(5).Gap(1).Label(tr("迷你文件架"))
 	if a.receiveShelf(area) {
 		area.Border(1, c.Theme().Accent)
@@ -216,15 +217,20 @@ func (a *application) drawMini(c *ui.Context, kit uikit.Kit, compact, transition
 		title := ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Gap(2).DragWindow()
 		title.WindowDoubleClicked()
 		title.Children(func() {
-			a.shelfModeIcon(c, compact, true)
+			logo := a.shelfModeIcon(c, compact, true)
+			a.miniTooltipFor(c, logo, tr("双击展开文件架"), &hint)
 			ui.Box(c).Grow(1).MinWidth(0).FillHeight().PassThrough()
-			headerButton(c, kit, "pin", tr("保持展开"), a.state.Preferences.Pinned, true, compact).OnClick(a.togglePin)
-			headerButton(c, kit, "settings", tr("设置"), false, true, compact).OnClick(a.openSettings)
-			headerButton(c, kit, "hide", tr("收起文件架"), false, true, compact).OnClick(a.hide)
+			pin := headerButton(c, kit, "pin", "", a.state.Preferences.Pinned, true, compact).Label(tr("保持展开")).OnClick(a.togglePin)
+			a.miniTooltipFor(c, pin, tr("保持展开"), &hint)
+			settings := headerButton(c, kit, "settings", "", false, true, compact).Label(tr("设置")).OnClick(a.openSettings)
+			a.miniTooltipFor(c, settings, tr("设置"), &hint)
+			hide := headerButton(c, kit, "hide", "", false, true, compact).Label(tr("收起文件架")).OnClick(a.hide)
+			a.miniTooltipFor(c, hide, tr("收起文件架"), &hint)
 		})
 		center := ui.Box(c).FillWidth().Grow(1).MinHeight(0).Center().Radius(9).
-			Label(tr("文件堆叠")).Tooltip(tr("按住拖出全部文件，右键打开菜单"))
-		attachMenu(c, kit, center, false, a.shelfActionsMenu)
+			Label(tr("文件堆叠")).Focusable()
+		a.attachMiniMenu(c, kit, center)
+		a.miniTooltipFor(c, center, tr("按住拖出全部文件，右键打开菜单"), &hint)
 		count := len(a.state.Entries)
 		if count > 0 {
 			center.Cursor(ui.CursorGrab)
@@ -235,6 +241,7 @@ func (a *application) drawMini(c *ui.Context, kit uikit.Kit, compact, transition
 		}
 		center.Children(func() { a.drawMiniStack(c, transition) })
 	})
+	a.syncMiniTooltip(hint)
 }
 
 func (a *application) drawMiniStack(c *ui.Context, transition float32) {

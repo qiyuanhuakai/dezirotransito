@@ -93,6 +93,16 @@ func (a *application) draw(c *ui.Context) {
 		}
 		compact := surface.Animate("header-compact", compactTarget, 160*time.Millisecond)
 		miniProgress := surface.Animate("mini-content", miniTarget, 180*time.Millisecond)
+		if a.miniMode && !mini && (a.miniMenuWindow != nil || a.miniHint.text != "") {
+			time.AfterFunc(0, func() {
+				mygo.RunOnMain(func() {
+					if !a.miniMode {
+						a.closeMiniPopups()
+					}
+				})
+			})
+		}
+		a.miniMode = mini
 		if mini {
 			a.drawMini(c, kit, compact, miniProgress)
 			return
@@ -202,15 +212,16 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, con
 	})
 }
 
-func (a *application) shelfModeIcon(c *ui.Context, compact float32, mini bool) {
+func (a *application) shelfModeIcon(c *ui.Context, compact float32, mini bool) ui.Element {
 	size := headerIconSize - 5*compact
-	tooltip := tr("双击切换为迷你文件架")
 	if mini {
 		size = 21
-		tooltip = tr("双击展开文件架")
 	}
 	logo := ui.Box(c.Key("shelf-mode-icon")).Size(size, 24).Shrink(0).Center().Radius(5).
-		Label(tr("应用图标")).Tooltip(tooltip).DragWindow()
+		Label(tr("应用图标")).DragWindow()
+	if !mini {
+		logo.Tooltip(tr("双击切换为迷你文件架"))
+	}
 	if logo.Hovered() {
 		logo.Background(c.Theme().SurfaceHover)
 	}
@@ -228,6 +239,7 @@ func (a *application) shelfModeIcon(c *ui.Context, compact float32, mini bool) {
 			ui.Icon(c, shelfListIcon).Size(15, 15).PassThrough()
 		}
 	})
+	return logo
 }
 
 func (a *application) drawHeaderIcon(c *ui.Context, compact float32) {
