@@ -38,17 +38,22 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 	if err := v.RightClick("文件堆叠"); err != nil {
 		t.Fatal(err)
 	}
-	// The headless shelf has no native parent for a separate popup.
-	for range 8 {
-		item, ok := v.Find("全选")
-		if ok && item.Y+item.H/2 > 6 && item.Y+item.H/2 < miniHeight-6 {
+	// Navigate the headless fallback independently of the row heights
+	// and available scroll area in the tiny inline viewport.
+	selectAll := tr("全选")
+	if !v.HasText(selectAll) {
+		t.Fatalf("right-click did not open the shelf menu: %v", v.Texts())
+	}
+	v.Key(0, ui.KeyHome)
+	for _, item := range a.shelfActionsMenu() {
+		if item.Label == selectAll {
 			break
 		}
-		v.Scroll(ui.Point{X: miniWidth / 2, Y: miniHeight / 2}, 0, 30)
+		if !item.Disabled {
+			v.Key(0, ui.KeyDown)
+		}
 	}
-	if err := v.Click("全选"); err != nil {
-		t.Fatal(v.Texts(), err)
-	}
+	v.Key(0, ui.KeyEnter)
 	if a.shelfSelection().Len() != 2 {
 		t.Fatal("context menu did not act on the shelf")
 	}
