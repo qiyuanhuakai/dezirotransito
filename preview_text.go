@@ -11,6 +11,7 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	textunicode "golang.org/x/text/encoding/unicode"
@@ -142,17 +143,17 @@ func (code *previewCode) spans(theme *ui.Theme) []ui.Span {
 		span := ui.Span{Text: token.Value}
 		switch t := token.Type; {
 		case t.InCategory(chroma.Comment):
-			span.Color, span.Italic = theme.TextMuted, true
+			span.Style = s.Of(s.TextColor(theme.TextMuted), s.Italic(true))
 		case t.InCategory(chroma.Keyword), t == chroma.NameTag:
-			span.Color, span.Weight = theme.Accent.Mix(theme.Text, .22), 650
+			span.Style = s.Of(s.TextColor(theme.Accent.Mix(theme.Text, .22)), s.FontWeight(650))
 		case t.InSubCategory(chroma.LiteralString):
-			span.Color = theme.Success.Mix(theme.Text, .37)
+			span.Style = s.TextColor(theme.Success.Mix(theme.Text, .37))
 		case t.InSubCategory(chroma.LiteralNumber), t == chroma.NameConstant:
-			span.Color = theme.Warning.Mix(theme.Text, .52)
+			span.Style = s.TextColor(theme.Warning.Mix(theme.Text, .52))
 		case t == chroma.NameFunction, t == chroma.NameClass, t == chroma.NameAttribute, t == chroma.NameBuiltin:
-			span.Color = theme.Accent.Mix(theme.Text, .52)
+			span.Style = s.TextColor(theme.Accent.Mix(theme.Text, .52))
 		case t == chroma.Operator, t == chroma.Punctuation:
-			span.Color = theme.Text.Mix(theme.TextMuted, .46)
+			span.Style = s.TextColor(theme.Text.Mix(theme.TextMuted, .46))
 		}
 		spans = append(spans, span)
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -19,29 +20,39 @@ type miniTooltip struct {
 	anchor mygo.Rectangle
 }
 
-func (a *application) attachMiniMenu(c *ui.Context, kit uikit.Kit, target ui.Element) {
+func (a *application) attachMiniMenu(kit uikit.Kit, target ui.Element) {
 	if a.window == nil {
-		attachMenu(c, kit, target, false, a.shelfActionsMenu)
+		attachMenu(kit, target, a.shelfActionsMenu)
 		return
 	}
 	// Let MyGo handle a secondary click, Control-click and the menu key.
 	// Use the request to open a native window without drawing an inline menu.
-	requested := false
-	if !ui.ContextMenuBase(c, target, &requested).Open() {
-		return
-	}
-	anchor := target.Bounds()
-	x, y := anchor.W/2, anchor.H/2
-	if px, py, over := target.PointerPosition(); over {
-		x, y = px, py
-	}
-	at := mygo.Rectangle{X: int(math.Round(float64(anchor.X + x))), Y: int(math.Round(float64(anchor.Y + y)))}
+	requested := ui.NewSignal(false)
+	ui.ContextMenuBase(target, requested)
+	var at ui.Point
+	var pointer bool
+	target.OnPointer(func(ev ui.PointerEvent) {
+		pointer = ev.Button == 1 || ev.Button == 0 && ev.Mods&ui.Ctrl != 0
+		at = ev.Window
+	})
 	parent := a.window
-	time.AfterFunc(0, func() {
-		mygo.RunOnMain(func() {
-			if a.window == parent && a.miniMode && a.shelfVisible() {
-				a.showMiniMenu(at)
-			}
+	ui.Watch(requested.Get, func(open, _ bool) {
+		if !open {
+			return
+		}
+		requested.Set(false)
+		if !pointer {
+			bounds := target.Bounds()
+			at = ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2}
+		}
+		pointer = false
+		anchor := mygo.Rectangle{X: int(math.Round(float64(at.X))), Y: int(math.Round(float64(at.Y)))}
+		time.AfterFunc(0, func() {
+			mygo.RunOnMain(func() {
+				if a.window == parent && a.miniMode && a.shelfVisible() {
+					a.showMiniMenu(anchor)
+				}
+			})
 		})
 	})
 }
@@ -59,11 +70,12 @@ func (a *application) showMiniMenu(anchor mygo.Rectangle) {
 	})
 }
 
-func (a *application) drawMiniMenu(c *ui.Context, open *bool, actions func() []uikit.MenuAction) {
-	a.drawFloatingMenu(c, open, actions, ui.Point{})
+func (a *application) drawMiniMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction) {
+	a.drawFloatingMenu(open, actions, ui.Point{})
 }
 
-func (a *application) miniTooltipFor(c *ui.Context, target ui.Element, label string, next *miniTooltip) {
+func (a *application) miniTooltipFor(target ui.Element, label string) {
+	c := ui.Current()
 	target.Description(label)
 	if a.window == nil {
 		target.Tooltip(label)
@@ -74,13 +86,19 @@ func (a *application) miniTooltipFor(c *ui.Context, target ui.Element, label str
 	}
 	// Reuse the UI's hover delay, keyboard focus and Escape handling.
 	// The tip's content goes into the floating window, outside the shelf.
-	ui.TooltipBase(c, target, func(tip ui.Element) {
-		tip.Hidden(true)
+	ui.TooltipBase(target, label, func(tip ui.Element) {
+		tip.Style(s.Opacity(0)).Children(func() { ui.Box().Style(s.Width(1), s.Height(1)) })
 		bounds := target.Bounds()
-		_, height := c.Size()
-		*next = miniTooltip{text: label, anchor: mygo.Rectangle{
+		height := c.Size().Peek().Height
+		hint := miniTooltip{text: label, anchor: mygo.Rectangle{
 			X: int(bounds.X), Width: max(1, int(bounds.W)), Height: int(height),
 		}}
+		a.syncMiniTooltip(hint)
+		ui.OnCleanup(func() {
+			if a.miniHint == hint {
+				a.syncMiniTooltip(miniTooltip{})
+			}
+		})
 	})
 }
 
@@ -110,7 +128,7 @@ func (a *application) showMiniTooltip(hint miniTooltip) {
 	w := mygo.NewFlyout(mygo.FlyoutOptions{
 		Parent: a.window, Anchor: hint.anchor, Placement: mygo.PlacementTop, Gap: 6,
 		Width: miniTipWidth, Height: 32, MaxWidth: miniTipWidth, FitContent: true, Hidden: true,
-		Content: ui.View(func(c *ui.Context) { a.drawMiniTooltip(c, hint.text) }),
+		Content: ui.View(func() { a.drawMiniTooltip(hint.text) }),
 	})
 	a.miniTipWindow = w
 	w.OnClosed(func() {
@@ -121,12 +139,12 @@ func (a *application) showMiniTooltip(hint miniTooltip) {
 	w.ShowInactive()
 }
 
-func (a *application) drawMiniTooltip(c *ui.Context, label string) {
-	a.appearance(c)
-	transparentFlyout(c, func() {
-		ui.Column(c).Padding(6, 10).Radius(6).Role(ui.RoleTooltip).Background(c.Theme().Text).
+func (a *application) drawMiniTooltip(label string) {
+	a.appearance()
+	transparentFlyout(func() {
+		ui.Column().Style(s.Padding(6, 10), s.Radius(6), s.Background(s.Palette.Text)).Role(ui.RoleTooltip).
 			Children(func() {
-				ui.Text(c, label).MaxWidth(miniTipWidth - 20).Wrap().FontSize(12).TextColor(c.Theme().Background)
+				ui.Text(label).Style(s.MaxWidth(miniTipWidth-20), s.FontSize(12), s.TextColor(s.Palette.Background))
 			})
 	})
 }

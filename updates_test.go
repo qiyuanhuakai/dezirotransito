@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUpdateChannelDefaultsAndOverrides(t *testing.T) {
@@ -32,7 +31,7 @@ func TestSwitchingUpdateChannelClearsOldOfferAndPersists(t *testing.T) {
 	a.updateState.status = "0.5.0-rc1"
 	path := filepath.Join(t.TempDir(), "shelf.json")
 	a.writer = newStateWriter(path, nil)
-	view := ui.NewTester(a.draw, detailMinWidth, 780)
+	view := newUITester(a.draw, detailMinWidth, 780)
 	err := view.Click("仅正式版")
 	a.writer.close()
 	if err != nil {

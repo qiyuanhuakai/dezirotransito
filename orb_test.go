@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,17 @@ func TestOrbSweepAndNativeDrag(t *testing.T) {
 	a.orbExpanded = true
 	geometry := orbGeometry(a.state.Preferences.Edge)
 	width, height := geometry.size()
-	v := ui.NewTester(a.drawOrb, width, height)
+	var exported []string
+	v := newUITester(func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { a.finishFileDrag(exported, true, transfer.Result{Canceled: true}) })
+		a.drawOrbWithDrag(func(paths []string, fromShelf bool) {
+			if !fromShelf {
+				t.Fatal("batch export lost its source type")
+			}
+			exported = paths
+			a.dragging = true
+		})
+	}, width, height)
 	t.Cleanup(func() {
 		if a.orbTimer != nil {
 			a.orbTimer.Stop()
@@ -24,12 +35,12 @@ func TestOrbSweepAndNativeDrag(t *testing.T) {
 	})
 
 	x, y := geometry.point(184, .15)
-	v.Move(x, y)
-	v.Press(x, y)
+	v.MoveTo(ui.Point{X: x, Y: y})
+	v.Press(ui.Point{X: x, Y: y}, 0)
 	v.Frame()
 	for _, angle := range []float64{.28, .38, .49, .64, .72} {
 		x, y = geometry.point(184, angle)
-		v.Move(x, y)
+		v.MoveTo(ui.Point{X: x, Y: y})
 		v.Frame()
 	}
 	if p := a.orbDrag.picked; !p[0] || !p[1] || !p[2] || a.dragging {
@@ -39,16 +50,10 @@ func TestOrbSweepAndNativeDrag(t *testing.T) {
 		t.Fatalf("sweep payload: %v", a.orbDrag.dragPaths())
 	}
 	x, y = geometry.point(orbRim+2, .72)
-	v.Move(x, y)
+	v.MoveTo(ui.Point{X: x, Y: y})
 	v.Frame()
-	if !a.orbDrag.exporting {
-		t.Fatal("moving beyond the outer ring must arm a native drag")
-	}
-	x, y = geometry.point(orbRim+8, .72)
-	v.Move(x, y)
-	v.Frame()
-	if !a.dragging {
-		t.Fatal("leaving the ring did not start a native drag")
+	if !a.dragging || !slices.Equal(exported, paths) {
+		t.Fatalf("leaving the ring did not start a drag of all three files: %v", exported)
 	}
 	v.Key(0, ui.KeyEscape)
 	v.Frame()
@@ -56,11 +61,11 @@ func TestOrbSweepAndNativeDrag(t *testing.T) {
 		t.Fatal("canceled drag retained gesture state")
 	}
 	x, y = geometry.point(96, .16)
-	v.Move(x, y)
-	v.Press(x, y)
+	v.MoveTo(ui.Point{X: x, Y: y})
+	v.Press(ui.Point{X: x, Y: y}, 0)
 	v.Frame()
 	x, y = geometry.point(113, .16)
-	v.Move(x, y)
+	v.MoveTo(ui.Point{X: x, Y: y})
 	v.Frame()
 	if !a.dragging {
 		t.Fatal("dragging an inner segment did not start a native drag")
@@ -75,7 +80,7 @@ func TestOrbCtrlSelectKeepsNonAdjacentFilesForDrag(t *testing.T) {
 	a.state.add(paths)
 	geometry := orbGeometry(a.state.Preferences.Edge)
 	width, height := geometry.size()
-	v := ui.NewTester(a.drawOrb, width, height)
+	v := newUITester(a.drawOrb, width, height)
 	t.Cleanup(func() {
 		if a.orbTimer != nil {
 			a.orbTimer.Stop()
@@ -84,22 +89,22 @@ func TestOrbCtrlSelectKeepsNonAdjacentFilesForDrag(t *testing.T) {
 	firstX, firstY := geometry.point(188, 1.0/6)
 	secondX, secondY := geometry.point(188, .5)
 	thirdX, thirdY := geometry.point(188, 5.0/6)
-	v.ClickAt(firstX, firstY)
-	v.ClickAtWith(ui.Ctrl, thirdX, thirdY)
+	v.ClickAt(ui.Point{X: firstX, Y: firstY})
+	clickAtWith(v, ui.Ctrl, ui.Point{X: thirdX, Y: thirdY})
 	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[0], paths[2]}) {
 		t.Fatalf("non-adjacent selection: %v", got)
 	}
-	v.ClickAtWith(ui.Ctrl, firstX, firstY)
+	clickAtWith(v, ui.Ctrl, ui.Point{X: firstX, Y: firstY})
 	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[2]}) {
 		t.Fatalf("Ctrl click did not deselect the file: %v", got)
 	}
-	v.ClickAtWith(ui.Ctrl, firstX, firstY)
-	v.Press(thirdX, thirdY)
+	clickAtWith(v, ui.Ctrl, ui.Point{X: firstX, Y: firstY})
+	v.Press(ui.Point{X: thirdX, Y: thirdY}, 0)
 	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[0], paths[2]}) {
 		t.Fatalf("pressing a selected file changed the drag payload: %v", got)
 	}
-	v.Release(thirdX, thirdY)
-	v.ClickAt(secondX, secondY)
+	v.Release(ui.Point{X: thirdX, Y: thirdY})
+	v.ClickAt(ui.Point{X: secondX, Y: secondY})
 	if got := a.orbDrag.dragPaths(); !slices.Equal(got, []string{paths[1]}) {
 		t.Fatalf("plain click on a new file did not replace the selection: %v", got)
 	}
@@ -116,7 +121,7 @@ func TestOrbInnerSelectionAndDragPayload(t *testing.T) {
 	}
 	geometry := orbGeometry(a.state.Preferences.Edge)
 	width, height := geometry.size()
-	v := ui.NewTester(a.drawOrb, width, height)
+	v := newUITester(a.drawOrb, width, height)
 	t.Cleanup(func() {
 		if a.orbTimer != nil {
 			a.orbTimer.Stop()
@@ -124,28 +129,28 @@ func TestOrbInnerSelectionAndDragPayload(t *testing.T) {
 	})
 
 	fileX, fileY := geometry.point(188, .75)
-	v.Press(fileX, fileY)
+	v.Press(ui.Point{X: fileX, Y: fileY}, 0)
 	if p := a.orbDrag.dragPaths(); !slices.Equal(p, []string{second}) {
 		t.Fatalf("single file drag: %v", p)
 	}
-	v.Release(fileX, fileY)
+	v.Release(ui.Point{X: fileX, Y: fileY})
 
 	tagX, tagY := geometry.point(105, .84)
-	v.Press(tagX, tagY)
+	v.Press(ui.Point{X: tagX, Y: tagY}, 0)
 	if p := a.orbDrag.dragPaths(); !slices.Equal(p, []string{first, second}) || a.orbDrag.fromShelf {
 		t.Fatalf("entire tag: %v", p)
 	}
-	v.Release(tagX, tagY)
+	v.Release(ui.Point{X: tagX, Y: tagY})
 	batchX, batchY := geometry.point(105, .16)
-	v.Move(batchX, batchY)
+	v.MoveTo(ui.Point{X: batchX, Y: batchY})
 	if a.orbGroup != 2 {
 		t.Fatal("passing over another segment must keep the selected tag")
 	}
-	v.Press(batchX, batchY)
+	v.Press(ui.Point{X: batchX, Y: batchY}, 0)
 	if p := a.orbDrag.dragPaths(); !slices.Equal(p, []string{second}) || !a.orbDrag.fromShelf {
 		t.Fatalf("entire latest batch: %v", p)
 	}
-	v.Release(batchX, batchY)
+	v.Release(ui.Point{X: batchX, Y: batchY})
 }
 
 func TestOrbSweepFindsSectorsBetweenPointerEvents(t *testing.T) {
@@ -213,7 +218,7 @@ func TestOrbPaintLeavesCornersClear(t *testing.T) {
 		a.edgeKind = "orb"
 		a.state.Preferences.Edge = string(side)
 		width, height := side.size()
-		v := ui.NewTester(func(c *ui.Context) { a.drawEdge(c, "orb") }, width, height)
+		v := newUITester(func() { a.drawEdge("orb") }, width, height)
 		image := v.Image()
 		for _, position := range []struct {
 			depth, along float32

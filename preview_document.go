@@ -11,6 +11,7 @@ import (
 	"path"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"golang.org/x/net/html"
@@ -46,9 +47,9 @@ func parsePreviewSVG(data []byte) (*ui.SVG, error) {
 
 var previewMarkdownOptions markdown.Options
 
-func drawMarkdownPreview(c *ui.Context, text string) {
-	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		markdown.View(c, text, &previewMarkdownOptions).FillWidth().Padding(10)
+func drawMarkdownPreview(text string) {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		markdown.View(text, &previewMarkdownOptions).Style(s.Width(s.Fill), s.Padding(10))
 	})
 }
 
@@ -89,17 +90,17 @@ func readPreviewTable(text string, delim rune, clipped bool) *previewTable {
 	return t
 }
 
-func (t *previewTable) draw(c *ui.Context) {
+func (t *previewTable) draw() {
 	if t.clipped {
-		ui.Text(c, tr("仅显示部分单元格")).Padding(6, 9).FontSize(11).TextColor(c.Theme().TextMuted)
+		ui.Text(tr("仅显示部分单元格")).Style(s.Padding(6, 9), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	}
 	const cellWidth = 120
-	ui.ScrollBoth(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).Width(float32(t.columns * cellWidth)).PaddingY(5).Selectable().Children(func() {
+	ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(float32(t.columns*cellWidth)), s.Padding(5, 0, 5, 0)).Selectable().Children(func() {
 			for i, row := range t.rows {
-				line := ui.Row(c).Height(29).FillWidth()
+				line := ui.Row().Style(s.Height(29), s.Width(s.Fill))
 				if i%2 == 0 {
-					line.Background(c.Theme().SurfaceHover)
+					line.Style(s.Background(s.Palette.SurfaceHover))
 				}
 				line.Children(func() {
 					for col := range t.columns {
@@ -107,8 +108,7 @@ func (t *previewTable) draw(c *ui.Context) {
 						if col < len(row) {
 							value = row[col]
 						}
-						ui.Text(c, value).Width(cellWidth).FillHeight().Padding(6, 8).
-							SingleLine().Ellipsis("…").Tooltip(value).FontSize(12)
+						ui.Text(value).Style(s.Width(cellWidth), s.Height(s.Fill), s.Padding(6, 8), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(12)).Tooltip(value)
 					}
 				})
 			}

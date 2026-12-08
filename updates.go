@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -189,37 +190,43 @@ func (a *application) installUpdate() {
 	}()
 }
 
-func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
+func (a *application) drawSystemSettings(kit uikit.Kit) {
 	p, u := &a.state.Preferences, &a.updateState
-	settingsCard(c, kit, tr("后台内存"), nil, func() {
+	settingsCard(kit, tr("后台内存"), nil, func() {
 		// Preserve each switch's animation state as the idle delay field appears.
-		if kit.SettingsToggleField(c.Key("idle-renderer-release"), &p.ReleaseRenderer, tr("空闲后销毁文件架渲染器"), "", tr("托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。"), false) {
+		settingToggle(kit, &p.ReleaseRenderer, tr("空闲后销毁文件架渲染器"), "", tr("托盘、贴边接收和自动收纳继续工作，唤出时重建窗口。"), false, func() {
 			a.save()
-		}
+		})
 		if p.ReleaseRenderer {
-			ui.Row(c.Key("idle-seconds")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				field, finished := kit.SettingsNumberField(c, &a.idleSecondsDraft, tr("空闲等待时间（秒）"), false)
-				field.Width(104)
-				ui.Text(c, tr("秒")).TextColor(c.Theme().TextMuted)
-				if field.Changed() || finished {
-					a.saveIdleSeconds(finished)
-				}
+			ui.Row().Key("idle-seconds").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				draft := ui.NewSignal(a.idleSecondsDraft)
+				field := kit.SettingsNumberField(ui.Current(), draft, tr("空闲等待时间（秒）"), nil, func(next string) {
+					a.idleSecondsDraft = next
+					a.saveIdleSeconds(true)
+					draft.Set(a.idleSecondsDraft)
+				})
+				field.Style(s.Width(104))
+				ui.Text(tr("秒")).Style(s.TextColor(s.Palette.TextMuted))
+				whenChanged(draft, func(next string) {
+					a.idleSecondsDraft = next
+					a.saveIdleSeconds(false)
+				})
 			})
 		}
 		if runtime.GOOS == "windows" {
-			if kit.SettingsToggleField(c.Key("working-set-trim"), &p.TrimWindowsWorkingSet, tr("隐藏后裁切工作集"), "", tr("空闲清理完成后裁切一次。再次访问被裁切的页时会产生缺页。"), false) {
+			settingToggle(kit, &p.TrimWindowsWorkingSet, tr("隐藏后裁切工作集"), "", tr("空闲清理完成后裁切一次。再次访问被裁切的页时会产生缺页。"), false, func() {
 				a.save()
-			}
-			if kit.SettingsToggleField(c.Key("software-renderer"), &p.WindowsSoftwareRenderer, tr("使用软件渲染"), "", tr("减少 GPU 渲染相关内存。重新启动应用后生效。"), false) {
+			})
+			settingToggle(kit, &p.WindowsSoftwareRenderer, tr("使用软件渲染"), "", tr("减少 GPU 渲染相关内存。重新启动应用后生效。"), false, func() {
 				a.save()
-			}
+			})
 		}
 	})
-	settingsCard(c, kit, tr("应用更新"), nil, func() {
-		settingsGroup(c, func() {
-			kit.SettingsLabel(c, tr("更新渠道"))
+	settingsCard(kit, tr("应用更新"), nil, func() {
+		settingsGroup(func() {
+			kit.SettingsLabel(ui.Current(), tr("更新渠道"))
 			channel := p.updateChannel(version)
-			kit.SettingsChoices(c, tr("更新渠道"), channel, []uikit.SelectOption{
+			settingsChoices(kit, tr("更新渠道"), channel, []uikit.SelectOption{
 				{Value: updateStable, Label: tr("仅正式版")},
 				{Value: updatePreview, Label: tr("含预发布版")},
 			}, true, u.busy || u.installed, func(value string) {
@@ -230,29 +237,29 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 				}
 			})
 		})
-		if kit.SettingsToggleField(c, &p.AutoCheck, tr("自动检查更新"), "", tr("每 12 小时检查一次。隐藏时延至下次唤出，自动安装除外。"), false) {
+		settingToggle(kit, &p.AutoCheck, tr("自动检查更新"), "", tr("每 12 小时检查一次。隐藏时延至下次唤出，自动安装除外。"), false, func() {
 			a.save()
 			a.scheduleUpdates()
 			if p.AutoCheck {
 				a.checkUpdate(false)
 			}
-		}
-		if kit.SettingsToggleField(c, &p.AutoInstall, tr("自动安装更新"), "", tr("签名验证通过后安装，下次启动使用新版。"), !p.AutoCheck) {
+		})
+		settingToggle(kit, &p.AutoInstall, tr("自动安装更新"), "", tr("签名验证通过后安装，下次启动使用新版。"), !p.AutoCheck, func() {
 			a.save()
 			a.scheduleUpdates()
 			if p.AutoInstall {
 				a.installUpdate()
 			}
-		}
-		kit.UpdateActions(c, func() {
-			kit.UpdateAction(c, uikit.UpdateCheck, tr("检查更新"), u.busy || u.installed).OnClick(func() { a.checkUpdate(true) })
+		})
+		kit.UpdateActions(ui.Current(), func() {
+			kit.UpdateAction(ui.Current(), uikit.UpdateCheck, tr("检查更新"), u.busy || u.installed).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				kit.Button(c, uikit.ButtonOptions{Label: tr("立即重启"), Primary: true, Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).
+				kit.Button(ui.Current(), uikit.ButtonOptions{Label: tr("立即重启"), Primary: true, Disabled: a.cancel != nil || a.archiveCancel != nil || a.dragging}).
 					OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
-				kit.UpdateAction(c, uikit.UpdateInstall, tr("安装更新"), u.busy).OnClick(a.installUpdate)
+				kit.UpdateAction(ui.Current(), uikit.UpdateInstall, tr("安装更新"), u.busy).OnClick(a.installUpdate)
 			}
-			kit.UpdateAction(c, uikit.UpdateReleases, tr("发布页"), false).OnClick(func() {
+			kit.UpdateAction(ui.Current(), uikit.UpdateReleases, tr("发布页"), false).OnClick(func() {
 				mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases")
 			})
 		})
@@ -264,9 +271,9 @@ func (a *application) drawSystemSettings(c *ui.Context, kit uikit.Kit) {
 				fraction = min(1, float64(received)/float64(total))
 				amount = fmt.Sprintf("%.1f / %.1f MiB", float64(received)/(1<<20), float64(total)/(1<<20))
 			}
-			kit.UpdateProgress(c, uikit.UpdateProgressOptions{Status: u.status, Amount: amount, Label: tr("安装更新"), Fraction: fraction})
+			kit.UpdateProgress(ui.Current(), uikit.UpdateProgressOptions{Status: u.status, Amount: amount, Label: tr("安装更新"), Fraction: fraction})
 		} else if u.status != "" {
-			ui.Text(c, u.status).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+			ui.Text(u.status).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}
 	})
 }
@@ -283,7 +290,9 @@ func (a *application) saveIdleSeconds(finished bool) {
 	}
 	if int(seconds) != p.IdleSeconds {
 		p.IdleSeconds = int(seconds)
-		a.save()
+		if a.writer != nil {
+			a.writer.save(a.state)
+		}
 	}
 	if finished {
 		a.idleSecondsDraft = strconv.Itoa(p.IdleSeconds)

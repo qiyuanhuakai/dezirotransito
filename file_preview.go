@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
@@ -304,40 +305,44 @@ func (p *filePreview) readContent(ctx context.Context, f io.ReadSeeker, size int
 	}
 }
 
-func (a *application) drawPreview(c *ui.Context, kit uikit.Kit) {
+func (a *application) drawPreview(kit uikit.Kit) {
 	p := a.preview
 	tabs := p.tabs()
 	mode := p.mode
 	if mode == "" && len(tabs) != 0 {
 		mode = tabs[0].mode
 	}
-	if mode == "image" && p.image != nil {
-		a.drawImagePreviewToolbar(c, kit, p)
-	} else {
-		a.drawPreviewHeading(c, kit, p)
-	}
-	var activeTab ui.Element
-	var panelLabel string
+	selected := ui.NewSignal(mode)
+	ui.DynamicOn(selected.Get, func(mode string) {
+		if mode == "image" && p.image != nil {
+			a.drawImagePreviewToolbar(kit, p)
+		} else {
+			a.drawPreviewHeading(kit, p)
+		}
+	})
+	var selection controls.TabSelection
 	if len(tabs) > 1 {
 		options := make([]controls.TabOption, 0, len(tabs))
 		for _, tab := range tabs {
 			options = append(options, controls.TabOption{ID: tab.mode, Label: tab.label})
 		}
-		selected, trigger := (controls.Kit{}).WithCompactControls().TabStrip(c, controls.TabsOptions{
-			Label: tr("预览模式"), Value: mode, Tabs: options,
-			OnChange: func(value string) { a.preview.mode = value },
+		selection = (controls.Kit{}).WithCompactControls().TabStrip(ui.Current(), controls.TabsOptions{
+			Label: tr("预览模式"), Value: selected, Tabs: options,
+			OnChange: func(value string) { a.preview.mode = value; selected.Set(value) },
 		}, false)
-		mode, panelLabel, activeTab = selected.ID, selected.Label, trigger
 	}
-	panel := ui.Column(c.Key(p.displayPath() + "#" + mode)).FillWidth().Grow(1).MinHeight(0).Background(c.Theme().Surface).Radius(8).Clip()
-	if panelLabel != "" {
-		panel.Role(ui.RoleTabPanel).Label(panelLabel).LabelledBy(activeTab)
-		activeTab.Controls(panel)
-	}
-	panel.Children(func() { a.drawPreviewContent(c, kit, p, mode) })
+	ui.DynamicOn(selected.Get, func(mode string) {
+		panel := ui.Column().Key(p.displayPath()+"#"+mode).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Background(s.Palette.Surface), s.Radius(8), s.Overflow(s.Clip))
+		if len(tabs) > 1 {
+			option, trigger := selection.Active()
+			panel.Role(ui.RoleTabPanel).Label(option.Label).LabelledBy(trigger)
+			trigger.Controls(panel)
+		}
+		panel.Children(func() { a.drawPreviewContent(kit, p, mode) })
+	})
 }
 
-func (a *application) drawImagePreviewToolbar(c *ui.Context, kit uikit.Kit, p filePreview) {
+func (a *application) drawImagePreviewToolbar(kit uikit.Kit, p filePreview) {
 	var actions []uikit.ViewerToolbarAction
 	if len(a.previewHistory) > 0 {
 		actions = append(actions, uikit.ViewerToolbarAction{Label: tr("返回上一级预览"), Icon: "back", Run: a.previousPreview})
@@ -352,65 +357,66 @@ func (a *application) drawImagePreviewToolbar(c *ui.Context, kit uikit.Kit, p fi
 		}
 		actions = append(actions, uikit.ViewerToolbarAction{Label: tr("用默认应用打开"), Icon: "open", Run: func() { a.openFile(p.path) }})
 	}
-	scale, fit := a.preview.imageView.Zoom()
-	kit.ViewerToolbar(c, uikit.ViewerToolbarOptions{
+	kit.ViewerToolbar(ui.Current(), uikit.ViewerToolbarOptions{
 		Title: p.name(), Actions: actions,
 		Zoom: &uikit.ViewerMagnification{
 			Labels: uikit.ImageZoomLabels{
 				In: tr("放大"), Out: tr("缩小"), Actual: tr("实际大小"), Fit: tr("适合窗口"), FitLabel: tr("适合"),
 			},
-			Scale: scale, Fit: fit, Change: a.preview.imageView.SetZoom,
+			Scale:  func() float32 { scale, _ := a.preview.imageView.Zoom(); return scale },
+			Fit:    func() bool { _, fit := a.preview.imageView.Zoom(); return fit },
+			Change: a.preview.imageView.SetZoom,
 		},
 	})
 }
 
-func (a *application) drawPreviewHeading(c *ui.Context, kit uikit.Kit, p filePreview) {
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+func (a *application) drawPreviewHeading(kit uikit.Kit, p filePreview) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 		if len(a.previewHistory) > 0 {
-			buttonIcon(c, kit, "back", tr("返回上一级预览"), false, false, 28).OnClick(a.previousPreview)
+			buttonIcon(kit, "back", tr("返回上一级预览"), false, false, 28).OnClick(a.previousPreview)
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, p.name()).FontWeight(650).MaxLines(1).Ellipsis("…").Tooltip(p.displayPath())
-			ui.Text(c, p.detail).FontSize(11).TextColor(c.Theme().TextMuted).MaxLines(1).Ellipsis("…")
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			ui.Text(p.name()).Style(s.FontWeight(650), s.MaxLines(1), s.Ellipsis("…")).Tooltip(p.displayPath())
+			ui.Text(p.detail).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1), s.Ellipsis("…"))
 		})
 		if p.entry.member == "" {
 			if runtime.GOOS == "darwin" {
-				a.glyphButton(c, kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
+				a.glyphButton(kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
 					if err := a.quickLook(p.path); err != nil {
 						a.note(err.Error())
 					}
 				})
 			}
-			a.glyphButton(c, kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
+			a.glyphButton(kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
 		}
 	})
 }
 
-func (a *application) drawPreviewContent(c *ui.Context, kit uikit.Kit, p filePreview, mode string) {
+func (a *application) drawPreviewContent(kit uikit.Kit, p filePreview, mode string) {
 	switch mode {
 	case "image":
 		switch {
 		case p.image != nil:
-			a.preview.imageView.Draw(c, p.image, p.name())
+			a.preview.imageView.Draw(ui.Current(), p.image, p.name())
 		case p.vector != nil:
 			if p.visualNote != "" {
-				ui.Text(c, p.visualNote).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
+				ui.Text(p.visualNote).Style(s.Padding(5, 9), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			}
-			ui.Image(c, p.vector).FillWidth().Grow(1).MinHeight(0).Fit(ui.Contain)
+			ui.Image(p.vector).Fit(ui.Contain).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 		default:
-			previewMessage(c, p.visualIssue)
+			previewMessage(p.visualIssue)
 		}
 	case "code", "text":
-		drawPreviewText(c, p, mode)
+		drawPreviewText(p, mode)
 	case "markdown":
 		if p.textClipped {
-			ui.Text(c, tr("只显示文件开头")).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
+			ui.Text(tr("只显示文件开头")).Style(s.Padding(5, 9), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		}
-		drawMarkdownPreview(c, p.text)
+		drawMarkdownPreview(p.text)
 	case "table":
-		p.table.draw(c)
+		p.table.draw()
 	case "entries":
-		a.drawPreviewEntries(c, kit, p)
+		a.drawPreviewEntries(kit, p)
 	default:
 		label := p.issue
 		switch {
@@ -422,7 +428,7 @@ func (a *application) drawPreviewContent(c *ui.Context, kit uikit.Kit, p filePre
 				label = tr("暂不支持预览此文件类型")
 			}
 		}
-		previewMessage(c, label)
+		previewMessage(label)
 	}
 }
 
@@ -462,76 +468,77 @@ func (p filePreview) displayPath() string {
 	return p.path
 }
 
-func previewMessage(c *ui.Context, label string) {
-	ui.Box(c).Fill().Center().Padding(10).Children(func() {
-		ui.Text(c, label).Wrap().TextAlign(ui.Center).TextColor(c.Theme().TextMuted)
+func previewMessage(label string) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(10)).Children(func() {
+		ui.Text(label).Style(s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
-func drawPreviewText(c *ui.Context, p filePreview, mode string) {
+func drawPreviewText(p filePreview, mode string) {
+	c := ui.Current()
 	if p.textClipped {
-		ui.Text(c, tr("只显示文件开头")).Padding(5, 9).FontSize(11).TextColor(c.Theme().TextMuted)
+		ui.Text(tr("只显示文件开头")).Style(s.Padding(5, 9), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	}
 	if p.text == "" {
-		previewMessage(c, tr("空文件"))
+		previewMessage(tr("空文件"))
 		return
 	}
 	if mode == "code" {
-		ui.Text(c, p.code.language).Padding(4, 9).FontSize(11).TextColor(c.Theme().TextMuted)
+		ui.Text(p.code.language).Style(s.Padding(4, 9), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		wrap := !strings.Contains(strings.TrimSpace(p.text), "\n")
 		var scroll ui.Element
 		if wrap {
-			scroll = ui.Scroll(c)
+			scroll = ui.ScrollView()
 		} else {
-			scroll = ui.ScrollBoth(c)
+			scroll = ui.ScrollView().Style(s.Overflow(s.ScrollBoth))
 		}
-		scroll.FillWidth().Grow(1).MinHeight(0).Children(func() {
-			code := ui.RichText(c, p.code.spans(c.Theme())...).Font("monospace").FontSize(12).
-				LineHeight(1.35).Padding(9).Selectable()
+		scroll.Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			code := ui.Spans(p.code.spans(c.Theme())).Style(s.Font("monospace"), s.FontSize(12), s.LineHeight(1.35), s.Padding(9)).Selectable()
 			if wrap {
-				code.FillWidth().Wrap()
+				code.Style(s.Width(s.Fill), s.Wrap(true))
 			}
 		})
 		return
 	}
-	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Text(c, p.text).FillWidth().Wrap().Padding(9).Selectable()
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Text(p.text).Style(s.Width(s.Fill), s.Padding(9)).Selectable()
 	})
 }
 
-func (a *application) drawPreviewEntries(c *ui.Context, kit uikit.Kit, p filePreview) {
+func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
+	c := ui.Current()
 	if p.issue != "" {
-		ui.Text(c, p.issue).Padding(6, 9).Wrap().TextColor(c.Theme().TextMuted)
+		ui.Text(p.issue).Style(s.Padding(6, 9), s.TextColor(s.Palette.TextMuted))
 	}
 	if len(p.entries) == 0 && !p.listClipped {
 		label := tr("空文件夹")
 		if p.archive != nil && p.entry.member == "" {
 			label = tr("空压缩包")
 		}
-		previewMessage(c, label)
+		previewMessage(label)
 		return
 	}
-	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(4).Gap(1).Children(func() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4), s.Gap(1)).Children(func() {
 			for i, entry := range p.entries {
-				kit.ItemCard(c.Key(i), uikit.ItemCardOptions{
+				kit.ItemCard(c, uikit.ItemCardOptions{
 					Summary: entry.name, FlushHorizontal: true, Activate: func() { a.previewChild(entry) },
 					Media: func(float32) {
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							glyph, ink := fileTypeGlyph(c, entry.name, fileMetadata{directory: entry.directory})
-							ui.Icon(c, glyph).Size(17, 17).TextColor(ink).PassThrough()
-							ui.Text(c, entry.name).Grow(1).MinWidth(0).Ellipsis("…").SingleLine().PassThrough()
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							glyph, ink := fileTypeGlyph(entry.name, fileMetadata{directory: entry.directory})
+							ui.Icon(glyph).Style(s.Width(17), s.Height(17), s.TextColor(ink)).PassThrough(true)
+							ui.Text(entry.name).Style(s.Grow(1), s.MinWidth(0), s.Ellipsis("…"), s.SingleLine(true)).PassThrough(true)
 							if entry.directory {
-								ui.Text(c, "›").PassThrough().TextColor(c.Theme().TextMuted)
+								ui.Text("›").PassThrough(true).Style(s.TextColor(s.Palette.TextMuted))
 							} else if entry.size >= 0 {
-								ui.Text(c, byteLabel(float64(entry.size))).FontSize(11).TextColor(c.Theme().TextMuted).PassThrough()
+								ui.Text(byteLabel(float64(entry.size))).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 							}
 						})
 					},
-				}).FillWidth().Height(30).Margin(0).Padding(3, 7).FocusRing(true)
+				}).Key(i).Style(s.Width(s.Fill), s.Height(30), s.Margin(0), s.Padding(3, 7)).FocusRing(true)
 			}
 			if p.listClipped {
-				ui.Text(c, tr("仅显示部分项目")).Padding(6, 7).TextColor(c.Theme().TextMuted)
+				ui.Text(tr("仅显示部分项目")).Style(s.Padding(6, 7), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	})

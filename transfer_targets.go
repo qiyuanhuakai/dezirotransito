@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -91,7 +92,7 @@ func (a *application) canSend(path string) bool {
 	return len(a.transferPaths) > 0 && path != "" && a.targetChecks[pathKey(path)] == targetReady
 }
 
-func (a *application) targetLabel(c *ui.Context, kit uikit.Kit, path string) {
+func (a *application) targetLabel(kit uikit.Kit, path string) {
 	label, tone := tr("检查中…"), uikit.ItemStatusPending
 	switch a.targetChecks[pathKey(path)] {
 	case targetReady:
@@ -101,15 +102,15 @@ func (a *application) targetLabel(c *ui.Context, kit uikit.Kit, path string) {
 	case targetTimeout:
 		label, tone = tr("检查超时"), uikit.ItemStatusNegative
 	}
-	kit.ItemCardStatus(c, label, tone)
+	kit.ItemCardStatus(ui.Current(), label, tone)
 }
 
-func (a *application) pinButton(c *ui.Context, kit uikit.Kit, path string) {
+func (a *application) pinButton(kit uikit.Kit, path string) {
 	label := tr("固定")
 	if targetIndex(a.state.PinnedTargets, path) >= 0 {
 		label = tr("取消固定")
 	}
-	kit.CompactSettingsAction(c, label, false).OnClick(func() {
+	kit.CompactSettingsAction(ui.Current(), label, false).OnClick(func() {
 		if !a.state.toggleTarget(path) {
 			a.note(fmt.Sprintf(tr("最多固定 %d 个目录"), pinLimit))
 			return
@@ -126,14 +127,15 @@ func (a *application) hasTargets() bool {
 	return len(a.state.PinnedTargets)+len(a.state.RecentTargets) > 0
 }
 
-func (a *application) drawTargetList(c *ui.Context, kit uikit.Kit) {
+func (a *application) drawTargetList(kit uikit.Kit) {
+	c := ui.Current()
 	s := &a.state
 	if len(s.PinnedTargets)+len(s.RecentTargets) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(tr("已选 %d 项"), len(a.transferPaths))).Grow(1).FontWeight(650).FontSize(12)
-		kit.CompactSettingsAction(c, tr("刷新"), false).OnClick(a.checkTargets)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		ui.Textf(tr("已选 %d 项"), len(a.transferPaths)).Style(style.Grow(1), style.FontWeight(650), style.FontSize(12))
+		kit.CompactSettingsAction(ui.Current(), tr("刷新"), false).OnClick(a.checkTargets)
 	})
 	for i, paths := range [][]string{s.PinnedTargets, s.RecentTargets} {
 		for _, path := range paths {
@@ -144,24 +146,24 @@ func (a *application) drawTargetList(c *ui.Context, kit uikit.Kit) {
 				}
 				kind = tr("最近使用")
 			}
-			kit.ItemCard(c.Key(pathKey(path)), uikit.ItemCardOptions{
+			kit.ItemCard(c, uikit.ItemCardOptions{
 				Summary: path, ReadOnly: true, FlushHorizontal: true,
 				Media: func(float32) {
-					ui.Column(c).FillWidth().Gap(5).Children(func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, kind).FontSize(11).Grow(1).TextColor(c.Theme().TextMuted)
-							a.targetLabel(c, kit, path)
+					ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+							ui.Text(kind).Style(style.FontSize(11), style.Grow(1), style.TextColor(style.Palette.TextMuted))
+							a.targetLabel(kit, path)
 						})
-						ui.Text(c, path).FillWidth().Wrap().FontSize(12).Selectable().Tooltip(path)
-						ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-							a.pinButton(c, kit, path)
-							ui.Box(c).Grow(1).MinWidth(0)
+						ui.Text(path).Style(style.Width(style.Fill), style.FontSize(12)).Selectable().Tooltip(path)
+						ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(5), style.Align(style.Center)).Children(func() {
+							a.pinButton(kit, path)
+							ui.Box().Style(style.Grow(1), style.MinWidth(0))
 							for _, move := range []bool{false, true} {
 								title := tr("复制")
 								if move {
 									title = tr("移动")
 								}
-								kit.CompactSettingsAction(c, title, !a.canSend(path)).OnClick(func() {
+								kit.CompactSettingsAction(ui.Current(), title, !a.canSend(path)).OnClick(func() {
 									if a.canSend(path) {
 										a.destination = path
 										a.startTransfer(false, move)
@@ -171,7 +173,7 @@ func (a *application) drawTargetList(c *ui.Context, kit uikit.Kit) {
 						})
 					})
 				},
-			}).FillWidth()
+			}).Key(pathKey(path)).Style(style.Width(style.Fill))
 		}
 	}
 }

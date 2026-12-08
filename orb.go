@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -217,7 +219,12 @@ func (geometry orbGeometry) wedge(from, to float64, index, count int, gap float6
 	return path
 }
 
-func (a *application) drawOrb(c *ui.Context) {
+func (a *application) drawOrb() {
+	a.drawOrbWithDrag(a.startOrbDrag)
+}
+
+func (a *application) drawOrbWithDrag(startDrag func([]string, bool)) {
+	c := ui.Current()
 	geometry := orbGeometry(a.state.Preferences.Edge)
 	groups := a.orbCollections()
 	inner := orbPage(groups, &a.orbGroupPage, orbInnerLimit)
@@ -236,50 +243,61 @@ func (a *application) drawOrb(c *ui.Context) {
 	if len(outer) == 0 && len(inner) == 0 {
 		*g = orbGesture{}
 	}
-	box := ui.Box(c).Fill().Label(tr("浮球快捷栏")).Description(tr("浮球翻页")).Cursor(ui.CursorPointer)
-	options := fileDrop
-	if a.dragging {
-		options.Formats = nil
-	}
-	_, incoming := ui.DataDragOver(box, options)
-	a.setEdgeHover(incoming)
-	if drop, ok := ui.DropData(box, options); ok && !a.dragging {
-		if paths, err := drop.Data.Files(); err == nil {
-			a.receiveEdgeFiles(paths)
+	box := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Cursor(s.CursorPointer)).Label(tr("浮球快捷栏")).Description(tr("浮球翻页"))
+	incoming := ui.NewSignal(false)
+	type sector struct{ ring, index int }
+	hover := ui.NewSignal(sector{-1, -1})
+	box.Tooltip(func() string {
+		at := hover.Get()
+		if at.ring == 1 && at.index >= 0 && at.index < len(inner) {
+			return inner[at.index].name
+		}
+		return ""
+	})
+	pressed := ui.NewSignal(g.pressed)
+	move := func(point ui.Point) {
+		distance, _ := geometry.offset(point)
+		ring, index := geometry.hit(point, len(inner), len(outer))
+		hover.Set(sector{ring, index})
+		box.Repaint()
+		if distance <= orbRadius {
+			a.orbSawPointer = true
+			a.trackOrb(true)
+		} else if a.orbSawPointer {
+			a.trackOrb(incoming.Peek() || g.pressed || a.dragging)
 		}
 	}
-	x, y, over := box.PointerPosition()
-	distance, _ := geometry.offset(ui.Point{X: x, Y: y})
-	over = over && distance <= orbRadius
-	if over {
-		a.orbSawPointer = true
-	}
-	if over || incoming || a.orbSawPointer {
-		a.trackOrb(over || incoming || g.pressed || a.dragging)
-	}
-	hoverRing, hoverIndex := -1, -1
-	if over {
-		hoverRing, hoverIndex = geometry.hit(ui.Point{X: x, Y: y}, len(inner), len(outer))
-	}
-	if hoverRing == 1 {
-		box.Tooltip(inner[hoverIndex].name)
-	}
-	box.HandleInput(func(ev ui.InputEvent) bool {
+	box.OnDataDragOver(func(_ transfer.Offer, over bool) {
+		over = over && !a.dragging
+		incoming.Set(over)
+		a.setEdgeHover(over)
+		a.trackOrb(over || g.pressed)
+	}).OnDataDrop(fileDrop, func(drop transfer.Drop) {
+		if paths, err := drop.Data.Files(); err == nil && !a.dragging {
+			a.receiveEdgeFiles(paths)
+		}
+	}).OnHover(func(in bool) {
+		if !in {
+			hover.Set(sector{-1, -1})
+			box.Repaint()
+			a.trackOrb(incoming.Peek() || g.pressed || a.dragging)
+		}
+	}).OnPointerMove(func(x, y float32) { move(ui.Point{X: x, Y: y}) })
+	box.OnPointer(func(ev ui.PointerEvent) {
 		point := ui.Point{X: ev.X, Y: ev.Y}
 		ring, index := geometry.hit(point, len(inner), len(outer))
 		switch ev.Kind {
-		case ui.InputPointerDown:
+		case ui.PointerPress:
 			if ev.Button != 0 || ring < 0 {
-				return false
+				return
 			}
 			picked := g.picked
 			*g = orbGesture{pressed: true, ring: ring, index: index, start: point, last: point, inner: inner, outer: outer}
+			pressed.Set(true)
 			if ring == 1 {
 				g.fromShelf = inner[index].batch
 			} else if ring == 2 {
 				g.fromShelf = inner[a.orbGroup].batch
-			}
-			if ring == 2 {
 				multi := ev.Mods&(ui.Ctrl|ui.Cmd) != 0
 				if multi || picked[index] {
 					g.picked = picked
@@ -287,55 +305,59 @@ func (a *application) drawOrb(c *ui.Context) {
 				g.toggle = multi && picked[index]
 				g.picked[index] = true
 			}
-		case ui.InputPointerMove:
+		case ui.PointerMove:
+			move(point)
 			g.move(geometry, point, len(outer))
-		case ui.InputPointerUp:
-			if ev.Button != 0 || !g.pressed {
-				return false
-			}
-			if ev.Canceled {
+			if g.pressed && (g.exporting || g.ring == 1 && math.Hypot(float64(point.X-g.start.X), float64(point.Y-g.start.Y)) >= 6) {
+				paths, fromShelf := g.dragPaths(), g.fromShelf
 				*g = orbGesture{}
-				return true
+				pressed.Set(false)
+				startDrag(paths, fromShelf)
 			}
-			if g.ring == 0 && ring == 0 {
+		case ui.PointerCancel:
+			*g = orbGesture{}
+			pressed.Set(false)
+		case ui.PointerRelease:
+			if ev.Button != 0 || !g.pressed {
+				return
+			}
+			left, selected := g.ring, g.index
+			g.pressed, g.exporting = false, false
+			pressed.Set(false)
+			if left == 0 && ring == 0 {
 				a.closeDetail()
 				a.show("")
-			} else if g.ring == 1 && ring == 1 {
+			} else if left == 1 && ring == 1 {
 				a.orbGroup, a.orbFilePage = index, 0
 				g.picked = [orbOuterLimit]bool{}
-			} else if g.ring == 2 && ring == 2 && index == g.index && !g.moved && g.toggle {
+				notifyModel(a.edgeRevision)
+			} else if left == 2 && ring == 2 && index == selected && !g.moved && g.toggle {
 				g.picked[index] = false
 			}
-			g.pressed, g.exporting = false, false
-		case ui.InputScroll:
-			if g.pressed || ev.DY == 0 {
-				return false
-			}
-			direction := 1
-			if ev.DY < 0 {
-				direction = -1
-			}
-			if ring == 2 {
-				a.orbFilePage += direction
-			} else {
-				a.orbGroupPage += direction
-				a.orbGroup, a.orbFilePage = 0, 0
-			}
-			g.picked = [orbOuterLimit]bool{}
-		default:
+		}
+		box.Repaint()
+	}).OnScroll(func(ev ui.ScrollEvent) bool {
+		if g.pressed || ev.DY == 0 {
 			return false
 		}
+		direction := 1
+		if ev.DY < 0 {
+			direction = -1
+		}
+		ring, _ := geometry.hit(ui.Point{X: ev.X, Y: ev.Y}, len(inner), len(outer))
+		if ring == 2 {
+			a.orbFilePage += direction
+		} else {
+			a.orbGroupPage += direction
+			a.orbGroup, a.orbFilePage = 0, 0
+		}
+		g.picked = [orbOuterLimit]bool{}
+		notifyModel(a.edgeRevision)
 		return true
 	})
-	if g.exporting || g.pressed && g.ring == 1 {
-		gesture := *g
-		a.dragFiles(box, func() []string {
-			*g = orbGesture{}
-			return gesture.dragPaths()
-		}, gesture.fromShelf)
-	}
 	palette := *c.Theme()
 	box.Draw(func(p *ui.Painter, _ ui.Rect) {
+		hovered := hover.Peek()
 		plate := geometry.wedge(0, orbRadius, 0, 1, 0)
 		p.FillPath(&plate, palette.Surface.Mix(palette.Border, .22).Alpha(1))
 		p.StrokePath(&plate, 1, palette.Border)
@@ -346,7 +368,7 @@ func (a *application) drawOrb(c *ui.Context) {
 			for i := range ring.n {
 				path := geometry.wedge(ring.min, ring.max, i, ring.n, .005)
 				fill := palette.Surface
-				if hoverRing == ring.id && hoverIndex == i {
+				if hovered.ring == ring.id && hovered.index == i {
 					fill = palette.SurfaceHover
 				}
 				if ring.id == 1 && i == a.orbGroup || ring.id == 2 && g.picked[i] {
@@ -358,35 +380,37 @@ func (a *application) drawOrb(c *ui.Context) {
 		}
 	})
 	box.Children(func() {
-		showDetails := hoverRing == 2 && !g.pressed && !a.dragging && !incoming
-		if !showDetails {
-			hubX, hubY := geometry.project(31, 0)
-			ui.Column(c).Absolute().Left(hubX-29).Top(hubY-27).Size(58, 54).
-				Center().Gap(3).PassThrough().Children(func() {
-				if a.icon != nil {
-					ui.Image(c, a.icon).Size(24, 24).PassThrough()
-				}
-				pages, filePages := max(1, (len(groups)+orbInnerLimit-1)/orbInnerLimit), max(1, (len(files)+orbOuterLimit-1)/orbOuterLimit)
-				if pages > 1 || filePages > 1 {
-					ui.Text(c, fmt.Sprintf("%d/%d · %d/%d", a.orbGroupPage+1, pages, a.orbFilePage+1, filePages)).
-						FontSize(10).TextColor(palette.TextMuted).PassThrough()
-				}
-			})
-		}
-		for i, group := range inner {
-			geometry.label(c, group.name, (orbHub+orbDivider)/2, i, len(inner), false)
-		}
-		var hoveredFile fileMetadata
-		for i, file := range outer {
-			meta := a.metadataFor(file)
-			geometry.fileBadge(c, file, meta, i, len(outer))
-			if hoverRing == 2 && hoverIndex == i {
-				hoveredFile = meta
+		ui.Dynamic(func() {
+			hovered := hover.Get()
+			showDetails := hovered.ring == 2 && !pressed.Get() && !a.dragging && !incoming.Get()
+			if !showDetails {
+				hubX, hubY := geometry.project(31, 0)
+				ui.Column().Style(s.Position(s.Absolute), s.Left(hubX-29), s.Top(hubY-27), s.Width(58), s.Height(54), s.Align(s.Center), s.Justify(s.Center), s.Gap(3)).PassThrough(true).Children(func() {
+					if a.icon != nil {
+						ui.Image(a.icon).Style(s.Width(24), s.Height(24)).PassThrough(true)
+					}
+					pages, filePages := max(1, (len(groups)+orbInnerLimit-1)/orbInnerLimit), max(1, (len(files)+orbOuterLimit-1)/orbOuterLimit)
+					if pages > 1 || filePages > 1 {
+						ui.Textf("%d/%d · %d/%d", a.orbGroupPage+1, pages, a.orbFilePage+1, filePages).
+							Style(s.FontSize(10), s.TextColor(palette.TextMuted)).PassThrough(true)
+					}
+				})
 			}
-		}
-		if showDetails {
-			geometry.fileDetails(c, outer[hoverIndex], hoveredFile)
-		}
+			for i, group := range inner {
+				geometry.label(group.name, (orbHub+orbDivider)/2, i, len(inner), false)
+			}
+			var hoveredFile fileMetadata
+			for i, file := range outer {
+				meta := a.metadataFor(file)
+				geometry.fileBadge(file, meta, i, len(outer))
+				if hovered.ring == 2 && hovered.index == i {
+					hoveredFile = meta
+				}
+			}
+			if showDetails {
+				geometry.fileDetails(outer[hovered.index], hoveredFile)
+			}
+		})
 	})
 }
 
@@ -403,17 +427,16 @@ func (g orbGesture) dragPaths() []string {
 	return paths
 }
 
-func (geometry orbGeometry) fileBadge(c *ui.Context, path string, meta fileMetadata, index, count int) {
+func (geometry orbGeometry) fileBadge(path string, meta fileMetadata, index, count int) {
 	const radius = (orbDivider + orbRim) / 2
 	x, y := geometry.point(radius, (float64(index)+.5)/float64(count))
-	glyph, ink := fileTypeGlyph(c, path, meta)
+	glyph, ink := fileTypeGlyph(path, meta)
 	width, _ := geometry.size()
-	ui.Icon(c, glyph).Absolute().Left(max(2, min(x-8, float32(width)-18))).Top(y-18).
-		Size(16, 16).TextColor(ink).PassThrough()
-	geometry.label(c, filepath.Base(path), radius, index, count, true)
+	ui.Icon(glyph).Style(s.Position(s.Absolute), s.Left(max(2, min(x-8, float32(width)-18))), s.Top(y-18), s.Width(16), s.Height(16), s.TextColor(ink)).PassThrough(true)
+	geometry.label(filepath.Base(path), radius, index, count, true)
 }
 
-func (geometry orbGeometry) fileDetails(c *ui.Context, path string, meta fileMetadata) {
+func (geometry orbGeometry) fileDetails(path string, meta fileMetadata) {
 	kind := tr("文件")
 	if extension := strings.TrimPrefix(filepath.Ext(path), "."); extension != "" {
 		kind = strings.ToUpper(extension)
@@ -432,16 +455,14 @@ func (geometry orbGeometry) fileDetails(c *ui.Context, path string, meta fileMet
 		width, height, depth = 96, 42, 23
 	}
 	x, y := geometry.project(depth, 0)
-	ui.Column(c).Absolute().Left(x-width/2).Top(y-height/2).Size(width, height).Padding(3, 2).
-		Justify(ui.Center).Gap(2).Label(tr("文件详情")).Description(path).PassThrough().Children(func() {
-		ui.Text(c, filepath.Base(path)).FillWidth().MaxLines(2).Ellipsis("…").TextAlign(ui.Center).
-			FontSize(11).FontWeight(650).PassThrough()
-		ui.Text(c, kind).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
-			FontSize(9).TextColor(c.Theme().TextMuted).PassThrough()
+	ui.Column().Style(s.Position(s.Absolute), s.Left(x-width/2), s.Top(y-height/2), s.Width(width), s.Height(height), s.Padding(3, 2), s.Justify(s.Center), s.Gap(2)).Label(tr("文件详情")).Description(path).PassThrough(true).Children(func() {
+		ui.Text(filepath.Base(path)).Style(s.Width(s.Fill), s.MaxLines(2), s.Ellipsis("…"), s.TextAlign(s.Center), s.FontSize(11), s.FontWeight(650)).PassThrough(true)
+		ui.Text(kind).Style(s.Width(s.Fill), s.SingleLine(true), s.Ellipsis("…"), s.TextAlign(s.Center), s.FontSize(9), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 	})
 }
 
-func (geometry orbGeometry) label(c *ui.Context, label string, radius float64, i, n int, filename bool) {
+func (geometry orbGeometry) label(label string, radius float64, i, n int, filename bool) {
+	c := ui.Current()
 	x, y := geometry.point(radius, (float64(i)+.5)/float64(n))
 	width := float32(88)
 	panelWidth, panelHeight := geometry.size()
@@ -451,7 +472,7 @@ func (geometry orbGeometry) label(c *ui.Context, label string, radius float64, i
 	}
 	const fontSize, weight = 11, 600
 	if filename {
-		textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize, Weight: weight})
+		textWidth := measureLabel(c, label, fontSize, weight)
 		if textWidth > width {
 			if name := strings.TrimSuffix(label, filepath.Ext(label)); name != "" {
 				label = name
@@ -461,7 +482,7 @@ func (geometry orbGeometry) label(c *ui.Context, label string, radius float64, i
 	if filename {
 		y += 8
 	}
-	ui.Text(c, label).Absolute().Left(max(4, min(x-width/2, float32(panelWidth)-width-4))).
-		Top(max(1, min(y-9, float32(panelHeight)-19))).Width(width).Height(18).
-		SingleLine().Ellipsis("…").TextAlign(ui.Center).FontSize(fontSize).FontWeight(weight).PassThrough()
+	ui.Text(label).Style(s.Position(s.Absolute), s.Left(max(4, min(x-width/2, float32(panelWidth)-width-4))), s.Top(max(1, min(y-9, float32(panelHeight)-19))), s.Width(width), s.Height(18), s.SingleLine(true), s.Ellipsis("…"), s.TextAlign(s.Center), s.FontSize(fontSize), s.FontWeight(s.Weight(
+
+		weight))).PassThrough(true)
 }

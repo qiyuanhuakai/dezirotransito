@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -89,13 +90,19 @@ func TestBatchActionsRemoveAndRestoreReferences(t *testing.T) {
 			a.state.Preferences.Layout = layout
 			a.state.add([]string{first, second})
 			a.state.add([]string{third})
-			v := ui.NewTester(a.draw, 356, 350)
+			v := newUITester(a.draw, 356, 350)
 			target := "1.txt"
 			if layout == "rack" {
 				target = "批次 1"
 			}
 			if err := v.RightClick(target); err != nil {
 				t.Fatal(err, v.Texts())
+			}
+			// On a short window the context menu is scrollable.
+			firstRow, _ := v.Find("预览")
+			if firstRow.H > 0 {
+				v.Scroll(ui.Point{X: firstRow.X + firstRow.W/2, Y: firstRow.Y + firstRow.H/2}, 0, 350)
+				v.Advance(250 * time.Millisecond)
 			}
 			if err := v.Click("删除整个批次"); err != nil {
 				t.Fatal(err, v.Texts())

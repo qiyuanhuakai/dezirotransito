@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -48,7 +49,7 @@ func tr(message string) string {
 	return message
 }
 
-func (a *application) drawLanguage(c *ui.Context, kit uikit.Kit) {
+func (a *application) drawLanguage(kit uikit.Kit) {
 	value := a.languageChoice
 	options := []uikit.SelectOption{
 		{Value: "", Label: tr("跟随系统")},
@@ -56,14 +57,14 @@ func (a *application) drawLanguage(c *ui.Context, kit uikit.Kit) {
 		{Value: "en", Label: "English"},
 		{Value: "eo", Label: "Esperanto"},
 	}
-	settingsGroup(c, func() {
-		kit.SettingsLabel(c, tr("语言"))
-		next := value
-		kit.Select(c, &next, tr("语言"), options, false).FillWidth().MinWidth(0)
-		if next != value {
+	settingsGroup(func() {
+		kit.SettingsLabel(ui.Current(), tr("语言"))
+		next := ui.NewSignal(value)
+		kit.Select(ui.Current(), next, tr("语言"), options, false).Style(style.Width(style.Fill), style.MinWidth(0))
+		whenChanged(next, func(next string) {
 			a.languageChoice = next
 			mygo.App.SetLocale(next)
-		}
+		})
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -27,8 +28,7 @@ func (a *application) openTagManager(paths []string) {
 
 func (a *application) selectTag(name string) {
 	a.tagActive, a.tagNameDraft = name, name
-	a.tagList = ui.ListState{}
-	a.tagSelected.Clear()
+	a.tagSelection().Clear()
 	a.tagAnchor = -1
 	a.invalidateShelf()
 }
@@ -45,72 +45,66 @@ func (a *application) commitTag() {
 	a.note(tr("已保存标签"))
 }
 
-func (a *application) drawTags(c *ui.Context, kit uikit.Kit) {
-	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(8).Children(func() {
-		ui.Grid(c).FillWidth().ColumnTracks(ui.Fr(1), ui.Fixed(tagButtonSize)).GapX(6).GapY(8).AlignItems(ui.Center).Children(func() {
+func (a *application) drawTags(kit uikit.Kit) {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(8)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Columns(s.Tracks(s.Fr(1), s.Fixed(tagButtonSize))), s.GapX(6), s.GapY(8), s.Align(s.Center)).Children(func() {
 			options := make([]uikit.SelectOption, 0, len(a.state.Tags))
 			for _, tag := range a.state.Tags {
 				options = append(options, uikit.SelectOption{Value: tag.Name, Label: fmt.Sprintf(tr("%s · %d 项"), tag.Name, len(tag.Paths))})
 			}
 			if len(options) == 0 {
-				ui.Text(c, tr("暂无标签")).FillWidth().TextColor(c.Theme().TextMuted)
+				ui.Text(tr("暂无标签")).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
 			} else {
-				choice := a.tagActive
-				dropdown, changed := kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
+				dropdown := kit.WithSurfaceOpacity(100).SearchSelect(ui.Current(), uikit.SearchSelectOptions{
 					Label: tr("选择标签"), Placeholder: tr("选择标签"), NoMatches: tr("没有匹配的标签"),
-					Value: &choice, Choices: options,
+					Value: ui.NewSignal(a.tagActive), Choices: options, OnChange: a.selectTag,
 				})
-				dropdown.FillWidth().MinWidth(0)
-				if changed {
-					a.selectTag(choice)
-				}
+				dropdown.Style(s.Width(s.Fill), s.MinWidth(0))
 			}
 			// Keep the two field actions in the same column even when the
 			// theme offsets a hovered or active icon button.
-			buttonIcon(c, kit, "add", tr("新建标签"), false, false, tagButtonSize).
-				Transform(ui.Transform{}).OnClick(func() { a.selectTag("") })
+			buttonIcon(kit, "add", tr("新建标签"), false, false, tagButtonSize).
+				Style(s.Pose(s.Transform{})).OnClick(func() { a.selectTag("") })
 			if count := len(a.tagPending); count > 0 {
-				ui.Text(c, fmt.Sprintf(tr("待添加 %d 项。可选择现有标签或新建。"), count)).
-					ColumnSpan(2).FillWidth().Wrap().TextColor(c.Theme().TextMuted)
+				ui.Textf(tr("待添加 %d 项。可选择现有标签或新建。"), count).
+					Style(s.ColumnSpan(2), s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
 			}
-			field := kit.TextField(c, &a.tagNameDraft, tr("标签名称")).Placeholder(tr("标签名称")).FillWidth().MinWidth(0)
+			field := kit.TextField(ui.Current(), boundField(&a.tagNameDraft), tr("标签名称")).Placeholder(tr("标签名称"))
+			field.Style(s.Width(s.Fill), s.MinWidth(0))
 			label := tr("创建标签")
 			if a.tagActive != "" {
 				label = tr("保存标签")
 			}
-			buttonIcon(c, kit, "done", label, true, false, tagButtonSize).Transform(ui.Transform{}).OnClick(a.commitTag)
-			if field.Submitted() {
-				a.commitTag()
-			}
+			buttonIcon(kit, "done", label, true, false, tagButtonSize).Style(s.Pose(s.Transform{})).OnClick(a.commitTag)
+			field.OnSubmit(a.commitTag)
 		})
 		index := a.state.tagIndex(a.tagActive)
 		if index < 0 {
 			return
 		}
 		tag := a.state.Tags[index]
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 			canDrag := slices.ContainsFunc(tag.Paths, func(path string) bool {
 				return !a.metadata[pathKey(path)].missing
 			})
-			full := a.glyphButton(c, kit, dragAllIcon, tr("拖出整个标签"), true, !canDrag, tagButtonSize).
+			full := a.glyphButton(kit, dragAllIcon, tr("拖出整个标签"), true, !canDrag, tagButtonSize).
 				Tooltip(tr("按住并拖动以送出整个标签"))
 			a.dragFiles(full, func() []string { return a.tagDragPaths(tag.Paths, false) }, false)
-			a.glyphButton(c, kit, inboxIcon, tr("加入文件架"), false, len(tag.Paths) == 0, tagButtonSize).
+			a.glyphButton(kit, inboxIcon, tr("加入文件架"), false, len(tag.Paths) == 0, tagButtonSize).
 				OnClick(func() { a.add(tag.Paths) })
-			a.glyphButton(c, kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
-			a.glyphButton(c, kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
-			buttonIcon(c, kit, "clear", tr("删除标签"), false, false, tagButtonSize).
+			a.glyphButton(kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
+			a.glyphButton(kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
+			buttonIcon(kit, "clear", tr("删除标签"), false, false, tagButtonSize).
 				OnClick(func() { a.deleteTag(tag.Name) })
 		})
 		paths := tag.Paths
 		if len(paths) == 0 {
-			ui.Text(c, tr("此标签暂无文件")).TextColor(c.Theme().TextMuted)
+			ui.Text(tr("此标签暂无文件")).Style(s.TextColor(s.Palette.TextMuted))
 			return
 		}
-		ui.List(c.Key("tag-files"), &a.tagList, len(paths)).FillWidth().Grow(1).MinHeight(0).
-			ItemKey(func(i int) any { return pathKey(paths[i]) }).Selection(&a.tagSelected).Rows(func(row ui.ListRow) {
+		ui.List(paths, pathKey, func(_ string, row ui.ListRow) {
 			a.drawTaggedFile(row, kit, tag.Name, paths)
-		})
+		}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 	})
 }
 
@@ -128,7 +122,7 @@ func (a *application) tagDragPaths(paths []string, selectedOnly bool) []string {
 	var valid []string
 	for _, path := range paths {
 		key := pathKey(path)
-		if !a.metadata[key].missing && (!selectedOnly || a.tagSelected.Has(key)) {
+		if !a.metadata[key].missing && (!selectedOnly || a.tagSelection().Has(key)) {
 			valid = append(valid, path)
 		}
 	}
@@ -154,31 +148,31 @@ func (a *application) addTagFiles(name string, directory bool) {
 }
 
 func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name string, paths []string) {
-	c, i := listRow.Context, listRow.Index
+	c, i := ui.Current(), listRow.Index()
 	path := paths[i]
 	key := pathKey(path)
 	metadata := a.metadataFor(path)
-	selected := a.tagSelected.Has(key)
+	selected := a.tagSelection().Has(key)
 	basename := filepath.Base(path)
 	row := kit.ItemCard(c, uikit.ItemCardOptions{
 		Summary: basename, Selected: selected, FlushHorizontal: true,
 		Media: func(float32) {
-			ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-				fileIcon(c, shelfEntry{Path: path}, metadata, 24)
-				ui.Column(c).Grow(1).MinWidth(0).PassThrough().Children(func() {
-					ui.Text(c, basename).SingleLine().Ellipsis("…").PassThrough()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
+				fileIcon(shelfEntry{Path: path}, metadata, 24)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).PassThrough(true).Children(func() {
+					ui.Text(basename).Style(s.SingleLine(true), s.Ellipsis("…")).PassThrough(true)
 					location := filepath.Dir(path)
 					if metadata.missing {
 						location = tr("位置失效 · ") + location
 					}
-					ui.Text(c, location).SingleLine().Ellipsis("…").FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
+					ui.Text(location).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(10), s.TextColor(c.Theme().TextMuted)).PassThrough(true)
 				})
-				fileAction(c, kit, "clear", tr("从标签移除 · ")+basename, false).OnClick(func() {
+				fileAction(kit, "clear", tr("从标签移除 · ")+basename, false).OnClick(func() {
 					if index := a.state.tagIndex(name); index >= 0 {
 						tag := &a.state.Tags[index]
 						tag.Paths = slices.DeleteFunc(slices.Clone(tag.Paths), func(path string) bool { return pathKey(path) == key })
 						a.state.tagLabels = nil
-						a.tagSelected.Remove(key)
+						a.tagSelection().Delete(key)
 						a.tagAnchor = -1
 						a.save()
 						a.invalidateShelf()
@@ -186,16 +180,16 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 				})
 			})
 		},
-	}).FillWidth().Height(40).Margin(0).Padding(4, 5).Tooltip(path).Selected(selected)
-	if row.Clicked() {
-		selectPathRow(&a.tagSelected, &a.tagAnchor, i, len(paths), row.ClickModifiers(), func(i int) string {
+	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5)).Tooltip(path).Selected(func() bool { return a.tagSelection().Has(key) })
+	var mods ui.Modifiers
+	row.OnPointer(func(e ui.PointerEvent) { mods = e.Mods }).OnClick(func() {
+		selectPathRow(a.tagSelection(), &a.tagAnchor, i, len(paths), mods, func(i int) string {
 			return pathKey(paths[i])
 		})
-		a.invalidateShelf()
-	}
+	})
 	if !metadata.missing {
 		a.dragFiles(row, func() []string {
-			if a.tagSelected.Has(key) {
+			if a.tagSelection().Has(key) {
 				return a.tagDragPaths(paths, true)
 			}
 			return a.tagDragPaths(paths[i:i+1], false)

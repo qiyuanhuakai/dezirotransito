@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 	a := testApp(t)
 	a.add([]string{filepath.Join(t.TempDir(), "notes.pdf"), filepath.Join(t.TempDir(), "picture.png")})
-	v := ui.NewTester(a.draw, miniWidth, miniHeight)
+	v := newUITester(a.draw, miniWidth, miniHeight)
 	count, ok := v.Find("2")
 	if !ok || count.X+count.W/2 < miniWidth/2-2 || count.X+count.W/2 > miniWidth/2+2 {
 		t.Fatalf("file count is not centered: %+v", count)
@@ -25,8 +26,8 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 		t.Fatalf("file count is outside the stack: count %+v, stack %+v", count, stack)
 	}
 	x, y := stack.X+stack.W/2, stack.Y+stack.H/2
-	v.Press(x, y)
-	v.Move(x+12, y)
+	v.Press(ui.Point{X: x, Y: y}, 0)
+	v.MoveTo(ui.Point{X: x + 12, Y: y})
 	if !a.dragging {
 		t.Fatal("dragging the center did not start a file drag")
 	}
@@ -43,12 +44,12 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 		if ok && item.Y+item.H/2 > 6 && item.Y+item.H/2 < miniHeight-6 {
 			break
 		}
-		v.Scroll(miniWidth/2, miniHeight/2, 0, 30)
+		v.Scroll(ui.Point{X: miniWidth / 2, Y: miniHeight / 2}, 0, 30)
 	}
 	if err := v.Click("全选"); err != nil {
 		t.Fatal(v.Texts(), err)
 	}
-	if a.selected.Len() != 2 {
+	if a.shelfSelection().Len() != 2 {
 		t.Fatal("context menu did not act on the shelf")
 	}
 }
@@ -56,9 +57,9 @@ func TestMiniShelfStackDragAndContextMenu(t *testing.T) {
 func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
 	a := testApp(t)
 	a.state.add([]string{filepath.Join(t.TempDir(), "notes.pdf")})
-	open := true
+	open := ui.NewSignal(true)
 	height := min(580, 40*len(a.shelfActionsMenu())+16)
-	menu := ui.NewTester(func(c *ui.Context) { a.drawMiniMenu(c, &open, a.shelfActionsMenu) }, miniMenuWidth, height)
+	menu := newUITester(func() { a.drawMiniMenu(open, a.shelfActionsMenu) }, miniMenuWidth, height)
 	last, ok := menu.Find("清空文件架")
 	if !ok || last.Y <= miniHeight || last.Y+last.H > float32(height) {
 		t.Fatalf("last menu row should be visible beyond the mini shelf's bounds: %+v", last)
@@ -71,11 +72,11 @@ func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
 			}
 		}
 	}
-	if err := menu.Click("全选"); err != nil || a.selected.Len() != 1 || open {
+	if err := menu.Click("全选"); err != nil || a.shelfSelection().Len() != 1 || open.Peek() {
 		t.Fatal("floating menu did not apply the command and dismiss", err)
 	}
 	label := tr("按住拖出全部文件，右键打开菜单")
-	tip := ui.NewTester(func(c *ui.Context) { a.drawMiniTooltip(c, label) }, miniTipWidth, 54)
+	tip := newUITester(func() { a.drawMiniTooltip(label) }, miniTipWidth, 54)
 	bounds, ok := tip.Find(label)
 	if !ok || bounds.W <= miniWidth || bounds.X+bounds.W > miniTipWidth {
 		t.Fatalf("tooltip should use the width of its own floating window: %+v", bounds)
@@ -99,19 +100,19 @@ func TestOrbCanShowSmallDockWithoutRingsAndDescribeFiles(t *testing.T) {
 	a.edgeKind = "orb"
 	geometry := orbGeometry(p.Edge)
 	w, h := geometry.size()
-	v := ui.NewTester(func(c *ui.Context) { a.drawEdge(c, "orb") }, w, h)
+	v := newUITester(func() { a.drawEdge("orb") }, w, h)
 	t.Cleanup(func() {
 		if a.orbTimer != nil {
 			a.orbTimer.Stop()
 		}
 	})
 	x, y := geometry.point(188, .5)
-	v.Move(x, y)
+	v.MoveTo(ui.Point{X: x, Y: y})
 	if !v.HasText("文件详情") || !v.HasText("Guide.pdf") || !v.HasText("PDF · "+byteLabel(2048)) {
 		t.Fatal(v.Texts())
 	}
 	x, y = geometry.point(100, .5)
-	v.Move(x, y)
+	v.MoveTo(ui.Point{X: x, Y: y})
 	if v.HasText("文件详情") {
 		t.Fatal("file details persisted outside the file sector")
 	}
@@ -121,9 +122,9 @@ func TestOrbFileDetailsStayInsideHub(t *testing.T) {
 	for _, geometry := range []orbGeometry{"left", "right", "top", "bottom"} {
 		t.Run(string(geometry), func(t *testing.T) {
 			width, height := geometry.size()
-			v := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Children(func() {
-					geometry.fileDetails(c, "a-long-file-name.pdf", fileMetadata{})
+			v := newUITester(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					geometry.fileDetails("a-long-file-name.pdf", fileMetadata{})
 				})
 			}, width, height)
 			details, ok := v.Find("文件详情")
@@ -144,12 +145,12 @@ func TestOrbFileDetailsStayInsideHub(t *testing.T) {
 func TestMiniShelfCountScalesWithTheWindow(t *testing.T) {
 	a := testApp(t)
 	a.add([]string{filepath.Join(t.TempDir(), "notes.pdf"), filepath.Join(t.TempDir(), "picture.png")})
-	v := ui.NewTester(a.draw, miniWidth, miniHeight)
+	v := newUITester(a.draw, miniWidth, miniHeight)
 	small, ok := v.Find("2")
 	if !ok {
 		t.Fatal(v.Texts())
 	}
-	v.SetSize(190, 135)
+	v.Resize(float32(190), float32(135))
 	v.Advance(time.Second)
 	large, ok := v.Find("2")
 	if !ok || large.H <= small.H || large.W <= small.W {

@@ -21,12 +21,12 @@ func TestSilentStartKeepsAReopenRoute(t *testing.T) {
 func TestSilentStartSettingPersists(t *testing.T) {
 	a := testApp(t)
 	a.view, a.settingsTab = "settings", "shelf"
-	v := ui.NewTester(a.draw, detailMinWidth, 560)
+	v := newUITester(a.draw, detailMinWidth, 560)
 	label, ok := v.Find("静默启动")
 	if !ok {
 		t.Fatal("silent startup switch not found")
 	}
-	v.ClickAt(detailMinWidth-48, label.Y+label.H/2)
+	v.ClickAt(ui.Point{X: detailMinWidth - 48, Y: label.Y + label.H/2})
 	if !a.state.Preferences.SilentStart {
 		t.Fatal("silent startup switch was not enabled")
 	}
@@ -47,7 +47,7 @@ func TestShelfShortcutCanBeChangedAndPersisted(t *testing.T) {
 	a := testApp(t)
 	a.state.add([]string{filepath.Join(t.TempDir(), "sample.txt")})
 	a.view, a.settingsTab, a.shelfBindingsOpen = "settings", "shelf", true
-	v := ui.NewTester(a.draw, detailMinWidth, 1600)
+	v := newUITester(a.draw, detailMinWidth, 1600)
 	if err := v.Click("录入：全选"); err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +67,15 @@ func TestShelfShortcutCanBeChangedAndPersisted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.state, a.view = s, ""
+	a.state = s
+	a.closeDetail()
 	v.Frame()
 	v.Key(ui.Cmd, ui.KeyA)
-	if a.selected.Len() != 0 {
+	if a.shelfSelection().Len() != 0 {
 		t.Fatal("old shortcut still active")
 	}
 	v.Key(ui.Alt, ui.KeyF8)
-	if a.selected.Len() != 1 {
+	if a.shelfSelection().Len() != 1 {
 		t.Fatal("restored shortcut not active")
 	}
 }
@@ -85,7 +86,7 @@ func TestSettingsTranslationAtMinimumWidth(t *testing.T) {
 		setLanguage(lang)
 		a := testApp(t)
 		a.view, a.settingsTab = "settings", "look"
-		v := ui.NewTester(a.draw, detailMinWidth, 900)
+		v := newUITester(a.draw, detailMinWidth, 900)
 		for _, message := range []string{"设置分类", "语言", "界面材质"} {
 			label := tr(message)
 			b, ok := v.Find(label)

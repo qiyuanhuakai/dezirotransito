@@ -35,7 +35,7 @@ func TestImagePreviewZoomAtMinimumWidth(t *testing.T) {
 		image:           ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 800, 600))),
 		ready:           true,
 	}
-	view := ui.NewTester(a.draw, detailMinWidth, 420)
+	view := newUITester(a.draw, detailMinWidth, 420)
 	for _, step := range []struct {
 		label string
 		fit   bool
@@ -69,7 +69,7 @@ func TestSVGPreviewShowsImageAndHighlightedSource(t *testing.T) {
 	}
 	a := testApp(t)
 	a.view, a.preview = "preview", p
-	v := ui.NewTester(a.draw, 390, 430)
+	v := newUITester(a.draw, 390, 430)
 	if !v.HasText("图像") || !v.HasText("代码") {
 		t.Fatal(v.Texts())
 	}
@@ -143,7 +143,7 @@ func TestPreviewBrowsesLocalDirectoryAndArchiveMembers(t *testing.T) {
 	}
 	a := testApp(t)
 	a.view, a.preview = "preview", root
-	v := ui.NewTester(a.draw, 400, 440)
+	v := newUITester(a.draw, 400, 440)
 	if !v.HasText("subfolder") || !v.HasText("bundle.zip") {
 		t.Fatal(v.Texts())
 	}
@@ -226,11 +226,11 @@ func TestDocumentPreviewProvidesTableAndMarkdownViews(t *testing.T) {
 	}
 	a := testApp(t)
 	a.view, a.preview = "preview", p
-	if v := ui.NewTester(a.draw, 395, 420); !v.HasText("表格") || !v.HasText("a,b") {
+	if v := newUITester(a.draw, 395, 420); !v.HasText("表格") || !v.HasText("a,b") {
 		t.Fatal(v.Texts())
 	}
 	a.preview = readPreview(ctx, writePreviewFixture(t, "readme.md", "# Release notes\n\nThe current version.\n"))
-	if v := ui.NewTester(a.draw, 395, 420); !v.HasText("阅读") || !v.HasText("Release notes") {
+	if v := newUITester(a.draw, 395, 420); !v.HasText("阅读") || !v.HasText("Release notes") {
 		t.Fatal(v.Texts())
 	}
 }

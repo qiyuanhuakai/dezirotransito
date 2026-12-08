@@ -202,6 +202,7 @@ func (a *application) probeFiles() {
 				a.invalidateShelf()
 				if a.edgeKind == "orb" && a.edge != nil {
 					a.edge.Invalidate()
+					notifyModel(a.edgeRevision)
 				}
 			})
 		}

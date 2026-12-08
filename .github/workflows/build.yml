@@ -40,7 +40,7 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
       - run: go vet ./...
-      - run: go install github.com/egoist/mygo/cmd/mygo@v0.10.0
+      - run: go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.6
       - name: Build installers
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.updates_key }}

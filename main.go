@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc6"
+var version = "0.4.0-rc7"
 
 const (
 	appName                 = "dezirotransito"
@@ -88,8 +88,10 @@ type application struct {
 	openBatches                           map[uint64]bool
 	orbGeneration                         uint64
 	orbTimer                              *time.Timer
-	grid                                  ui.GridState
-	rack                                  ui.ListState
+	entriesScroll                         entryScroller
+	rackScroll                            entryScroller
+	pendingEntryScroll, pendingRackScroll *int
+	scrollPositions                       map[string]ui.Point
 	writer                                *stateWriter
 	meter                                 *copyMeter
 	canEdge, canShake                     bool
@@ -101,8 +103,7 @@ type application struct {
 	idleSecondsDraft                      string
 	tagActive, tagNameDraft               string
 	tagPending                            []string
-	tagList                               ui.ListState
-	tagSelected                           ui.Selection[string]
+	tagSelected                           *ui.Set[string]
 	tagAnchor                             int
 	shakeAvailableApps                    []shakeApp
 	shakeConfig                           atomic.Pointer[shakeGesture]
@@ -111,12 +112,12 @@ type application struct {
 	pointerWake                           chan struct{}
 	shutdown                              chan struct{}
 
-	selected  ui.Selection[string]
-	list      ui.ListState
-	anchor    int
-	row       int
-	undo      []undoEntry
-	undoUntil time.Time
+	selected                    *ui.Set[string]
+	shelfRevision, edgeRevision *ui.Signal[uint64]
+	anchor                      int
+	row                         int
+	undo                        []undoEntry
+	undoUntil                   time.Time
 
 	pending               bool
 	passive               string
@@ -193,7 +194,6 @@ func main() {
 	if runtime.GOOS == "windows" && a.state.Preferences.WindowsSoftwareRenderer {
 		_ = os.Setenv("MYGO_GPU", "0")
 	}
-	a.list.KeepOffset = true
 	a.writer = newStateWriter(a.statePath, func(err error) {
 		mygo.RunOnMain(func() {
 			a.saveIssue = ""
@@ -315,6 +315,7 @@ func (a *application) start(args []string) {
 			if a.edge != nil {
 				a.edge.Invalidate()
 			}
+			notifyModel(a.edgeRevision)
 		}
 	})
 	a.syncClipboard()
@@ -539,9 +540,7 @@ func (a *application) openDetail(view string) {
 	}
 	a.recording = false
 	a.recordingShelf = ""
-	if a.window != nil {
-		a.invalidateShelf()
-	}
+	a.invalidateShelf()
 }
 
 func (a *application) closeDetail() {
@@ -570,6 +569,7 @@ func (a *application) closeDetail() {
 	a.preview = filePreview{}
 	a.previewHistory = nil
 	a.recording = false
+	a.invalidateShelf()
 }
 
 func (a *application) toggleShelf() {
@@ -711,6 +711,9 @@ func (a *application) position(x, y int, work mygo.Rectangle) {
 }
 
 func (a *application) placeEdge() {
+	if a.shutdown == nil {
+		return
+	}
 	if !a.canEdge || a.state.Preferences.Edge == "off" {
 		a.edgeKind = ""
 		a.orbPointed, a.orbExpanded, a.edgeHover = false, false, false
@@ -759,7 +762,7 @@ func (a *application) placeEdge() {
 			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
 			Frameless: true, DisableResize: true, DisableMaximize: true, AlwaysOnTop: true, SkipTaskbar: true,
 			Transparent: true, BackgroundColor: "#00000000", Panel: runtime.GOOS == "darwin",
-			Content: ui.View(func(c *ui.Context) { a.drawEdge(c, kind) }),
+			Content: ui.View(func() { a.drawEdge(kind) }),
 		}
 		if fixed {
 			opts.MinWidth, opts.MinHeight = b.Width, b.Height
@@ -793,6 +796,7 @@ func (a *application) placeEdge() {
 		}
 	}
 	next.Invalidate()
+	notifyModel(a.edgeRevision)
 }
 
 func (a *application) armPassive() {
@@ -866,6 +870,7 @@ func (a *application) save() {
 	if a.writer != nil {
 		a.writer.save(a.state)
 	}
+	a.invalidateShelf()
 }
 
 func (a *application) note(text string) {
@@ -889,9 +894,7 @@ func (a *application) note(text string) {
 			})
 		})
 	}
-	if a.window != nil {
-		a.invalidateShelf()
-	}
+	a.invalidateShelf()
 }
 
 func (a *application) receiveFiles(paths []string) {
@@ -907,14 +910,14 @@ func (a *application) add(paths []string) {
 		a.note(tr("没有可暂存的本地文件"))
 		return
 	}
-	a.selected.Clear()
+	a.shelfSelection().Clear()
 	for key := range matched {
-		a.selected.Add(key)
+		a.shelfSelection().Add(key)
 	}
 	a.row = slices.IndexFunc(a.state.Entries, func(entry shelfEntry) bool { return matched[pathKey(entry.Path)] })
 	a.anchor = a.row
-	a.list.ScrollTo(a.row, ui.Center)
-	a.grid.ScrollTo(a.row, ui.Center)
+	row := a.row
+	a.pendingEntryScroll = &row
 	a.closeDetail()
 	if count > 0 {
 		a.save()
@@ -933,7 +936,7 @@ func (a *application) remove(paths map[string]bool) {
 	}
 	for _, entry := range removed {
 		key := pathKey(entry.Entry.Path)
-		a.selected.Remove(key)
+		a.shelfSelection().Delete(key)
 		a.forgetMetadata(key)
 	}
 	a.row, a.anchor = -1, -1
@@ -964,8 +967,8 @@ func (a *application) restore() {
 }
 
 func (a *application) selectedKeys() map[string]bool {
-	result := make(map[string]bool, a.selected.Len())
-	for key := range a.selected.All() {
+	result := make(map[string]bool, a.shelfSelection().Len())
+	for _, key := range a.shelfSelection().Keys() {
 		result[key] = true
 	}
 	return result
@@ -998,42 +1001,59 @@ func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf b
 			a.note(err.Error())
 		} else {
 			a.dragging = true
-			a.invalidateShelf()
-			if a.edge != nil {
-				a.edge.Invalidate()
-			}
 		}
 		return data
 	}, transfer.DragOptions{
 		Operations: transfer.Copy,
-		Done: func(result transfer.Result) {
-			a.dragging = false
-			a.finishBackgroundWork()
-			a.invalidateShelf()
-			if a.edge != nil {
-				a.edge.Invalidate()
-			}
-			if result.Err != nil {
-				a.note(tr("拖放失败：") + result.Err.Error())
-			}
-			if result.Canceled || result.Err != nil || result.Operation != transfer.Copy {
-				a.armBlur()
-				return
-			}
-			if fromShelf && a.state.Preferences.RemoveAfterDrag {
-				keys := make(map[string]bool, len(dragged))
-				for _, path := range dragged {
-					keys[pathKey(path)] = true
-				}
-				a.remove(keys)
-			} else {
-				a.note(fmt.Sprintf(tr("已拖出 %d 项"), len(dragged)))
-			}
-			if a.state.Preferences.HideAfterDrag && !a.state.Preferences.Pinned {
-				a.hide()
-			}
-		},
+		Done:       func(result transfer.Result) { a.finishFileDrag(dragged, fromShelf, result) },
 	})
+}
+
+func (a *application) startOrbDrag(paths []string, fromShelf bool) {
+	window, ok := a.edge.(*mygo.Window)
+	if !ok || len(paths) == 0 || a.dragging {
+		return
+	}
+	data, err := transfer.FileData(paths...)
+	if err == nil {
+		a.dragging = true
+		err = window.StartDataDrag(data, transfer.DragOptions{
+			Operations: transfer.Copy,
+			Done:       func(result transfer.Result) { a.finishFileDrag(paths, fromShelf, result) },
+		})
+	}
+	if err != nil {
+		a.finishFileDrag(paths, fromShelf, transfer.Result{Err: err})
+	}
+}
+
+func (a *application) finishFileDrag(paths []string, fromShelf bool, result transfer.Result) {
+	a.dragging = false
+	a.finishBackgroundWork()
+	a.invalidateShelf()
+	if a.edge != nil {
+		a.edge.Invalidate()
+	}
+	notifyModel(a.edgeRevision)
+	if result.Err != nil {
+		a.note(tr("拖放失败：") + result.Err.Error())
+	}
+	if result.Canceled || result.Err != nil || result.Operation != transfer.Copy {
+		a.armBlur()
+		return
+	}
+	if fromShelf && a.state.Preferences.RemoveAfterDrag {
+		keys := make(map[string]bool, len(paths))
+		for _, path := range paths {
+			keys[pathKey(path)] = true
+		}
+		a.remove(keys)
+	} else {
+		a.note(fmt.Sprintf(tr("已拖出 %d 项"), len(paths)))
+	}
+	if a.state.Preferences.HideAfterDrag && !a.state.Preferences.Pinned {
+		a.hide()
+	}
 }
 
 func (a *application) clipboardPaste() {

@@ -49,8 +49,8 @@ github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707/go.mod h1:qssHWj6
 github.com/dsnet/golib v0.0.0-20171103203638-1ea166775780/go.mod h1:Lj+Z9rebOhdfkVLjJ8T6VcRQv3SXugXy999NBtR9aFY=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/egoist/mygo v0.10.0 h1:HpLUrlh6WES+4VYbz5K0TvUSw/v8PSdjT/ttiUYrBFM=
-github.com/egoist/mygo v0.10.0/go.mod h1:Hw9sxdSQ4tHuehHw5Q6alR1qTS8kgv3oSFxEejg+7qo=
+github.com/egoist/mygo v1.0.0-beta.6 h1:bPAT+eV/+s/Zy2+d8np1XLfeag0oyuj26uWZaJQBYW4=
+github.com/egoist/mygo v1.0.0-beta.6/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/envoyproxy/go-control-plane v0.9.1-0.20191026205805-5f8ba28d4473/go.mod h1:YTl/9mNaCwkRvm6d1a2C3ymFceY/DCBVvsKhRF0iEA4=
 github.com/envoyproxy/protoc-gen-validate v0.1.0/go.mod h1:iSmxcyjqTsJpI2R4NaDN7+kN2VEUnK/pcBlmesArF7c=
 github.com/fortytw2/leaktest v1.3.0 h1:u8491cBMTQ8ft8aeV+adlcytMZylmA5nnwwkRZjI8vw=
@@ -136,10 +136,10 @@ github.com/pierrec/lz4/v4 v4.1.22 h1:cKFw6uJDK+/gfw5BcDL0JL5aBsAFdsIT18eRtLj7VIU
 github.com/pierrec/lz4/v4 v4.1.22/go.mod h1:gZWDp/Ze/IJXGXf23ltt2EXimqmTUXEy0GFuRQyBid4=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/prometheus/client_model v0.0.0-20190812154241-14fe0d1b01d4/go.mod h1:xMI15A0UPsDsEKsMN9yxemIoYk6Tm2C1GtYGdfGttqA=
-github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.5.0 h1:ogCB5ZBFcId0XnctTHTrSgUyFWpsDu2hpQXs++3pWno=
-github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.5.0/go.mod h1:9yM4CXithpI1Tn49+fDdf8vJwtH/+mlWuYZpkinTz08=
-github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.5.0 h1:7Dlp34sA02m49uQWRtI14apL2GCDDD4Csojf988/to8=
-github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.5.0/go.mod h1:KOYdOcwetgtwk7uHoOYrBtOufGN7LAZG8rSykdmN1ME=
+github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.1 h1:mP6QzF5s2oBJYhTbZqDetfuMWMmvUlEVutN52AQBdzk=
+github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.1/go.mod h1:LkhhDck1phOutur6z2xKBjRwq1fyFzykBlYJMFtQols=
+github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.1 h1:8W8zlDgf65rgbOOrwYA3QMbJjExQf+JfcfwukfPUb6A=
+github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.1/go.mod h1:yqiorqKIu9LMpJNfpN3AqiAOZYo7Dv2lChzH6QV7kLk=
 github.com/rogpeppe/go-internal v1.3.0/go.mod h1:M8bDsm7K2OlrFYOpmOWEs/qY81heoFRclV5y23lUDJ4=
 github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd/go.mod h1:hPqNNc0+uJM6H+SuU8sEs5K5IQeKccPqeSjfgcKGgPk=
 github.com/sorairolake/lzip-go v0.3.8 h1:j5Q2313INdTA80ureWYRhX+1K78mUXfMoPZCw/ivWik=

@@ -217,11 +217,11 @@ func TestMovingFolderUpdatesShelfAndTags(t *testing.T) {
 	if err := a.state.saveTag("", "work", []string{child}); err != nil {
 		t.Fatal(err)
 	}
-	a.selected.Add(pathKey(child))
+	a.shelfSelection().Add(pathKey(child))
 	job := &transferJob{Move: true, Items: []transferItem{{Source: src, Destination: dest, Status: "moved"}}}
 	a.applyMovedPaths(nil, job)
 	newChild := filepath.Join(dest, "report")
-	if a.state.Entries[1].Path != newChild || a.state.tagsForPath(pathKey(newChild)) != "#work" || !a.selected.Has(pathKey(newChild)) {
+	if a.state.Entries[1].Path != newChild || a.state.tagsForPath(pathKey(newChild)) != "#work" || !a.shelfSelection().Has(pathKey(newChild)) {
 		t.Fatal(a.state.Entries, a.state.Tags)
 	}
 }

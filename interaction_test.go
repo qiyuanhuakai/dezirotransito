@@ -38,7 +38,7 @@ func TestRemoveLargeFileInEachView(t *testing.T) {
 			a := testApp(t)
 			a.state.Preferences.Layout = mode.id
 			a.state.add([]string{path, filepath.Join(filepath.Dir(path), "other.txt")})
-			v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+			v := newUITester(a.draw, shelfWidth, shelfHeight)
 			if mode.id == "rack" {
 				if err := v.Click("批次 1"); err != nil {
 					t.Fatal(err)
@@ -68,8 +68,8 @@ func TestRemoveLargeFileInEachView(t *testing.T) {
 }
 func TestCompactCountAndRestoredLayout(t *testing.T) {
 	a := testApp(t)
-	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
-	v.SetSize(miniWidth, miniHeight)
+	v := newUITester(a.draw, shelfWidth, shelfHeight)
+	v.Resize(float32(miniWidth), float32(miniHeight))
 	if !v.HasText("0") || !v.HasText("文件堆叠") || !v.HasText("设置") || v.HasText("拖出全部") || v.HasText("添加文件") {
 		t.Fatal(v.Texts())
 	}
@@ -79,11 +79,11 @@ func TestCompactCountAndRestoredLayout(t *testing.T) {
 	if !v.HasText("1") || v.HasText("example.txt") {
 		t.Fatal(v.Texts())
 	}
-	v.SetSize(258, shelfHeight)
+	v.Resize(float32(258), float32(shelfHeight))
 	if !v.HasText("1") || !v.HasText("example.txt") || v.HasText("DT") || v.HasText("展开文件架") {
 		t.Fatal("expected a count-only header above the file list", v.Texts())
 	}
-	v.SetSize(shelfWidth, shelfHeight)
+	v.Resize(float32(shelfWidth), float32(shelfHeight))
 	if !v.HasText("example.txt") {
 		t.Fatal(v.Texts())
 	}
@@ -124,7 +124,7 @@ func TestEdgeGeometryAcrossSides(t *testing.T) {
 func TestSettingsCaptureAndDirectionHelp(t *testing.T) {
 	a := testApp(t)
 	a.view = "settings"
-	v := ui.NewTester(a.draw, 480, 510)
+	v := newUITester(a.draw, 480, 510)
 	for _, s := range []string{"贴边接收", "右侧浮球", "录入全局快捷键"} {
 		if _, ok := v.Find(s); !ok {
 			t.Fatal(s, v.Texts())
@@ -146,7 +146,7 @@ func TestSettingsCaptureAndDirectionHelp(t *testing.T) {
 	if a.recording || a.shortcutIssue != "" {
 		t.Fatal("keypress did not commit the chord", v.Texts())
 	}
-	if want := "Ctrl+Alt+K"; shortcutChord(ui.InputEvent{Key: ui.KeyK, Mods: ui.Ctrl | ui.Alt}) != want {
+	if want := "Ctrl+Alt+K"; shortcutChord(ui.KeyEvent{Key: ui.KeyK, Mods: ui.Ctrl | ui.Alt}) != want {
 		t.Fatal(want)
 	}
 	if err := v.Click("外观"); err != nil || !v.HasText("界面材质") {
@@ -204,7 +204,7 @@ func TestBackgroundCollectionLeavesInteractionAlone(t *testing.T) {
 	a.add([]string{first})
 	a.view = "settings"
 	a.collectCopied([]string{first, second, second})
-	if len(a.state.Entries) != 2 || a.view != "settings" || a.row != 0 || !a.selected.Has(pathKey(first)) || a.selected.Len() != 1 {
+	if len(a.state.Entries) != 2 || a.view != "settings" || a.row != 0 || !a.shelfSelection().Has(pathKey(first)) || a.shelfSelection().Len() != 1 {
 		t.Fatal(a.state.Entries, a.view, a.row)
 	}
 	a.collectCopied([]string{first, second, "relative"})
@@ -222,7 +222,7 @@ func TestMaterialClearAndFileType(t *testing.T) {
 			a.state.add([]string{filepath.Join(t.TempDir(), "diagram.ods")})
 			for _, opacity := range []float64{0, 38, 100} {
 				a.state.Preferences.SurfaceOpacity = opacity
-				v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+				v := newUITester(a.draw, shelfWidth, shelfHeight)
 				if !v.HasText("ODS") {
 					t.Fatal(v.Texts())
 				}
@@ -245,7 +245,7 @@ func TestGlassPopoverHasIndependentBackground(t *testing.T) {
 			a.state.Preferences.Material = "liquid-glass"
 			a.state.Preferences.Mode = mode
 			a.state.Preferences.SurfaceOpacity = 0
-			v := ui.NewTester(a.draw, 316, 296)
+			v := newUITester(a.draw, 316, 296)
 			if v.Image().RGBAAt(2, 2).A != 0 {
 				t.Fatal("unexpected shell tint")
 			}
@@ -267,7 +267,7 @@ func TestGlassPopoverHasIndependentBackground(t *testing.T) {
 
 func TestThemedDropdownSelectsLayoutWithKeyboard(t *testing.T) {
 	a := testApp(t)
-	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+	v := newUITester(a.draw, shelfWidth, shelfHeight)
 	if err := v.Click("排列方式"); err != nil {
 		t.Fatal(err)
 	}
@@ -289,12 +289,12 @@ func TestRestoreSettingsUsesThemedConfirmation(t *testing.T) {
 	a := testApp(t)
 	a.view, a.settingsTab = "settings", "system"
 	a.state.Preferences.AutoCheck = false
-	view := ui.NewTester(func(c *ui.Context) {
+	view := newUITester(func() {
 		// Reset restores the system theme, which requires the native event loop.
 		if a.state.Preferences.Mode == "system" {
 			a.state.Preferences.Mode = "light"
 		}
-		a.draw(c)
+		a.draw()
 	}, detailMinWidth, 950)
 	if err := view.Click("恢复初始设置"); err != nil || !a.restoreSettingsOpen {
 		t.Fatal("confirmation did not open", err, view.Texts())
@@ -315,7 +315,7 @@ func TestSettingsWidthsAndGesturePreferences(t *testing.T) {
 	a := testApp(t)
 	a.view = "settings"
 	a.settingsTab = "look"
-	v := ui.NewTester(a.draw, 900, 750)
+	v := newUITester(a.draw, 900, 750)
 	r, ok := v.Find("设置分类")
 	if !ok || r.W > settingsCardWidth || r.X < 200 || r.X+r.W > 700 {
 		t.Fatal("settings navigation", r)
@@ -327,20 +327,20 @@ func TestSettingsWidthsAndGesturePreferences(t *testing.T) {
 	if _, ok := v.Find("选择界面字体"); !ok {
 		t.Fatal(v.Texts())
 	}
-	v.SetSize(360, 630)
+	v.Resize(float32(360), float32(630))
 	if r, ok = v.Find("设置分类"); !ok || r.X < 0 || r.X+r.W > 360.5 {
 		t.Fatal("narrow navigation", r)
 	}
 
 	a.settingsTab = "entry"
 	a.shakeExpanded = true
-	v.SetSize(430, 1200)
+	v.Resize(float32(430), float32(1200))
 	v.Frame()
 	r, ok = v.Find("最少折返次数")
 	if !ok {
 		t.Fatal(v.Texts())
 	}
-	v.ClickAt(r.X+r.W*.78, r.Y+r.H/2)
+	v.ClickAt(ui.Point{X: r.X + r.W*.78, Y: r.Y + r.H/2})
 	v.Frame()
 	cfg := a.shakeConfig.Load()
 	if cfg == nil || cfg.Turns < 4 || *cfg != a.state.Preferences.ShakeGesture {
@@ -363,7 +363,7 @@ func TestNarrowSettingsKeepNavigationAndActionsInsidePanel(t *testing.T) {
 		a.shakeAppsExpanded = true
 		for _, width := range []int{detailMinWidth, 224} {
 			a.settingsTab = "entry"
-			v := ui.NewTester(a.draw, width, 1800)
+			v := newUITester(a.draw, width, 1800)
 			nav, ok := v.Find("设置分类")
 			if !ok || nav.X < shelfPadding || nav.X+nav.W > float32(width)-shelfPadding || nav.H > 40 {
 				t.Fatalf("%s: category selector %+v", material, nav)
@@ -400,7 +400,7 @@ func TestChooseAndRestoreInstalledFont(t *testing.T) {
 	a := testApp(t)
 	a.view = "settings"
 	a.settingsTab = "look"
-	v := ui.NewTester(a.draw, 396, 730)
+	v := newUITester(a.draw, 396, 730)
 	if err := v.Click("选择界面字体"); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestChooseAndRestoreInstalledFont(t *testing.T) {
 		t.Fatal("font not selected")
 	}
 	var family string
-	ui.NewTester(func(c *ui.Context) { a.appearance(c); family = c.Theme().Font }, 300, 200)
+	newUITester(func() { c := ui.Current(); a.appearance(); family = c.Theme().Font }, 300, 200)
 	if family != font {
 		t.Fatalf("selected %q, rendered with %q", font, family)
 	}

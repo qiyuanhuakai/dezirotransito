@@ -6,14 +6,14 @@ require (
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/bodgit/sevenzip v1.6.1
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v1.0.0-beta.6
 	github.com/klauspost/compress v1.18.6
 	github.com/klippa-app/go-pdfium v1.21.6
 	github.com/mholt/archives v0.1.5
 	github.com/mikelolasagasti/xz v1.0.1
 	github.com/nwaples/rardecode/v2 v2.2.0
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.5.0
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.5.0
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.1
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.1
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/ulikunitz/xz v0.5.15
 	golang.org/x/image v0.46.0

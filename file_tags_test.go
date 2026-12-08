@@ -97,7 +97,7 @@ func TestTagManagementThroughFileMenu(t *testing.T) {
 	dir := t.TempDir()
 	first, second := filepath.Join(dir, "first.txt"), filepath.Join(dir, "second.txt")
 	a.add([]string{first, second})
-	v := ui.NewTester(a.draw, 396, 480)
+	v := newUITester(a.draw, 396, 480)
 	click := func(label string) {
 		t.Helper()
 		if err := v.Click(label); err != nil {
@@ -118,6 +118,7 @@ func TestTagManagementThroughFileMenu(t *testing.T) {
 	}
 	click("返回文件架")
 	a.remove(nil)
+	v.Frame()
 	click("标签管理")
 	click("选择标签")
 	click("Deliver · 1 项")
@@ -132,13 +133,13 @@ func TestCompactListStillSelectsFiles(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "example.txt")
 	a.state.add([]string{file})
-	v := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+	v := newUITester(a.draw, shelfWidth, shelfHeight)
 	for _, label := range []string{"排列方式", "列表", "example.txt"} {
 		if err := v.Click(label); err != nil {
 			t.Fatal(err, v.Texts())
 		}
 	}
-	if a.state.Preferences.Layout != "compact-list" || !a.selected.Has(pathKey(file)) || v.HasText(dir) {
+	if a.state.Preferences.Layout != "compact-list" || !a.shelfSelection().Has(pathKey(file)) || v.HasText(dir) {
 		t.Fatal(a.state.Preferences.Layout, v.Texts())
 	}
 	if err := v.Click("排列方式"); err != nil {
@@ -152,7 +153,7 @@ func TestCompactListStillSelectsFiles(t *testing.T) {
 func TestTagManagerHeaderAtSmallSizes(t *testing.T) {
 	for _, size := range [][2]int{{205, shelfHeight}, {258, shelfHeight}, {shelfWidth, shelfHeight}} {
 		a := testApp(t)
-		v := ui.NewTester(a.draw, size[0], size[1])
+		v := newUITester(a.draw, size[0], size[1])
 		tag, ok := v.Find("标签管理")
 		settings, found := v.Find("设置")
 		if !ok || !found || tag.X+tag.W > settings.X || settings.X+settings.W > float32(size[0]) {
@@ -176,7 +177,7 @@ func TestTagListSelectionAndDragPaths(t *testing.T) {
 	if a.tagActive != "Release" {
 		t.Fatal("the first tag must be selected when the manager opens")
 	}
-	v := ui.NewTester(a.draw, 396, 480)
+	v := newUITester(a.draw, 396, 480)
 	for _, label := range []string{"添加文件夹…", "删除标签", "拖出整个标签"} {
 		if _, ok := v.Find(label); !ok {
 			t.Fatalf("action %q should be visible directly", label)
@@ -185,7 +186,7 @@ func TestTagListSelectionAndDragPaths(t *testing.T) {
 	if err := v.Click("first.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.ClickWith(ui.Cmd, "last.txt"); err != nil {
+	if err := clickWith(v, ui.Cmd, "last.txt"); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.tagDragPaths(paths, true); !slices.Equal(got, []string{first, last}) {
@@ -197,7 +198,7 @@ func TestTagListSelectionAndDragPaths(t *testing.T) {
 	if err := v.Click("first.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.ClickWith(ui.Shift, "last.txt"); err != nil {
+	if err := clickWith(v, ui.Shift, "last.txt"); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.tagDragPaths(paths, true); !slices.Equal(got, paths) {
@@ -223,11 +224,11 @@ func TestTagRowsAndGroupStartFileDrags(t *testing.T) {
 			}
 			a.openTagManager(nil)
 			a.selectTag("Release")
-			v := ui.NewTester(a.draw, 396, 480)
+			v := newUITester(a.draw, 396, 480)
 			if err := v.Click("first.txt"); err != nil {
 				t.Fatal(err)
 			}
-			if err := v.ClickWith(ui.Cmd, "second.txt"); err != nil {
+			if err := clickWith(v, ui.Cmd, "second.txt"); err != nil {
 				t.Fatal(err)
 			}
 			r, ok := v.Find(label)
@@ -235,12 +236,12 @@ func TestTagRowsAndGroupStartFileDrags(t *testing.T) {
 				t.Fatal(v.Texts())
 			}
 			x, y := r.X+r.W/2, r.Y+r.H/2
-			v.Press(x, y)
-			v.Move(x+24, y)
-			if !a.dragging || a.tagSelected.Len() != 2 {
+			v.Press(ui.Point{X: x, Y: y}, 0)
+			v.MoveTo(ui.Point{X: x + 24, Y: y})
+			if !a.dragging || a.tagSelection().Len() != 2 {
 				t.Fatalf("%q did not start a file drag with selection intact", label)
 			}
-			v.Release(x+24, y)
+			v.Release(ui.Point{X: x + 24, Y: y})
 		})
 	}
 }

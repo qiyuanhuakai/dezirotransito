@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 	presets "github.com/qiyuanhuakai/deziro-ui/packages/ui-presets"
@@ -16,21 +18,21 @@ func (a *application) appearanceMode() string {
 	mode := a.state.Preferences.Mode
 	if mode == "system" {
 		mode = "light"
-		if mygo.Theme.IsDark() {
+		if a.shutdown != nil && mygo.Theme.IsDark() {
 			mode = "dark"
 		}
 	}
 	return mode
 }
 
-func (a *application) appearance(c *ui.Context) (uikit.Kit, ui.Color) {
+func (a *application) appearance() (uikit.Kit, s.Color) {
 	p := a.state.Preferences
 	preset := presets.Select(p.Material, a.appearanceMode())
 	kit := preset.Kit().WithInterfaceFont(p.InterfaceFont)
 	if p.Material == "liquid-glass" {
 		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
 	}
-	kit.Apply(c)
+	kit.Apply(ui.Current())
 	if p.Material == "liquid-glass" {
 		return kit, preset.WindowBackground(int(p.SurfaceOpacity))
 	}
@@ -53,46 +55,65 @@ const (
 
 const minShelfListHeight = 148
 
-func (a *application) draw(c *ui.Context) {
+func (a *application) draw() {
+	if a.shelfRevision == nil {
+		a.shelfRevision = ui.NewSignal(uint64(0))
+	}
+	compact := ui.AnimateTo(func() float32 {
+		_ = a.shelfRevision.Get()
+		_, condensed, mini := a.responsiveShelf()
+		if condensed || mini {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: 160 * time.Millisecond})
+	miniContent := ui.AnimateTo(func() float32 {
+		_ = a.shelfRevision.Get()
+		_, _, mini := a.responsiveShelf()
+		if mini {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: 180 * time.Millisecond})
+	observeModel(&a.shelfRevision, func() { a.drawShelfWindow(compact.Get, miniContent.Get) })
+}
+
+func (a *application) responsiveShelf() (title string, condensed, mini bool) {
+	if a.view != "" {
+		return "", false, false
+	}
+	height := ui.Current().Size().Get().Height
+	title, fits := a.shelfHeaderTitle(false)
+	if !fits {
+		title, fits = a.shelfHeaderTitle(true)
+		condensed = true
+	}
+	return title, condensed, !fits || height < minShelfListHeight
+}
+
+func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
+	c := ui.Current()
+	a.windowShortcuts()
 	a.metadataFrame++
 	if len(a.state.Entries) == 0 {
 		a.forgetEntryCallbacks()
 	}
-	kit, background := a.appearance(c)
+	kit, background := a.appearance()
 	palette := *c.Theme()
 	if a.state.Preferences.Material == "liquid-glass" {
 		clear := palette
-		clear.Background = ui.Color{}
+		clear.Background = s.Color{}
 		c.SetTheme(&clear)
 	}
 	// Menus inherit the content palette, independently of the compositor clear.
-	surface := ui.Themed(c, &palette).Fill().Background(background)
+	surface := ui.Themed(ui.NewSignal(&palette)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background))
 	surface.Children(func() {
-		w, h := c.Size()
-		a.windowShortcuts(c)
-		var shelfTitle string
-		var condensed, mini bool
-		if a.view == "" {
-			title, fits := a.shelfHeaderTitle(c, false)
-			shelfTitle = title
-			if !fits {
-				shelfTitle, fits = a.shelfHeaderTitle(c, true)
-				condensed = true
-			}
-			mini = !fits || h < minShelfListHeight
-			if !mini {
-				a.expandedShelf = mygo.Rectangle{Width: int(w), Height: int(h)}
-			}
+		viewport := c.Size().Get()
+		w, h := viewport.Width, viewport.Height
+		shelfTitle, condensed, mini := a.responsiveShelf()
+		if a.view == "" && !mini {
+			a.expandedShelf = mygo.Rectangle{Width: int(w), Height: int(h)}
 		}
-		compactTarget, miniTarget := float32(0), float32(0)
-		if condensed || mini {
-			compactTarget = 1
-		}
-		if mini {
-			miniTarget = 1
-		}
-		compact := surface.Animate("header-compact", compactTarget, 160*time.Millisecond)
-		miniProgress := surface.Animate("mini-content", miniTarget, 180*time.Millisecond)
 		if a.miniMode && !mini && (a.miniMenuWindow != nil || a.miniHint.text != "") {
 			time.AfterFunc(0, func() {
 				mygo.RunOnMain(func() {
@@ -104,45 +125,46 @@ func (a *application) draw(c *ui.Context) {
 		}
 		a.miniMode = mini
 		if mini {
-			a.drawMini(c, kit, compact, miniProgress)
+			a.drawMini(kit, compact, miniProgress)
 			return
 		}
-		ui.Column(c).Fill().Padding(shelfPadding).Gap(6).Children(func() {
-			a.drawHeader(c, kit, shelfTitle, condensed, compact)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(shelfPadding), s.Gap(6)).Children(func() {
+			a.drawHeader(kit, shelfTitle, condensed, compact)
 			switch a.view {
 			case "settings":
-				a.drawSettings(c, kit)
+				a.drawSettings(kit)
 				if a.restoreSettingsOpen {
-					a.drawRestoreConfirmation(c, kit)
+					a.drawRestoreConfirmation(kit)
 				}
 			case "transfer":
-				a.drawTransfer(c, kit)
+				a.drawTransfer(kit)
 			case "preview":
-				a.drawPreview(c, kit)
+				a.drawPreview(kit)
 			case "tags":
-				a.drawTags(c, kit)
+				a.drawTags(kit)
 			default:
-				a.drawShelf(c, kit, condensed)
+				a.drawShelf(kit, condensed)
 			}
 			status := a.status
 			if a.saveIssue != "" {
 				status = a.saveIssue
 			}
 			if status != "" {
-				ui.Row(c).FillWidth().Height(20).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, status).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(status)
+				ui.Row().Style(s.Width(s.Fill), s.Height(20), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(status).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Tooltip(status)
 				})
 			}
 		})
 	})
 }
 
-func button(c *ui.Context, kit uikit.Kit, label string, fn func()) ui.Element {
-	return kit.Button(c, uikit.ButtonOptions{Label: label}).OnClick(fn)
+func button(kit uikit.Kit, label string, fn func()) ui.Element {
+	return kit.Button(ui.Current(), uikit.ButtonOptions{Label: label}).OnClick(fn)
 }
 
-func (a *application) shelfHeaderTitle(c *ui.Context, condensed bool) (title string, fits bool) {
-	width, _ := c.Size()
+func (a *application) shelfHeaderTitle(condensed bool) (title string, fits bool) {
+	c := ui.Current()
+	width := c.Size().Get().Width
 	buttonSize, iconSize := float32(headerButtonSize), float32(headerIconSize)
 	if condensed {
 		buttonSize, iconSize = compactButtonSize, 19
@@ -152,18 +174,18 @@ func (a *application) shelfHeaderTitle(c *ui.Context, condensed bool) (title str
 		available -= iconSize + headerBrandGap
 	}
 	count := fmt.Sprint(len(a.state.Entries))
-	badgeWidth, _ := c.MeasureText(0, ui.Span{Text: count, Size: headerCountSize, Weight: 600})
+	badgeWidth := measureLabel(c, count, headerCountSize, 600)
 	for _, candidate := range [...]string{"DeziroTransito", "DT"} {
-		titleWidth, _ := c.MeasureText(0, ui.Span{Text: candidate, Size: headerTitleSize, Weight: 650})
+		titleWidth := measureLabel(c, candidate, headerTitleSize, 650)
 		if titleWidth+badgeWidth+2*headerCountPad+headerBrandGap+2 <= available {
 			return candidate, true
 		}
 	}
-	countWidth, _ := c.MeasureText(0, ui.Span{Text: count, Size: compactCountSize, Weight: compactCountWeight})
+	countWidth := measureLabel(c, count, compactCountSize, compactCountWeight)
 	return "", countWidth+2 <= available
 }
 
-func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, condensed bool, compact float32) {
+func (a *application) drawHeader(kit uikit.Kit, title string, condensed bool, compact func() float32) {
 	switch a.view {
 	case "settings":
 		title = tr("设置")
@@ -174,86 +196,85 @@ func (a *application) drawHeader(c *ui.Context, kit uikit.Kit, title string, con
 	case "tags":
 		title = tr("标签管理")
 	}
-	ui.Row(c).FillWidth().Height(34).AlignItems(ui.Center).Gap(headerActionGap).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(34), s.Align(s.Center), s.Gap(headerActionGap)).Children(func() {
 		if a.view != "" {
-			headerButton(c, kit, "back", tr("返回文件架"), false, false, 0).OnClick(a.closeDetail)
+			headerButton(kit, "back", tr("返回文件架"), false, false, func() float32 { return 0 }).OnClick(a.closeDetail)
 		}
-		brand := ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(headerBrandGap).DragWindow()
-		brand.WindowDoubleClicked()
+		brand := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(headerBrandGap)).DragWindow()
+		brand.OnWindowDoubleClick(func() {})
 		brand.Children(func() {
 			if a.icon != nil {
 				if a.view == "" {
-					a.shelfModeIcon(c, compact, false)
+					a.shelfModeIcon(compact, false)
 				} else {
-					a.drawHeaderIcon(c, compact)
+					a.drawHeaderIcon(compact)
 				}
 			}
 			if title != "" {
-				ui.Text(c, title).MinWidth(0).SingleLine().Ellipsis("…").FontSize(headerTitleSize).FontWeight(650).PassThrough()
+				ui.Text(title).Style(s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(headerTitleSize), s.FontWeight(650)).PassThrough(true)
 			}
 			if a.view == "" {
-				count := ui.Text(c, fmt.Sprint(len(a.state.Entries))).Shrink(0).PassThrough()
+				count := ui.Text(fmt.Sprint(len(a.state.Entries))).Style(s.NoShrink(true)).PassThrough(true)
 				if title == "" {
-					count.FontSize(compactCountSize).FontWeight(compactCountWeight)
+					count.Style(s.FontSize(compactCountSize), s.FontWeight(compactCountWeight))
 				} else {
-					count.FontSize(headerCountSize).FontWeight(600).
-						Padding(2, headerCountPad).Radius(6).Background(c.Theme().Surface).TextColor(c.Theme().TextMuted)
+					count.Style(s.FontSize(headerCountSize), s.FontWeight(600), s.Padding(2, headerCountPad), s.Radius(6),
+						s.Background(s.Palette.Surface), s.TextColor(s.Palette.TextMuted))
 				}
 			}
 		})
 		if a.view == "" {
 			p := &a.state.Preferences
-			attachMenu(c, kit, headerButton(c, kit, "list", tr("排列方式"), false, condensed, compact), true, a.layoutMenu)
-			headerButton(c, kit, "pin", tr("保持展开"), p.Pinned, condensed, compact).OnClick(a.togglePin)
-			headerButton(c, kit, "tag", tr("标签管理"), false, condensed, compact).OnClick(func() { a.openTagManager(nil) })
-			headerButton(c, kit, "settings", tr("设置"), false, condensed, compact).OnClick(a.openSettings)
+			attachDropdown(headerButton(kit, "list", tr("排列方式"), false, condensed, compact), a.layoutMenu)
+			headerButton(kit, "pin", tr("保持展开"), p.Pinned, condensed, compact).OnClick(a.togglePin)
+			headerButton(kit, "tag", tr("标签管理"), false, condensed, compact).OnClick(func() { a.openTagManager(nil) })
+			headerButton(kit, "settings", tr("设置"), false, condensed, compact).OnClick(a.openSettings)
 		}
-		headerButton(c, kit, "hide", tr("收起文件架"), false, condensed, compact).OnClick(a.hide)
+		headerButton(kit, "hide", tr("收起文件架"), false, condensed, compact).OnClick(a.hide)
 	})
 }
 
-func (a *application) shelfModeIcon(c *ui.Context, compact float32, mini bool) ui.Element {
-	size := headerIconSize - 5*compact
-	if mini {
-		size = 21
+func (a *application) shelfModeIcon(compact func() float32, mini bool) ui.Element {
+	size := func() float32 {
+		if mini {
+			return 21
+		}
+		return headerIconSize - 5*compact()
 	}
-	logo := ui.Box(c.Key("shelf-mode-icon")).Size(size, 24).Shrink(0).Center().Radius(5).
+	logo := ui.Box().Key("shelf-mode-icon").Style(s.Width(size), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(5)).
 		Label(tr("应用图标")).DragWindow()
 	if !mini {
 		logo.Tooltip(tr("双击切换为迷你文件架"))
 	}
-	if logo.Hovered() {
-		logo.Background(c.Theme().SurfaceHover)
-	}
-	if logo.WindowDoubleClicked() {
+	logo.Style(s.Hover(s.Background(s.Palette.SurfaceHover))).OnWindowDoubleClick(func() {
 		if mini {
 			a.expandShelf()
 		} else {
 			a.shrinkShelf()
 		}
-	}
+	})
 	logo.Children(func() {
 		if a.icon != nil {
-			a.drawHeaderIcon(c, compact)
+			a.drawHeaderIcon(compact)
 		} else {
-			ui.Icon(c, shelfListIcon).Size(15, 15).PassThrough()
+			ui.Icon(shelfListIcon).Style(s.Width(15), s.Height(15)).PassThrough(true)
 		}
 	})
 	return logo
 }
 
-func (a *application) drawHeaderIcon(c *ui.Context, compact float32) {
-	size := headerIconSize - 5*compact
-	ui.Image(c, a.icon).Size(size, size).Shrink(0).PassThrough()
+func (a *application) drawHeaderIcon(compact func() float32) {
+	size := func() float32 { return headerIconSize - 5*compact() }
+	ui.Image(a.icon).Style(s.Width(size), s.Height(size), s.NoShrink(true)).PassThrough(true)
 }
 
-func headerButton(c *ui.Context, kit uikit.Kit, icon, label string, active, condensed bool, compact float32) ui.Element {
-	size, scale := float32(headerButtonSize), 1-compact/4
+func headerButton(kit uikit.Kit, icon, label string, active, condensed bool, compact func() float32) ui.Element {
+	size := float32(headerButtonSize)
 	if condensed {
 		size = compactButtonSize
-		scale *= float32(headerButtonSize) / compactButtonSize
 	}
-	return buttonIcon(c, kit, icon, label, active, false, size).Scale(scale, scale)
+	return buttonIcon(kit, icon, label, active, false, size).
+		Style(s.Scale(func() float32 { return (1 - compact()/4) * headerButtonSize / size }))
 }
 
 func (a *application) locateCurrentFile() {
@@ -265,61 +286,64 @@ func (a *application) locateCurrentFile() {
 	}
 }
 
-func (a *application) drawShelf(c *ui.Context, kit uikit.Kit, condensed bool) {
-	surface := ui.Column(c).Key("files").Grow(1).MinHeight(0).FillWidth().Radius(c.Theme().Radius).
-		Border(1, c.Theme().Border).Clip()
+func (a *application) drawShelf(kit uikit.Kit, condensed bool) {
+	c := ui.Current()
+	surface := ui.Column().Key("files").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Radius(c.Theme().Radius), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip))
 	over := a.receiveShelf(surface)
-	if over {
-		surface.Background(c.Theme().Selection).BorderColor(c.Theme().Accent)
-	} else {
-		fill := c.Theme().Surface
-		if a.state.Preferences.Material == "liquid-glass" {
-			fill = fill.Alpha(float32(a.state.Preferences.SurfaceOpacity) / 450)
-		}
-		surface.Background(fill)
+	fill := s.Palette.Surface
+	if a.state.Preferences.Material == "liquid-glass" {
+		fill = fill.Alpha(float32(a.state.Preferences.SurfaceOpacity) / 450)
 	}
+	surface.Style(s.Background(func() s.Color {
+		if over.Get() {
+			return s.Palette.Selection
+		}
+		return fill
+	}))
 	surface.Children(func() {
 		if len(a.state.Entries) == 0 {
-			a.drawEmpty(c, over)
+			ui.DynamicOn(over.Get, a.drawEmpty)
 			return
 		}
-		if over {
-			ui.Text(c, tr("松开以加入文件架")).FillWidth().Padding(8).TextAlign(ui.Center).
-				FontSize(12).FontWeight(650).TextColor(c.Theme().Accent)
-		}
-		a.drawEntries(c, kit)
+		ui.Show(over.Get, func() {
+			ui.Text(tr("松开以加入文件架")).Style(s.Width(s.Fill), s.Padding(8), s.TextAlign(s.Center), s.FontSize(12), s.FontWeight(650), s.TextColor(s.Palette.Accent))
+		})
+		a.drawEntries(kit)
 	})
 
-	a.drawActions(c, kit, condensed)
+	a.drawActions(kit, condensed)
 }
 
-func (a *application) drawActions(c *ui.Context, kit uikit.Kit, condensed bool) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-		add := kit.IconButton(c, "add", tr("添加文件"), false, false).OnClick(func() { a.addFromDialog(false) })
-		attachMenu(c, kit, add, false, func() []uikit.MenuAction {
+func (a *application) drawActions(kit uikit.Kit, condensed bool) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+		add := kit.IconButton(ui.Current(), "add", tr("添加文件"), false, false).OnClick(func() { a.addFromDialog(false) })
+		attachMenu(kit, add, func() []uikit.MenuAction {
 			return []uikit.MenuAction{
 				{Label: tr("添加文件夹"), Run: func() { a.addFromDialog(true) }},
 				{Label: tr("粘贴文件"), Run: a.clipboardPaste},
 			}
 		})
 		if runtime.GOOS == "windows" {
-			a.glyphButton(c, kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
+			a.glyphButton(kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
 		}
-		ui.Box(c).Grow(1).MinWidth(0).Height(30)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(30))
 		count := len(a.state.Entries)
 		if !condensed && len(a.undo) > 0 {
-			a.glyphButton(c, kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
+			a.glyphButton(kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
 		}
-		if !condensed && a.selected.Len() > 0 {
-			ui.Text(c, fmt.Sprintf(tr("已选 %d"), a.selected.Len())).FontSize(11).TextColor(c.Theme().TextMuted)
+		if !condensed {
+			selection := a.shelfSelection()
+			ui.Show(func() bool { return selection.Len() > 0 }, func() {
+				ui.Text(func() string { return fmt.Sprintf(tr("已选 %d"), selection.Len()) }).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			})
 		}
-		all := a.glyphButton(c, kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
+		all := a.glyphButton(kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
 		all.Tooltip(tr("按住并拖到另一应用"))
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
 		}
-		actions := kit.IconButton(c, "more", tr("文件架操作"), false, false)
-		attachMenu(c, kit, actions, true, func() []uikit.MenuAction {
+		attachDropdown(kit.IconButton(ui.Current(), "more", tr("文件架操作"), false, false), func() []uikit.MenuAction {
 			return append([]uikit.MenuAction{{Label: tr("迷你文件架"), Run: a.shrinkShelf}}, a.shelfActionsMenu()...)
 		})
 	})
@@ -333,39 +357,40 @@ func (a *application) openShelfTransfer() {
 	a.prepareTransfer(a.paths(keys, true))
 }
 
-func (a *application) drawEmpty(c *ui.Context, over bool) {
-	ui.Column(c).Fill().Center().Gap(7).PassThrough().Children(func() {
-		ui.Box(c).Size(44, 44).Radius(12).Center().Background(c.Theme().Accent.Alpha(.09)).PassThrough().Children(func() {
-			ui.Icon(c, inboxIcon).Size(28, 28).TextColor(c.Theme().Accent).PassThrough()
+func (a *application) drawEmpty(over bool) {
+	c := ui.Current()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(7)).PassThrough(true).Children(func() {
+		ui.Box().Style(s.Width(44), s.Height(44), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(.09))).PassThrough(true).Children(func() {
+			ui.Icon(inboxIcon).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent)).PassThrough(true)
 		})
 		title := tr("拖入文件或文件夹")
 		if over {
 			title = tr("松开以暂存")
 		}
-		ui.Text(c, title).FontSize(18).FontWeight(650).PassThrough()
+		ui.Text(title).Style(s.FontSize(18), s.FontWeight(650)).PassThrough(true)
 		shortcut := "Ctrl+V"
 		if runtime.GOOS == "darwin" {
 			shortcut = "⌘V"
 		}
 		hint := tr("切换窗口后再拖出 · ") + shortcut + tr(" 粘贴")
-		if w, _ := c.Size(); w < 290 {
+		if c.Size().Get().Width < 290 {
 			hint = shortcut + tr(" 粘贴文件")
 		}
-		ui.Text(c, hint).FontSize(12).TextColor(c.Theme().TextMuted).PassThrough()
+		ui.Text(hint).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 	})
 }
 
-func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntry, i int, size float32) {
+func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size float32) {
 	entry := entries[i]
 	key := pathKey(entry.Path)
 	metadata := a.metadataFor(entry.Path)
 	compact := size == 0 && a.state.Preferences.Layout == "compact-list"
 	if size == 0 && a.state.Preferences.Layout != "rack" && a.state.Preferences.Batches && (i == 0 || entries[i-1].Batch != entry.Batch) {
-		batch := ui.Row(c).Key("batch").Height(23).FillWidth().PaddingX(9).AlignItems(ui.Center)
+		batch := ui.Row().Key("batch").Style(s.Height(23), s.Width(s.Fill), s.Padding(0, 9, 0, 9), s.Align(s.Center))
 		batch.Tooltip(tr("拖动此行可拖出整批"))
-		attachMenu(c, kit, batch, false, func() []uikit.MenuAction { return []uikit.MenuAction{a.batchAction(entry.Batch)} })
+		attachMenu(kit, batch, func() []uikit.MenuAction { return []uikit.MenuAction{a.batchAction(entry.Batch)} })
 		batch.Children(func() {
-			ui.Text(c, fmt.Sprintf(tr("批次 %d"), entry.Batch)).FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
+			ui.Textf(tr("批次 %d"), entry.Batch).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 		})
 		a.dragSource(batch, func() []string {
 			var paths []string
@@ -377,30 +402,35 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 			return paths
 		})
 	}
-	row := ui.Row(c)
+	row := ui.Row()
 	if size > 0 {
-		row = ui.Column(c).Fill().Center().Padding(4).Gap(3)
+		row = ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(4), s.Gap(3))
 	} else {
 		height := float32(44)
 		if compact {
 			height = 30
 		}
-		row.FillWidth().Height(height).Padding(3, 6).Gap(7).AlignItems(ui.Center)
+		row.Style(s.Width(s.Fill), s.Height(height), s.Padding(3, 6), s.Gap(7), s.Align(s.Center))
 	}
-	row.Key(key).
-		Radius(8).Label(filepath.Base(entry.Path)).Tooltip(entry.Path).Cursor(ui.CursorPointer)
-	if a.selected.Has(key) {
-		row.Background(c.Theme().Selection)
-	} else if row.Hovered() {
-		row.Background(c.Theme().SurfaceHover)
-	}
-	if row.Clicked() {
-		a.selectRow(i, row.ClickModifiers())
-	}
-	if row.DoubleClicked() && !metadata.missing {
-		mygo.Shell.ShowItemInFolder(entry.Path)
-	}
-	attachMenu(c, kit, row, false, func() []uikit.MenuAction { return a.fileMenu(entry, metadata) })
+	selection := a.shelfSelection()
+	row.Key(key).Label(filepath.Base(entry.Path)).Tooltip(entry.Path).Style(s.Radius(8), s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Background(func() s.Color {
+			if selection.Has(key) {
+				return s.Palette.Selection
+			}
+			return s.Transparent
+		}))
+	var mods ui.Modifiers
+	row.OnPointer(func(ev ui.PointerEvent) {
+		mods = ev.Mods
+		if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 && !metadata.missing {
+			mygo.Shell.ShowItemInFolder(entry.Path)
+		}
+	})
+	row.OnClick(func() {
+		a.selectRow(i, mods)
+	})
+	attachMenu(kit, row, func() []uikit.MenuAction { return a.fileMenu(entry, metadata) })
 	if !metadata.missing {
 		a.dragSource(row, func() []string { return a.rowPaths(key) })
 	}
@@ -412,27 +442,27 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 		if compact {
 			iconSize = 22
 		}
-		fileIcon(c, entry, metadata, iconSize)
+		fileIcon(entry, metadata, iconSize)
 		name := filepath.Base(entry.Path)
 		if size > 0 {
-			ui.Text(c, name).FillWidth().TextAlign(ui.Center).MaxLines(1).Ellipsis("…").FontSize(11).PassThrough()
+			ui.Text(name).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.MaxLines(1), s.Ellipsis("…"), s.FontSize(11)).PassThrough(true)
 			if metadata.missing {
-				ui.Text(c, tr("位置失效")).FontSize(10).TextColor(c.Theme().Warning).PassThrough()
+				ui.Text(tr("位置失效")).Style(s.FontSize(10), s.TextColor(s.Palette.Warning)).PassThrough(true)
 			}
 			if a.state.Preferences.Batches {
-				ui.Text(c, fmt.Sprintf(tr("批次 %d"), entry.Batch)).FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
+				ui.Textf(tr("批次 %d"), entry.Batch).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 			}
 		} else {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).PassThrough().Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).PassThrough(true).Children(func() {
 				if compact {
-					color := c.Theme().Text
+					color := s.Palette.Text
 					if metadata.missing {
-						color = c.Theme().Warning
+						color = s.Palette.Warning
 					}
-					ui.Text(c, name).MaxLines(1).Ellipsis("…").FontSize(12).TextColor(color).PassThrough()
+					ui.Text(name).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(12), s.TextColor(color)).PassThrough(true)
 					return
 				}
-				ui.Text(c, name).MaxLines(1).Ellipsis("…").FontSize(13).FontWeight(600).PassThrough()
+				ui.Text(name).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600)).PassThrough(true)
 				location := filepath.Dir(entry.Path)
 				if tags := a.state.tagsForPath(key); tags != "" {
 					location = tags + " · " + location
@@ -440,37 +470,36 @@ func (a *application) drawFile(c *ui.Context, kit uikit.Kit, entries []shelfEntr
 				if metadata.missing {
 					location = tr("位置失效 · ") + location
 				}
-				ui.Text(c, location).MaxLines(1).Ellipsis("…").FontSize(10).TextColor(c.Theme().TextMuted).PassThrough()
+				ui.Text(location).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 			})
-			fileAction(c, kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { mygo.Shell.ShowItemInFolder(entry.Path) })
+			fileAction(kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { mygo.Shell.ShowItemInFolder(entry.Path) })
 		}
-		open := a.glyphButton(c, kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
+		open := a.glyphButton(kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
 		if size > 0 {
-			open.Absolute().Left(2).Top(2)
+			open.Style(s.Position(s.Absolute), s.Left(2), s.Top(2))
 		}
 		open.OnClick(func() { a.openFile(entry.Path) })
-		remove := fileAction(c, kit, "clear", tr("移出文件架 · ")+name, false)
+		remove := fileAction(kit, "clear", tr("移出文件架 · ")+name, false)
 		if size > 0 {
-			remove.Absolute().Right(2).Top(2)
+			remove.Style(s.Position(s.Absolute), s.Right(2), s.Top(2))
 		}
 		remove.OnClick(func() { a.remove(map[string]bool{key: true}) })
 	})
 }
 
 func (a *application) rowPaths(key string) []string {
-	if a.selected.Has(key) {
+	if a.shelfSelection().Has(key) {
 		return a.paths(a.selectedKeys(), true)
 	}
 	return a.paths(map[string]bool{key: true}, true)
 }
 
 func (a *application) selectAll() {
+	var keys []string
 	for _, entry := range a.state.Entries {
-		a.selected.Add(pathKey(entry.Path))
+		keys = append(keys, pathKey(entry.Path))
 	}
-	if a.window != nil {
-		a.invalidateShelf()
-	}
+	a.shelfSelection().Replace(keys...)
 }
 
 func (a *application) moveSelection(direction int, mods ui.Modifiers) {
@@ -479,13 +508,14 @@ func (a *application) moveSelection(direction int, mods ui.Modifiers) {
 	}
 	i := max(0, min(a.row+direction, len(a.state.Entries)-1))
 	a.selectRow(i, mods)
-	a.list.ScrollTo(i, ui.Center)
-	a.grid.ScrollTo(i, ui.Center)
+	a.scrollEntries(i)
 	if a.state.Preferences.Layout == "rack" {
 		if a.openBatches == nil {
 			a.openBatches = map[uint64]bool{}
 		}
-		a.openBatches[a.state.Entries[i].Batch] = true
+		batch := a.state.Entries[i].Batch
+		wasOpen := a.openBatches[batch]
+		a.openBatches[batch] = true
 		slot := 0
 		for j, e := range a.state.Entries[:i+1] {
 			if j == 0 || e.Batch != a.state.Entries[j-1].Batch {
@@ -495,7 +525,12 @@ func (a *application) moveSelection(direction int, mods ui.Modifiers) {
 				slot++
 			}
 		}
-		a.rack.ScrollTo(slot, ui.Center)
+		if !wasOpen {
+			a.pendingRackScroll = &slot
+			a.invalidateShelf()
+		} else if a.rackScroll != nil {
+			a.rackScroll.ScrollTo(slot, s.Center)
+		}
 	}
 }
 
@@ -503,14 +538,12 @@ func (a *application) selectRow(i int, mods ui.Modifiers) {
 	if i < 0 || i >= len(a.state.Entries) {
 		return
 	}
-	selectPathRow(&a.selected, &a.anchor, i, len(a.state.Entries), mods, func(i int) string {
+	selectPathRow(a.shelfSelection(), &a.anchor, i, len(a.state.Entries), mods, func(i int) string {
 		return pathKey(a.state.Entries[i].Path)
 	})
 	a.row = i
-	a.invalidateShelf()
 }
-
-func selectPathRow(selection *ui.Selection[string], anchor *int, index, count int, mods ui.Modifiers, keyAt func(int) string) {
+func selectPathRow(selection *ui.Set[string], anchor *int, index, count int, mods ui.Modifiers, keyAt func(int) string) {
 	if mods&ui.Shift != 0 && *anchor >= 0 && *anchor < count {
 		if mods&ui.Cmd == 0 {
 			selection.Clear()
@@ -526,7 +559,7 @@ func selectPathRow(selection *ui.Selection[string], anchor *int, index, count in
 		selection.Clear()
 	}
 	if selection.Has(key) {
-		selection.Remove(key)
+		selection.Delete(key)
 	} else {
 		selection.Add(key)
 	}
@@ -552,8 +585,8 @@ func (a *application) relocate(entry shelfEntry, directory bool) {
 			}
 			a.state.Entries[i].Path = paths[0]
 			a.state.relocateTaggedPath(oldKey, paths[0])
-			a.selected.Remove(oldKey)
-			a.selected.Add(newKey)
+			a.shelfSelection().Delete(oldKey)
+			a.shelfSelection().Add(newKey)
 			a.forgetMetadata(oldKey)
 			a.save()
 			a.note(tr("已更新文件位置"))
@@ -562,51 +595,61 @@ func (a *application) relocate(entry shelfEntry, directory bool) {
 	}
 }
 
-func (a *application) drawEdge(c *ui.Context, kind string) {
+func (a *application) drawEdge(kind string) {
+	observeModel(&a.edgeRevision, func() { a.drawEdgeContent(kind) })
+}
+
+func (a *application) drawEdgeContent(kind string) {
+	c := ui.Current()
 	if a.edgeKind != kind {
 		return
 	}
-	_, _ = a.appearance(c)
+	_, _ = a.appearance()
 	palette := *c.Theme()
-	palette.Background = ui.Color{}
+	palette.Background = s.Color{}
 	c.SetTheme(&palette)
 	if kind == "orb" {
-		a.drawOrb(c)
+		a.drawOrb()
 		return
 	}
-	box := ui.Column(c).Fill().Center().Radius(18).
-		Background(c.Theme().Accent.Alpha(.50)).Label(tr("打开 dezirotransito 文件架")).Cursor(ui.CursorPointer)
-	options := fileDrop
-	if a.dragging {
-		options.Formats = nil
-	}
-	_, over := ui.DataDragOver(box, options)
-	a.setEdgeHover(over)
-	if drop, ok := ui.DropData(box, options); ok && !a.dragging {
-		if paths, err := drop.Data.Files(); err == nil {
-			a.receiveEdgeFiles(paths)
+	box := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Radius(18), s.Background(s.Palette.Accent.Alpha(.50)), s.Cursor(s.CursorPointer)).Label(tr("打开 dezirotransito 文件架"))
+	over := ui.NewSignal(false)
+	box.OnDataDragOver(func(_ transfer.Offer, active bool) {
+		active = active && !a.dragging
+		over.Set(active)
+		a.setEdgeHover(active)
+	}).OnDataDrop(fileDrop, func(drop transfer.Drop) {
+		if !a.dragging {
+			if paths, err := drop.Data.Files(); err == nil {
+				a.receiveEdgeFiles(paths)
+			}
 		}
-	}
-	if over {
-		box.Background(c.Theme().Selection).BorderColor(c.Theme().Accent)
-	}
-	if !over {
-		a.trackOrb(box.Hovered())
-	}
-	box.ObserveInput(func(e ui.InputEvent) {
-		if e.Kind == ui.InputPointerMove && !a.orbExpanded && a.orbPointed {
+	}).OnHover(func(in bool) {
+		if !over.Peek() {
+			a.trackOrb(in)
+		}
+	}).OnPointerMove(func(_, _ float32) {
+		if !a.orbExpanded && a.orbPointed {
 			// Fresh motion after idle retraction.
 			a.orbPointed = false
 			a.trackOrb(true)
 		}
 	})
+	fill := s.Palette.Accent.Alpha(.50)
 	if a.orbExpanded {
-		box.Background(c.Theme().Surface).Border(1, c.Theme().Border)
+		fill = s.Palette.Surface
+		box.Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	}
+	box.Style(s.Background(func() s.Color {
+		if over.Get() {
+			return s.Palette.Selection
+		}
+		return fill
+	}))
 	box.OnClick(func() { a.closeDetail(); a.show("") })
 	box.Children(func() {
 		if a.icon != nil && a.orbExpanded {
-			ui.Image(c, a.icon).Size(25, 25).PassThrough()
+			ui.Image(a.icon).Style(s.Width(25), s.Height(25)).PassThrough(true)
 		}
 	})
 }
@@ -637,49 +680,51 @@ func (a *application) receiveEdgeFiles(paths []string) {
 	a.receiveFiles(paths)
 }
 
-func (a *application) receiveShelf(surface ui.Element) bool {
-	options := fileDrop
-	if a.dragging {
-		options.Formats = nil
-	}
-	_, over := ui.DataDragOver(surface, options)
-	if a.shelfHover != over {
-		a.shelfHover = over
-		if !over && a.passive != "" {
-			a.armPassive()
+func (a *application) receiveShelf(surface ui.Element) *ui.Signal[bool] {
+	over := ui.NewSignal(false)
+	surface.OnDataDragOver(func(_ transfer.Offer, active bool) {
+		active = active && !a.dragging
+		over.Set(active)
+		if a.shelfHover != active {
+			a.shelfHover = active
+			if !active && a.passive != "" {
+				a.armPassive()
+			}
 		}
-	}
-	if drop, ok := ui.DropData(surface, options); ok && !a.dragging {
-		if paths, err := drop.Data.Files(); err == nil {
-			a.receiveFiles(paths)
-		} else {
-			a.note(tr("拖入内容没有可暂存的本地文件"))
+	}).OnDataDrop(fileDrop, func(drop transfer.Drop) {
+		if !a.dragging {
+			if paths, err := drop.Data.Files(); err == nil {
+				a.receiveFiles(paths)
+			} else {
+				a.note(tr("拖入内容没有可暂存的本地文件"))
+			}
 		}
-	}
+	})
 	return over
 }
 
-func fileAction(c *ui.Context, kit uikit.Kit, icon, label string, disabled bool) ui.Element {
-	return buttonIcon(c, kit, icon, label, false, disabled, 26)
+func fileAction(kit uikit.Kit, icon, label string, disabled bool) ui.Element {
+	return buttonIcon(kit, icon, label, false, disabled, 26)
 }
 
-func buttonIcon(c *ui.Context, kit uikit.Kit, icon, label string, active, disabled bool, size float32) ui.Element {
-	return kit.IconButton(c, icon, label, active, disabled).Size(size, size).Padding(0).Center().Shrink(0)
+func buttonIcon(kit uikit.Kit, icon, label string, active, disabled bool, size float32) ui.Element {
+	return kit.IconButton(ui.Current(), icon, label, active, disabled).
+		Style(s.Width(size), s.Height(size), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
 }
 
 // Reserve the stock icon button's face for an app-specific symbol.
-func (a *application) glyphButton(c *ui.Context, kit uikit.Kit, icon *ui.SVG, label string, active, disabled bool, size float32) ui.Element {
-	b := buttonIcon(c, kit, "", "", active, disabled, size).Label(label).Tooltip(label)
-	ink := c.Theme().Text
+func (a *application) glyphButton(kit uikit.Kit, icon *ui.SVG, label string, active, disabled bool, size float32) ui.Element {
+	b := buttonIcon(kit, "", "", active, disabled, size).Label(label).Tooltip(label)
+	ink := s.Palette.Text
 	if active {
-		ink = c.Theme().AccentText
+		ink = s.Palette.AccentText
 		if kit.Mode == "dark" || a.state.Preferences.Material == "liquid-glass" {
-			ink = c.Theme().Accent
+			ink = s.Palette.Accent
 		}
 	}
 	return b.Children(func() {
-		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Center().PassThrough().Children(func() {
-			ui.Icon(c, icon).Size(16, 16).TextColor(ink).PassThrough()
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(ink)).PassThrough(true)
 		})
 	})
 }

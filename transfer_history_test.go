@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestTargetAvailabilityOrderAndPins(t *testing.T) {
@@ -118,7 +116,7 @@ func TestTransferShortcutsAndHistoryView(t *testing.T) {
 	a.state.recordTransfer(&j)
 	a.prepareTransfer([]string{src})
 	a.targetChecks[pathKey(dir)] = targetReady
-	v := ui.NewTester(a.draw, detailMinWidth, 650)
+	v := newUITester(a.draw, detailMinWidth, 650)
 	for _, label := range []string{"快捷目标", "最近使用", "可用", "复制", "移动", "固定", "任务历史"} {
 		r, ok := v.Find(label)
 		if !ok || r.X < 0 || r.X+r.W > detailMinWidth+1 {

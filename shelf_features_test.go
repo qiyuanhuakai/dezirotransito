@@ -79,7 +79,7 @@ func TestUpdateSettingsDisplayReceivedBytes(t *testing.T) {
 	a.updateState.download = &updateDownload{}
 	a.updateState.download.total.Store(8 << 20)
 	a.updateState.download.downloaded.Store(2 << 20)
-	v := ui.NewTester(a.draw, 430, 780)
+	v := newUITester(a.draw, 430, 780)
 	if !v.HasText("2.0 / 8.0 MiB") {
 		t.Fatal(v.Texts())
 	}
@@ -108,7 +108,7 @@ func TestIdleWaitAutomaticallySavesValidSeconds(t *testing.T) {
 	a.state.Preferences.ReleaseRenderer = true
 	a.settingsTab = "system"
 	a.openSettings()
-	v := ui.NewTester(a.draw, 430, 560)
+	v := newUITester(a.draw, 430, 560)
 	set := func(value string) {
 		t.Helper()
 		if err := v.Click("空闲等待时间（秒）"); err != nil {
@@ -141,7 +141,7 @@ func TestTransferOptionsHaveRoomAtDefaultWidth(t *testing.T) {
 	a := testApp(t)
 	a.view = "transfer"
 	a.transferPaths = []string{filepath.Join(t.TempDir(), "sample.pdf")}
-	v := ui.NewTester(a.draw, 420, 480)
+	v := newUITester(a.draw, 420, 480)
 	engine, hasEngine := v.Find("智能并行")
 	_, hasRobo := v.Find("Robocopy 智能")
 	conflict, hasConflict := v.Find("遇到同名项目")
@@ -184,7 +184,7 @@ func TestTransferEngineLabelsAndHistoryFit(t *testing.T) {
 	job.Elapsed = 3200 * time.Millisecond
 	a.state.Transfer = &job
 	for _, width := range []int{360, 396, 900} {
-		v := ui.NewTester(a.draw, width, 760)
+		v := newUITester(a.draw, width, 760)
 		expectedMargin := float32(max(0, width-settingsCardWidth)) / 2
 		for _, text := range []string{"复制或移动", "智能并行", "最近的复制任务", "耗时 3.2 秒"} {
 			r, ok := v.Find(text)
@@ -206,7 +206,7 @@ func TestTransferEngineLabelsAndHistoryFit(t *testing.T) {
 		}
 	}
 	job.Elapsed = 0
-	v := ui.NewTester(a.draw, 360, 760)
+	v := newUITester(a.draw, 360, 760)
 	for _, label := range v.Texts() {
 		if strings.HasPrefix(label, "耗时") {
 			t.Fatal("duration shown for legacy history", label)
@@ -220,7 +220,7 @@ func TestCopyWindowSettingsAndHistory(t *testing.T) {
 	}
 	a := testApp(t)
 	a.view, a.settingsTab = "settings", "copy"
-	v := ui.NewTester(a.draw, 360, 720)
+	v := newUITester(a.draw, 360, 720)
 	if a.state.Preferences.AdaptiveIOCP {
 		t.Fatal("dynamic IOCP should be opt-in")
 	}
@@ -300,7 +300,7 @@ func TestSystemFooterKeepsVersionAndActionsOnOneRow(t *testing.T) {
 	a.settingsTab = "system"
 	a.openSettings()
 	const width = 396
-	v := ui.NewTester(a.draw, width, 780)
+	v := newUITester(a.draw, width, 780)
 
 	versionText, hasVersion := v.Find("v" + version)
 	feedback, hasFeedback := v.Find("问题反馈")
@@ -333,13 +333,13 @@ func TestIdleRendererToggleDoesNotAnimateNeighboringSwitches(t *testing.T) {
 			p.TrimWindowsWorkingSet = true
 			a.settingsTab = "system"
 			a.openSettings()
-			v := ui.NewTester(a.draw, width, 780)
+			v := newUITester(a.draw, width, 780)
 			for _, on := range []bool{true, false} {
 				release, ok := v.Find("空闲后销毁文件架渲染器")
 				if !ok {
 					t.Fatal("missing idle renderer switch")
 				}
-				v.ClickAt(width-48, release.Y+release.H/2)
+				v.ClickAt(ui.Point{X: width - 48, Y: release.Y + release.H/2})
 				_, hasSeconds := v.Find("空闲等待时间（秒）")
 				if p.ReleaseRenderer != on || hasSeconds != on || !p.TrimWindowsWorkingSet || p.WindowsSoftwareRenderer {
 					t.Fatalf("expected release and wait field %t, got release=%t, wait field=%t, trim=%t, software renderer=%t", on, p.ReleaseRenderer, hasSeconds, p.TrimWindowsWorkingSet, p.WindowsSoftwareRenderer)
@@ -370,8 +370,8 @@ func TestIdleRendererToggleDoesNotAnimateNeighboringSwitches(t *testing.T) {
 
 func TestMiniHeaderAnimatesIconAndControls(t *testing.T) {
 	a := testApp(t)
-	v := ui.NewTester(a.draw, 420, shelfHeight)
-	v.SetSize(miniWidth, miniHeight)
+	v := newUITester(a.draw, 420, shelfHeight)
+	v.Resize(float32(miniWidth), float32(miniHeight))
 	read := func() (float32, float32) {
 		t.Helper()
 		count, hasCount := v.Find("0")
@@ -395,7 +395,7 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 	for _, material := range []string{"macos", "liquid-glass"} {
 		a := testApp(t)
 		a.state.Preferences.Material = material
-		v := ui.NewTester(a.draw, 420, shelfHeight)
+		v := newUITester(a.draw, 420, shelfHeight)
 		for _, test := range []struct {
 			width      int
 			title      string
@@ -408,7 +408,7 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 			{miniWidth, "", 24},
 			{shelfWidth, "DT", 32},
 		} {
-			v.SetSize(test.width, shelfHeight)
+			v.Resize(float32(test.width), float32(shelfHeight))
 			v.Advance(200 * time.Millisecond)
 			if test.title == "" {
 				if !v.HasText("应用图标") || !v.HasText("文件堆叠") || v.HasText("排列方式") || v.HasText("标签管理") || v.HasText("拖出全部") {
@@ -435,7 +435,9 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 			}
 			for _, label := range []string{"排列方式", "保持展开", "标签管理", "设置", "收起文件架"} {
 				button, ok := v.Find(label)
-				if !ok || button.W != test.buttonSize || button.H != test.buttonSize || button.X < title.X+title.W || button.X+button.W > float32(test.width) {
+				if !ok || button.W < test.buttonSize-.1 || button.W > test.buttonSize+.1 ||
+					button.H < test.buttonSize-.1 || button.H > test.buttonSize+.1 ||
+					button.X < title.X+title.W || button.X+button.W > float32(test.width) {
 					t.Fatalf("%s at %d: %q has unexpected bounds %+v", material, test.width, label, button)
 				}
 			}

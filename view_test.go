@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,8 +17,7 @@ func TestPopulatedShelfRendersWithBothPresets(t *testing.T) {
 				a.state.Preferences.Material = material
 				a.state.Preferences.Mode = mode
 				a.state.add([]string{filepath.Join(t.TempDir(), "notes.txt")})
-				a.list.Key = func(i int) any { return pathKey(a.state.Entries[i].Path) }
-				view := ui.NewTester(a.draw, shelfWidth, shelfHeight)
+				view := newUITester(a.draw, shelfWidth, shelfHeight)
 				if _, ok := view.Find("notes.txt"); !ok {
 					t.Fatal("file row is missing from the native shelf")
 				}
@@ -31,8 +31,8 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 		t.Run(material, func(t *testing.T) {
 			a := testApp(t)
 			a.state.Preferences.Material = material
-			open := true
-			view := ui.NewTester(func(c *ui.Context) { a.drawTrayMenu(c, &open, a.trayActions) }, trayMenuWidth, trayMenuHeight)
+			open := ui.NewSignal(true)
+			view := newUITester(func() { a.drawTrayMenu(open, a.trayActions) }, trayMenuWidth, trayMenuHeight)
 			if !view.HasText("打开文件架") || !view.HasText("退出") {
 				t.Fatal("tray menu items or their labels are missing", view.Texts())
 			}
@@ -51,7 +51,7 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 				t.Fatalf("menu leaves too much space between its visible edge and the tray: right %.1f, bottom %.1f", rightInset, bottomInset)
 			}
 			view.Key(0, ui.KeyEscape)
-			if open || view.HasText("打开文件架") {
+			if open.Peek() || view.HasText("打开文件架") {
 				t.Fatal("Escape did not dismiss the tray menu")
 			}
 		})
@@ -60,9 +60,9 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 
 func TestTrayMenuCanAlignToIconAboveFlyout(t *testing.T) {
 	a := testApp(t)
-	open := true
-	view := ui.NewTester(func(c *ui.Context) {
-		a.drawFloatingMenu(c, &open, a.trayActions, ui.Point{X: trayMenuWidth, Y: -16})
+	open := ui.NewSignal(true)
+	view := newUITester(func() {
+		a.drawFloatingMenu(open, a.trayActions, ui.Point{X: trayMenuWidth, Y: -16})
 	}, trayMenuWidth, trayMenuHeight)
 	item, ok := view.Find("打开文件架")
 	if !ok || item.Y > 12 || trayMenuWidth-item.X-item.W > 12 {
@@ -78,13 +78,13 @@ func TestCustomGlyphButtonKeepsStockBorderAndHighlight(t *testing.T) {
 				a.state.Preferences.Material, a.state.Preferences.Mode = material, mode
 				for _, active := range []bool{false, true} {
 					draw := func(custom bool) *ui.Tester {
-						return ui.NewTester(func(c *ui.Context) {
-							kit, background := a.appearance(c)
-							ui.Box(c).Fill().Background(background).Center().Children(func() {
+						return newUITester(func() {
+							kit, background := a.appearance()
+							ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 								if custom {
-									a.glyphButton(c, kit, inboxIcon, "Action", active, false, 32)
+									a.glyphButton(kit, inboxIcon, "Action", active, false, 32)
 								} else {
-									buttonIcon(c, kit, "add", "Action", active, false, 32)
+									buttonIcon(kit, "add", "Action", active, false, 32)
 								}
 							})
 						}, 72, 72)
@@ -93,7 +93,7 @@ func TestCustomGlyphButtonKeepsStockBorderAndHighlight(t *testing.T) {
 					for _, hovered := range []bool{false, true} {
 						if hovered {
 							for _, v := range []*ui.Tester{custom, stock} {
-								v.Move(36, 36)
+								v.MoveTo(ui.Point{X: 36, Y: 36})
 								v.Advance(250 * time.Millisecond)
 							}
 						}
@@ -123,7 +123,7 @@ func TestTagAddAndSaveShareTrailingColumn(t *testing.T) {
 			}
 			a.openTagManager([]string{file})
 			for _, width := range []int{detailMinWidth, 520} {
-				view := ui.NewTester(a.draw, width, 480)
+				view := newUITester(a.draw, width, 480)
 				add, hasAdd := view.Find("新建标签")
 				save, hasSave := view.Find(label)
 				if !hasAdd || !hasSave || add.X != save.X || add.W != save.W || add.H != save.H {
@@ -141,10 +141,10 @@ func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 			a.state.Preferences.Material = preset
 			a.state.Preferences.Pinned = true
 			const width, height = 420, 58
-			actual := ui.NewTester(func(c *ui.Context) {
-				kit, background := a.appearance(c)
-				ui.Column(c).Fill().Background(background).Padding(shelfPadding).Children(func() {
-					a.drawHeader(c, kit, "DeziroTransito", false, 0)
+			actual := newUITester(func() {
+				kit, background := a.appearance()
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background), s.Padding(shelfPadding)).Children(func() {
+					a.drawHeader(kit, "DeziroTransito", false, func() float32 { return 0 })
 				})
 			}, width, height)
 			image := actual.Image()
@@ -159,11 +159,12 @@ func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 				if !ok {
 					t.Fatal("missing header action", action.label)
 				}
-				reference := ui.NewTester(func(c *ui.Context) {
-					kit, background := a.appearance(c)
-					ui.Box(c).Fill().Background(background).Children(func() {
-						kit.IconButton(c, action.icon, action.label, action.active, false).
-							Absolute().Left(bounds.X).Top(bounds.Y).Size(bounds.W, bounds.H).Padding(0).Center()
+				reference := newUITester(func() {
+					kit, background := a.appearance()
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background)).Children(func() {
+						kit.IconButton(ui.Current(), action.icon, action.label, action.active, false).
+							Style(s.Position(s.Absolute), s.Left(bounds.X), s.Top(bounds.Y), s.Width(bounds.W), s.Height(bounds.H),
+								s.Padding(0), s.Align(s.Center), s.Justify(s.Center))
 					})
 				}, width, height)
 				expected, ok := reference.Find(action.label)

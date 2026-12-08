@@ -9,9 +9,7 @@ import (
 )
 
 func (a *application) invalidateShelf() {
-	if a.window != nil {
-		a.window.Invalidate()
-	}
+	notifyModel(a.shelfRevision)
 }
 
 func (a *application) shelfVisible() bool {

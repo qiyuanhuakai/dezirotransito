@@ -6,7 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	presets "github.com/qiyuanhuakai/deziro-ui/packages/ui-presets"
 	"golang.org/x/sys/windows"
 )
@@ -46,7 +46,7 @@ type windowsEdge struct {
 	drop              *edgeDropTarget
 	app               *application
 	bounds            mygo.Rectangle
-	fill, border      ui.Color
+	fill, border      s.Color
 	pressed, tracking bool
 }
 
@@ -116,12 +116,12 @@ func (e *windowsEdge) IsVisible() bool {
 }
 func (e *windowsEdge) Invalidate() {
 	tokens := presets.Select(e.app.state.Preferences.Material, e.app.appearanceMode()).Tokens()
-	e.fill, e.border = ui.Hex(tokens.Accent).Alpha(.5), ui.Transparent
+	e.fill, e.border = s.Hex(tokens.Accent).Alpha(.5), s.Transparent
 	switch {
 	case e.app.orbExpanded:
-		e.fill, e.border = ui.Hex(tokens.Panel), ui.Hex(tokens.Border)
+		e.fill, e.border = s.Hex(tokens.Panel), s.Hex(tokens.Border)
 	case e.app.edgeHover:
-		e.fill, e.border = ui.Hex(tokens.Selected), ui.Hex(tokens.Accent)
+		e.fill, e.border = s.Hex(tokens.Selected), s.Hex(tokens.Accent)
 	}
 	edgeSetOpacity.Call(e.hwnd, 0, uintptr(e.fill.A), 2) // LWA_ALPHA
 	edgeInvalidateRect.Call(e.hwnd, 0, 0)
@@ -232,7 +232,7 @@ func (e *windowsEdge) paint() {
 	}
 }
 
-func edgeBrush(c ui.Color) uintptr {
+func edgeBrush(c s.Color) uintptr {
 	brush, _, _ := edgeCreateBrush.Call(uintptr(c.R) | uintptr(c.G)<<8 | uintptr(c.B)<<16)
 	return brush
 }

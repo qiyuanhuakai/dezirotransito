@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -48,7 +49,7 @@ func (p preferences) shelfBinding(action shortcutAction) shelfChord {
 }
 
 func (ch shelfChord) label() string {
-	return shortcutChord(ui.InputEvent{Key: ch.Key, Mods: ch.Mods})
+	return shortcutChord(ui.KeyEvent{Key: ch.Key, Mods: ch.Mods})
 }
 
 func (a *application) setShelfBinding(action shortcutAction, chord shelfChord) {
@@ -73,14 +74,15 @@ func (a *application) setShelfBinding(action shortcutAction, chord shelfChord) {
 	a.save()
 }
 
-func (a *application) drawShelfBindings(c *ui.Context, kit uikit.Kit) {
-	settingsCard(c, kit, tr("文件架快捷键"), &a.shelfBindingsOpen, func() {
-		ui.Text(c, tr("点击键帽并按下新的快捷键，Esc 取消。")).Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+func (a *application) drawShelfBindings(kit uikit.Kit) {
+	settingsCard(kit, tr("文件架快捷键"), &a.shelfBindingsOpen, func() {
+		ui.Text(tr("点击键帽并按下新的快捷键，Esc 取消。")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		for _, action := range shelfShortcuts {
-			kit.HotkeyRow(c.Key(action.id), tr(action.label), func() {
+			kit.HotkeyRow(ui.Current(), tr(action.label), func() {
 				recording := a.recordingShelf == action.id
-				key := kit.HotkeyBinding(c, tr("录入：")+tr(action.label), a.state.Preferences.shelfBinding(action).label(), tr("按下组合键"), recording, false).
+				key := kit.HotkeyBinding(ui.Current(), tr("录入：")+tr(action.label), a.state.Preferences.shelfBinding(action).label(), tr("按下组合键"), recording, false).
 					OnClick(func() {
+						defer a.invalidateShelf()
 						a.recording = false
 						if recording {
 							a.recordingShelf = ""
@@ -91,17 +93,18 @@ func (a *application) drawShelfBindings(c *ui.Context, kit uikit.Kit) {
 				if !recording {
 					return
 				}
-				key.Focus().HandleInput(func(event ui.InputEvent) bool {
-					if event.Kind != ui.InputKeyDown || event.Repeat {
+				key.AutoFocus().OnKey(func(event ui.KeyEvent) bool {
+					if event.Repeat {
 						return false
 					}
 					if event.Key == ui.KeyEscape && event.Mods == 0 {
 						a.recordingShelf = ""
+						a.invalidateShelf()
 						return true
 					}
 					chord := shelfChord{event.Mods & (ui.Ctrl | ui.Alt | ui.Shift | ui.Super), event.Key}
 					if chord.Key == ui.KeyUnknown {
-						chord.Key = event.PhysicalKey
+						chord.Key = event.Physical
 					}
 					if chord.label() != "" {
 						if chord.Mods == 0 && chord.Key == ui.KeyTab {
@@ -115,21 +118,22 @@ func (a *application) drawShelfBindings(c *ui.Context, kit uikit.Kit) {
 			})
 		}
 		if len(a.state.Preferences.ShelfBindings) != 0 {
-			button(c, kit, tr("恢复默认文件架快捷键"), func() {
+			button(kit, tr("恢复默认文件架快捷键"), func() {
 				a.state.Preferences.ShelfBindings = nil
 				a.recordingShelf = ""
 				a.save()
-			}).FillWidth()
+			}).Style(s.Width(s.Fill))
 		}
 	})
 }
 
-func (a *application) windowShortcuts(c *ui.Context) {
+func (a *application) windowShortcuts() {
+	c := ui.Current()
 	if a.recording || a.recordingShelf != "" {
 		return
 	}
 	stride := 1
-	width, _ := c.Size()
+	width := c.Size().Get().Width
 	for _, layout := range layouts {
 		if layout.id == a.state.Preferences.Layout && layout.cell > 0 {
 			gap := c.Theme().Space(2)
@@ -159,7 +163,7 @@ func (a *application) windowShortcuts(c *ui.Context) {
 		}
 		if run != nil {
 			chord := a.state.Preferences.shelfBinding(action)
-			c.OnWindowShortcut(chord.Mods, chord.Key, run)
+			ui.Shortcut(chord.Mods, chord.Key, run)
 		}
 	}
 }

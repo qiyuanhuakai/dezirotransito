@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
@@ -46,14 +46,15 @@ func (p *preferences) allowsShakeApp(id string) bool {
 	return !found
 }
 
-func (a *application) drawShakeAppFilter(c *ui.Context, kit uikit.Kit) {
+func (a *application) drawShakeAppFilter(kit uikit.Kit) {
+	c := ui.Current()
 	p := &a.state.Preferences
-	settingsCard(c, kit, tr("摇晃唤出的应用名单"), &a.shakeAppsExpanded, func() {
+	settingsCard(kit, tr("摇晃唤出的应用名单"), &a.shakeAppsExpanded, func() {
 		mode := p.ShakeAppMode
 		if mode == "" {
 			mode = "off"
 		}
-		kit.SettingsChoices(c, tr("应用名单模式"), mode, []uikit.SelectOption{
+		settingsChoices(kit, tr("应用名单模式"), mode, []uikit.SelectOption{
 			{Value: "off", Label: tr("不限应用")}, {Value: "allow", Label: tr("白名单")}, {Value: "block", Label: tr("黑名单")},
 		}, true, false, func(s string) { p.ShakeAppMode = s; a.save() })
 		if mode == "off" {
@@ -61,38 +62,39 @@ func (a *application) drawShakeAppFilter(c *ui.Context, kit uikit.Kit) {
 		}
 		rules := p.shakeAppList()
 		for _, app := range *rules {
-			ui.Row(c.Key(app.ID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, app.Name).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(app.ID)
-				kit.IconButton(c, "clear", tr("移除规则 · ")+app.Name, false, false).OnClick(func() {
+			ui.Row().Key(app.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Text(app.Name).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).Tooltip(app.ID)
+				kit.IconButton(ui.Current(), "clear", tr("移除规则 · ")+app.Name, false, false).OnClick(func() {
 					*rules = slices.DeleteFunc(*rules, func(r shakeApp) bool { return r.ID == app.ID })
 					a.save()
 				})
 			})
 		}
-		width, _ := c.Size()
+		width := c.Size().Get().Width
 		narrow := width < 412
 		action := func(label string, run func()) {
-			b := button(c, kit, label, run).MinWidth(0).Tooltip(label)
+			b := button(kit, label, run).Style(style.MinWidth(0)).Tooltip(label)
 			if narrow {
-				b.FillWidth()
+				b.Style(style.Width(style.Fill))
 			} else {
-				b.Grow(1)
+				b.Style(style.Grow(1))
 			}
 		}
-		settingsActionLine(c, narrow).Children(func() {
-			action(tr("刷新已打开的窗口"), func() { a.shakeAvailableApps = visibleShakeApps() })
+		settingsActionLine(narrow).Children(func() {
+			action(tr("刷新已打开的窗口"), func() { a.shakeAvailableApps = visibleShakeApps(); a.invalidateShelf() })
 			action(tr("选择应用文件…"), a.chooseShakeApp)
 		})
-		settingsActionLine(c, narrow).Children(func() {
+		settingsActionLine(narrow).Children(func() {
 			label := tr("可执行文件路径或命令")
 			if runtime.GOOS == "darwin" {
 				label = tr("应用路径或 Bundle ID")
 			}
-			field := kit.TextField(c, &a.shakeAppInput, label).Placeholder(label).MinWidth(0)
+			field := kit.TextField(ui.Current(), boundField(&a.shakeAppInput), label).Placeholder(label)
+			field.Style(style.MinWidth(0))
 			if narrow {
-				field.FillWidth()
+				field.Style(style.Width(style.Fill))
 			} else {
-				field.Grow(1)
+				field.Style(style.Grow(1))
 			}
 			submit := func() {
 				if a.addShakeAppInput(a.shakeAppInput) {
@@ -100,9 +102,7 @@ func (a *application) drawShakeAppFilter(c *ui.Context, kit uikit.Kit) {
 				}
 			}
 			action(tr("添加"), submit)
-			if field.Submitted() {
-				submit()
-			}
+			field.OnSubmit(submit)
 		})
 		if a.shakeAvailableApps == nil {
 			return
@@ -113,26 +113,26 @@ func (a *application) drawShakeAppFilter(c *ui.Context, kit uikit.Kit) {
 				options = append(options, uikit.SelectOption{Value: item.ID, Label: item.Name})
 			}
 		}
-		if _, changed := kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
+		kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
 			Label: tr("从系统窗口添加应用"), Placeholder: tr("从已打开的窗口添加"), NoMatches: tr("没有可添加的窗口"),
-			Value: &a.shakeAppChoice, Choices: options,
-		}); changed {
-			for _, app := range a.shakeAvailableApps {
-				if a.shakeAppChoice == app.ID {
-					a.addShakeApp(app)
-					break
+			Value: ui.NewSignal(""), Choices: options,
+			OnChange: func(value string) {
+				for _, app := range a.shakeAvailableApps {
+					if value == app.ID {
+						a.addShakeApp(app)
+						break
+					}
 				}
-			}
-			a.shakeAppChoice = ""
-		}
+			},
+		})
 	})
 }
 
-func settingsActionLine(c *ui.Context, narrow bool) ui.Element {
+func settingsActionLine(narrow bool) ui.Element {
 	if narrow {
-		return ui.Column(c).FillWidth().Gap(6)
+		return ui.Column().Style(style.Width(style.Fill), style.Gap(6))
 	}
-	return ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center)
+	return ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center))
 }
 
 func (a *application) chooseShakeApp() {
