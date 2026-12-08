@@ -14,7 +14,16 @@ var (
 	user32         = syscall.NewLazyDLL("user32.dll")
 	cursorPosition = user32.NewProc("GetCursorPos")
 	asyncKeyState  = user32.NewProc("GetAsyncKeyState")
+	lastInputInfo  = user32.NewProc("GetLastInputInfo")
 )
+
+// Read only the session's last input timestamp, on the pointer worker. Going
+// through Power.IdleTime would dispatch to the UI thread on every query.
+func sessionInputStamp() (uint32, bool) {
+	info := struct{ size, tick uint32 }{size: 8}
+	ok, _, _ := lastInputInfo.Call(uintptr(unsafe.Pointer(&info)))
+	return info.tick, ok != 0
+}
 
 func openPointer() (func() (image.Point, bool), func(), string) {
 	return func() (image.Point, bool) {

@@ -28,10 +28,27 @@ func directoryStatus(path string) targetStatus {
 	return targetMissing
 }
 
+func (a *application) stopTargetTimeout() {
+	a.targetEpoch++
+	if a.targetTimer != nil {
+		a.targetTimer.Stop()
+		a.targetTimer = nil
+	}
+}
+
+func (a *application) checkingTargets() bool {
+	for _, status := range a.targetChecks {
+		if status == targetChecking {
+			return true
+		}
+	}
+	return false
+}
+
 // A stat on a disconnected share cannot always be canceled. Share outstanding
 // requests across refreshes and bound the number of blocked filesystem calls.
 func (a *application) checkTargets() {
-	a.targetEpoch++
+	a.stopTargetTimeout()
 	epoch := a.targetEpoch
 	a.targetChecks = make(map[string]targetStatus)
 	if a.cancel != nil || a.shutdown == nil || a.transferTab == "history" {
@@ -65,24 +82,28 @@ func (a *application) checkTargets() {
 					delete(a.targetBusy, key)
 					if _, ok := a.targetChecks[key]; ok && a.view == "transfer" {
 						a.targetChecks[key] = result
+						if !a.checkingTargets() {
+							a.stopTargetTimeout()
+						}
 						a.invalidateShelf()
 					}
 				})
 			}()
 		}
 	}
-	if len(a.targetChecks) > 0 {
-		time.AfterFunc(4*time.Second, func() {
+	if a.checkingTargets() {
+		a.targetTimer = time.AfterFunc(4*time.Second, func() {
 			mygo.RunOnMain(func() {
 				if a.targetEpoch != epoch {
 					return
 				}
+				a.targetTimer = nil
 				for key, state := range a.targetChecks {
 					if state == targetChecking {
 						a.targetChecks[key] = targetTimeout
-						a.invalidateShelf()
 					}
 				}
+				a.invalidateShelf()
 			})
 		})
 	}

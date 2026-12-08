@@ -13,3 +13,5 @@ func fitNativeEdge(_ edgeWindow, _ mygo.Rectangle, _ string, _ float64) {}
 func setBackdropDark(_ *mygo.Window, _ bool) {}
 
 func trimIdleWorkingSet() bool { return false }
+
+func sessionInputStamp() (uint32, bool) { return 0, false }

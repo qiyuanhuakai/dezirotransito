@@ -16,6 +16,37 @@ type shakeGesture struct {
 }
 
 func defaultShakeGesture() shakeGesture { return shakeGesture{30, 3, 640, 1150} }
+
+// Back off only after sustained inactivity. A button press always switches
+// directly to full-rate gesture sampling, even if the input clock is stale.
+type shakePoll struct {
+	stamp                 uint32
+	quietSince, nextCheck time.Time
+}
+
+func (p *shakePoll) delay(now time.Time, held bool, windowMS int, stamp func() (uint32, bool)) time.Duration {
+	const normal = 100 * time.Millisecond
+	if held {
+		*p = shakePoll{}
+		return 14 * time.Millisecond
+	}
+	if windowMS < 500 {
+		return normal
+	}
+	if !now.Before(p.nextCheck) {
+		p.nextCheck = now.Add(time.Second)
+		tick, ok := stamp()
+		if !ok {
+			p.quietSince = time.Time{}
+		} else if p.quietSince.IsZero() || tick != p.stamp {
+			p.stamp, p.quietSince = tick, now
+		}
+	}
+	if !p.quietSince.IsZero() && now.Sub(p.quietSince) >= 5*time.Second {
+		return 200 * time.Millisecond
+	}
+	return normal
+}
 func (p shakeGesture) normalized() shakeGesture {
 	p.Leg = max(12, min(100, p.Leg))
 	p.Turns = max(2, min(6, p.Turns))

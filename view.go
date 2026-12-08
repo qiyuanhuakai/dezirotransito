@@ -138,6 +138,8 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 				a.drawSettings(kit)
 				if a.restoreSettingsOpen {
 					a.drawRestoreConfirmation(kit)
+				} else if a.updateState.prompt {
+					a.drawUpdatePrompt(kit)
 				}
 			case "transfer":
 				a.drawTransfer(kit)

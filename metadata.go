@@ -225,7 +225,7 @@ func (a *application) applyFileMetadata(key string, m fileMetadata) {
 }
 
 func (a *application) scheduleProbeRefresh(deadline time.Time) {
-	if a.window == nil || a.probeTimer != nil && !deadline.Before(a.probeDeadline) {
+	if a.window == nil || !a.hiddenSince.IsZero() || a.probeTimer != nil && !deadline.Before(a.probeDeadline) {
 		return
 	}
 	if a.probeTimer != nil {
@@ -278,6 +278,9 @@ func (a *application) metadataFor(path string) fileMetadata {
 }
 
 func (a *application) probeMetadata(path, key string, m fileMetadata, reloadThumbnail bool) {
+	if !a.hiddenSince.IsZero() && a.edgeKind != "orb" {
+		return
+	}
 	if m.request != nil {
 		if m.request.ctx.Err() == nil {
 			return

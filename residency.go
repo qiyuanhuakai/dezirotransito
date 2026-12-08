@@ -9,6 +9,11 @@ import (
 )
 
 func (a *application) invalidateShelf() {
+	// show always refreshes the model. Rebuilding a hidden tree can restart
+	// file probes, layout and animations long after the working set was trimmed.
+	if !a.hiddenSince.IsZero() {
+		return
+	}
 	notifyModel(a.shelfRevision)
 }
 
@@ -40,7 +45,9 @@ func (a *application) collectCopied(paths []string) {
 	defer a.finishBackgroundWork()
 	if n, _ := a.state.add(paths); n > 0 {
 		a.save()
-		a.invalidateShelf()
+		if a.edgeKind == "orb" {
+			notifyModel(a.edgeRevision)
+		}
 	}
 }
 
@@ -103,13 +110,38 @@ func (a *application) finishBackgroundWork() {
 	}
 }
 
+func (a *application) ringClosed() {
+	a.orbDrag = orbGesture{}
+	a.orbSawPointer = false
+	a.orbGeneration++
+	if a.orbTimer != nil {
+		a.orbTimer.Stop()
+		a.orbTimer = nil
+	}
+	if !a.shelfVisible() && !a.closingApp {
+		a.stopFileProbes()
+		a.scheduleCleanup(true)
+	}
+}
+
 func (a *application) scheduleIdle() {
+	a.scheduleCleanup(false)
+}
+
+func (a *application) scheduleCleanup(afterRing bool) {
 	a.stopIdle()
+	if a.hiddenSince.IsZero() {
+		a.hiddenSince = time.Now()
+		a.syncShelfExpiry(a.hiddenSince)
+	}
+	if a.edgeKind == "orb" {
+		return // ringClosed will resume cleanup, preserving the shelf deadline.
+	}
 	epoch := a.idleEpoch
 	whileHidden := func(run func()) func() {
 		return func() {
 			mygo.RunOnMain(func() {
-				if epoch == a.idleEpoch && !a.shelfVisible() {
+				if epoch == a.idleEpoch && !a.closingApp && !a.shelfVisible() && a.edgeKind != "orb" {
 					run()
 				}
 			})
@@ -118,8 +150,8 @@ func (a *application) scheduleIdle() {
 	schedule := func(after time.Duration, run func()) {
 		a.idleTimer = time.AfterFunc(after, whileHidden(run))
 	}
-	// Destroying the renderer and walking the heap touch many cold pages.
-	// Finish both before the one optional trim, never on a periodic timer.
+	// Finish each renderer teardown and heap walk before trimming. A ring
+	// may close minutes before the hidden shelf is due for destruction.
 	finish := func(released bool) {
 		if a.busyInBackground() || a.dragging {
 			a.idleDeferred = true
@@ -151,18 +183,22 @@ func (a *application) scheduleIdle() {
 	}
 	release := a.state.Preferences.ReleaseRenderer && a.window != nil
 	delay := time.Duration(a.state.Preferences.idleSeconds()) * time.Second
-	deadline := time.Now().Add(delay)
+	deadline := a.hiddenSince.Add(delay)
 	first := 15 * time.Second
+	if afterRing {
+		// Coalesce rapid re-entry, even if the shelf was already destroyed.
+		first = 2 * time.Second
+	}
 	if release {
-		first = min(first, delay)
+		first = min(first, max(time.Until(deadline), time.Second))
 	}
 	var released bool
-	var destroyShelf func()
-	destroyShelf = func() {
+	destroyShelf := func() {
 		if a.dragging {
-			schedule(delay, destroyShelf)
+			a.idleDeferred = true
 			return
 		}
+		a.resumeGC()
 		if w := a.window; w != nil {
 			width, height := w.Size()
 			a.lastShelfSize = mygo.Rectangle{Width: width, Height: height}
@@ -174,8 +210,9 @@ func (a *application) scheduleIdle() {
 		finish(released)
 	}
 	schedule(first, func() {
+		a.syncShelfExpiry(time.Now())
 		a.stopFileProbes()
-		released = len(a.metadata) > 0 || len(a.state.tagLabels) > 0
+		released = afterRing || len(a.metadata) > 0 || len(a.state.tagLabels) > 0
 		a.forgetEntryCallbacks()
 		a.metadata = nil
 		a.thumbnails = thumbnailCache{}
@@ -190,11 +227,14 @@ func (a *application) scheduleIdle() {
 				released = true
 			}
 		}
-		if release && first == delay {
+		if release && time.Until(deadline) <= time.Millisecond {
 			destroyShelf()
 			return
 		}
 		if release {
+			if afterRing && time.Until(deadline) > 4*time.Second {
+				finish(released)
+			}
 			schedule(time.Until(deadline), destroyShelf)
 		} else {
 			finish(released)

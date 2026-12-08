@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc9"
+var version = "0.4.0-rc10"
 
 const (
 	appName                 = "dezirotransito"
@@ -45,6 +45,7 @@ type application struct {
 	idleEpoch       uint64
 	idleGC          *idleGCPolicy
 	idleDeferred    bool
+	hiddenSince     time.Time
 	probeTimer      *time.Timer
 	blurTimer       *time.Timer
 	dialogOpen      bool
@@ -60,6 +61,7 @@ type application struct {
 	edgeKind                              string
 	expandedShelf                         mygo.Rectangle
 	statusTimer                           *time.Timer
+	statusUntil                           time.Time
 	statusGeneration                      uint64
 	state                                 shelfState
 	statePath                             string
@@ -113,6 +115,8 @@ type application struct {
 	shakeAvailableApps                    []shakeApp
 	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
+	shakePaused                           atomic.Bool
+	sessionLocked                         bool
 	pointerRead                           func() (image.Point, bool)
 	pointerWake                           chan struct{}
 	shutdown                              chan struct{}
@@ -143,6 +147,7 @@ type application struct {
 	destination     string
 	targetChecks    map[string]targetStatus
 	targetEpoch     uint64
+	targetTimer     *time.Timer
 	targetBusy      map[string]bool
 	transferTab     string
 	historyOpen     int
@@ -346,6 +351,10 @@ func (a *application) start(args []string) {
 			return image.Point{}, false
 		}
 		a.syncShake()
+		if runtime.GOOS == "windows" {
+			mygo.Power.OnLockScreen(func() { a.sessionLocked = true; a.pauseShake(true) })
+			mygo.Power.OnUnlockScreen(func() { a.sessionLocked = false; a.pauseShake(a.shelfVisible()) })
+		}
 		go a.watchPointer(a.pointerRead, func() { mu.Lock(); read = nil; release(); mu.Unlock() })
 	} else {
 		release()
@@ -552,8 +561,12 @@ func (a *application) openDetail(view string) {
 func (a *application) closeDetail() {
 	a.dismissShelfPopups()
 	a.restoreSettingsOpen = false
+	a.updateState.prompt = false
+	if d := a.updateState.download; d != nil {
+		d.visible.Store(false)
+	}
 	if a.view == "transfer" {
-		a.targetEpoch++
+		a.stopTargetTimeout()
 		a.targetChecks = nil
 		if a.cancel == nil {
 			a.transferPaths = nil
@@ -617,6 +630,16 @@ func (a *application) syncShake() {
 	cfg := a.state.Preferences.ShakeGesture.normalized()
 	a.shakeConfig.Store(&cfg)
 	a.shakeOn.Store(a.state.Preferences.Shake)
+	a.wakePointer()
+}
+
+func (a *application) pauseShake(paused bool) {
+	if a.shakePaused.Swap(paused) != paused {
+		a.wakePointer()
+	}
+}
+
+func (a *application) wakePointer() {
 	select {
 	case a.pointerWake <- struct{}{}:
 	default:
@@ -626,12 +649,15 @@ func (a *application) syncShake() {
 func (a *application) watchPointer(read func() (image.Point, bool), release func()) {
 	defer release()
 	var detector shakeDetector
+	var poll shakePoll
 	var previous *shakeGesture
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
 	for {
-		if !a.shakeOn.Load() {
+		if !a.shakeOn.Load() || a.shakePaused.Load() {
+			detector = shakeDetector{}
+			poll = shakePoll{}
 			select {
 			case <-a.shutdown:
 				return
@@ -640,16 +666,19 @@ func (a *application) watchPointer(read func() (image.Point, bool), release func
 			}
 		}
 		p, held := read()
-		delay := 100 * time.Millisecond
-		if held {
-			delay = 14 * time.Millisecond
-		}
 		cfg := a.shakeConfig.Load()
 		if cfg != previous {
 			detector = shakeDetector{}
+			poll = shakePoll{}
 			previous = cfg
 		}
-		if cfg != nil && detector.sample(p, held, time.Now(), *cfg) {
+		now := time.Now()
+		windowMS := 0
+		if runtime.GOOS == "windows" && cfg != nil {
+			windowMS = cfg.WindowMS
+		}
+		delay := poll.delay(now, held, windowMS, sessionInputStamp)
+		if cfg != nil && detector.sample(p, held, now, *cfg) {
 			mygo.RunOnMain(func() {
 				if !a.shelfVisible() && a.state.Preferences.Shake && a.shakeAppAllowed() {
 					a.show("shake")
@@ -669,6 +698,8 @@ func (a *application) watchPointer(read func() (image.Point, bool), release func
 
 func (a *application) show(why string) {
 	a.stopIdle()
+	a.hiddenSince = time.Time{}
+	a.syncShelfExpiry(time.Now())
 	a.createShelfWindow()
 	if a.tray == nil {
 		a.window.SetSkipTaskbar(false)
@@ -719,6 +750,7 @@ func (a *application) show(why string) {
 		a.window.Show()
 		a.window.Focus()
 	}
+	a.pauseShake(true)
 	a.scheduleUpdates()
 	a.invalidateShelf()
 }
@@ -739,6 +771,7 @@ func (a *application) placeEdge() {
 		return
 	}
 	if !a.canEdge || a.state.Preferences.Edge == "off" {
+		wasRing := a.edgeKind == "orb"
 		a.edgeKind = ""
 		a.orbPointed, a.orbExpanded, a.edgeHover = false, false, false
 		a.orbSawPointer = false
@@ -747,6 +780,9 @@ func (a *application) placeEdge() {
 		for kind, window := range a.edgeWindows {
 			delete(a.edgeWindows, kind)
 			window.Destroy()
+		}
+		if wasRing {
+			a.ringClosed()
 		}
 		return
 	}
@@ -775,6 +811,10 @@ func (a *application) placeEdge() {
 		a.edgeWindows = make(map[string]edgeWindow)
 	}
 	previous := a.edge
+	if ring && a.edgeKind != "orb" && !a.shelfVisible() {
+		// Rebuilding a renderer is foreground work, even without a shelf.
+		a.stopIdle()
+	}
 	a.edgeKind = kind
 	next := a.edgeWindows[kind]
 	if next == nil {
@@ -814,11 +854,7 @@ func (a *application) placeEdge() {
 		if previous == a.edgeWindows["orb"] {
 			delete(a.edgeWindows, "orb")
 			previous.Destroy()
-			if !a.shelfVisible() {
-				a.stopFileProbes()
-			}
-			a.orbDrag = orbGesture{}
-			a.orbSawPointer = false
+			a.ringClosed()
 		}
 	}
 	next.Invalidate()
@@ -886,6 +922,16 @@ func (a *application) hide() {
 	a.shelfHover = false
 	if a.window != nil {
 		a.window.Hide()
+		a.edgeGeneration++
+		if a.edgeTimer != nil {
+			a.edgeTimer.Stop()
+			a.edgeTimer = nil
+		}
+		if a.blurTimer != nil {
+			a.blurTimer.Stop()
+			a.blurTimer = nil
+		}
+		a.pauseShake(a.sessionLocked)
 		a.scheduleUpdates()
 		a.stopFileProbes()
 		a.scheduleIdle()
@@ -900,27 +946,55 @@ func (a *application) save() {
 }
 
 func (a *application) note(text string) {
+	now := time.Now()
 	a.status = text
+	a.statusUntil = time.Time{}
+	if text != "" {
+		a.statusUntil = now.Add(4 * time.Second)
+		if len(a.undo) > 0 && now.Before(a.undoUntil) {
+			a.statusUntil = a.undoUntil
+		}
+	}
+	a.syncShelfExpiry(now)
+	a.invalidateShelf()
+}
+
+// Status and undo usually expire together. While hidden only wake to free
+// removed entries, which can hold an entire batch of file paths.
+func (a *application) syncShelfExpiry(now time.Time) {
 	a.statusGeneration++
 	if a.statusTimer != nil {
 		a.statusTimer.Stop()
+		a.statusTimer = nil
 	}
-	if text != "" && a.window != nil {
-		delay := 4 * time.Second
-		if len(a.undo) > 0 {
-			delay = time.Until(a.undoUntil)
+	if !a.statusUntil.IsZero() && !now.Before(a.statusUntil) {
+		a.status, a.statusUntil = "", time.Time{}
+	}
+	if len(a.undo) > 0 && !now.Before(a.undoUntil) {
+		a.undo = nil
+	}
+	next := a.statusUntil
+	if len(a.undo) > 0 && (next.IsZero() || a.undoUntil.Before(next)) {
+		next = a.undoUntil
+	}
+	if !a.hiddenSince.IsZero() {
+		if len(a.undo) == 0 {
+			return
 		}
-		generation := a.statusGeneration
-		a.statusTimer = time.AfterFunc(delay, func() {
-			mygo.RunOnMain(func() {
-				if a.statusGeneration == generation {
-					a.status = ""
-					a.invalidateShelf()
-				}
-			})
-		})
+		next = a.undoUntil
 	}
-	a.invalidateShelf()
+	if next.IsZero() || a.shutdown == nil {
+		return
+	}
+	generation := a.statusGeneration
+	a.statusTimer = time.AfterFunc(time.Until(next), func() {
+		mygo.RunOnMain(func() {
+			if a.statusGeneration == generation && !a.closingApp {
+				a.syncShelfExpiry(time.Now())
+				a.invalidateShelf()
+			}
+		})
+	})
 }
 
 func (a *application) receiveFiles(paths []string) {
@@ -967,17 +1041,6 @@ func (a *application) remove(paths map[string]bool) {
 	}
 	a.row, a.anchor = -1, -1
 	a.undo, a.undoUntil = removed, time.Now().Add(20*time.Second)
-	expires := a.undoUntil
-	time.AfterFunc(20*time.Second, func() {
-		mygo.RunOnMain(func() {
-			if a.undoUntil == expires {
-				a.undo = nil
-				if a.window != nil {
-					a.invalidateShelf()
-				}
-			}
-		})
-	})
 	a.save()
 	a.note(fmt.Sprintf(tr("已移除 %d 项"), len(removed)))
 }
@@ -1198,22 +1261,7 @@ func (a *application) startTransfer(retry bool, move bool) {
 	ctx = context.WithValue(ctx, progressKey{}, meter)
 	a.meter = meter
 	a.cancel = cancel
-	go func() {
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				mygo.RunOnMain(func() {
-					if a.meter == meter && a.shelfVisible() {
-						a.invalidateShelf()
-					}
-				})
-			}
-		}
-	}()
+	a.stopTargetTimeout()
 	job.Active = true
 	a.state.Transfer = job.snapshot()
 	a.save()

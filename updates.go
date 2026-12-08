@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"runtime"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/netproxy"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
@@ -19,6 +22,8 @@ type updateState struct {
 	timer           *time.Timer
 	due             time.Time
 	automatic       bool
+	prompt          bool
+	disabled        bool
 	available       *mygo.Update
 	status          string
 	busy, installed bool
@@ -28,6 +33,7 @@ type updateState struct {
 
 type updateDownload struct {
 	downloaded, total atomic.Int64
+	visible           atomic.Bool
 }
 
 const (
@@ -52,7 +58,7 @@ func (a *application) updateChannelChanged() {
 	if u.installed || u.download != nil {
 		return
 	}
-	u.available, u.status = nil, ""
+	u.available, u.status, u.prompt = nil, "", false
 	u.due = time.Now()
 	a.scheduleUpdates()
 }
@@ -70,10 +76,17 @@ func (a *application) scheduleUpdates() {
 		u.timer.Stop()
 		u.timer = nil
 	}
-	if !p.AutoCheck && u.automatic && u.cancel != nil {
-		u.cancel()
+	if !p.AutoCheck || (!p.AutoInstall && !a.shelfVisible()) {
+		// An ordinary feed request may still be waiting on DNS or HTTPS
+		// when the shelf closes. Leave explicit checks and installs alone.
+		if u.automatic && u.cancel != nil {
+			u.cancel()
+			u.cancel = nil
+			u.due = time.Now().Add(15 * time.Second)
+		}
+		return
 	}
-	if !p.AutoCheck || u.installed || a.shutdown == nil || (!p.AutoInstall && !a.shelfVisible()) || !mygo.Updater.Enabled() {
+	if u.installed || u.disabled || a.shutdown == nil {
 		return
 	}
 	due := u.due
@@ -91,21 +104,26 @@ func (a *application) scheduleUpdates() {
 	})
 }
 
-// Automatic installation stages the new build without interrupting transfers.
+// Keep the system proxy and MyGo's redirect and signature checks, but don't
+// leave the updater's connection pool running between checks twelve hours apart.
+func updateClient() *http.Client {
+	client := &http.Client{Transport: netproxy.Transport().Clone()}
+	mygo.Updater.SetHTTPClient(client)
+	return client
+}
+
 func (a *application) checkUpdate(manual bool) {
 	u := &a.updateState
 	if u.busy || u.installed {
 		return
 	}
-	if !mygo.Updater.Enabled() {
-		if manual {
-			u.status = tr("此安装方式由安装包管理，可从发布页获取新版。")
-			a.invalidateShelf()
-		}
-		return
-	}
+	u.prompt = manual
+	u.available = nil
 	a.beginBackgroundWork()
 	u.busy, u.status, u.automatic = true, tr("正在检查更新…"), !manual
+	if manual {
+		a.invalidateShelf()
+	}
 	u.due = time.Now().Add(12 * time.Hour)
 	a.scheduleUpdates()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -114,25 +132,33 @@ func (a *application) checkUpdate(manual bool) {
 	mygo.Updater.SetPrereleases(channel == updatePreview)
 	go func() {
 		defer cancel()
+		client := updateClient()
+		// Check includes Enabled's installation-directory write probe. Keep
+		// it off the UI thread and out of the show/hide scheduling path.
 		next, err := mygo.Updater.Check(ctx)
+		client.CloseIdleConnections()
 		mygo.RunOnMain(func() {
+			postponed := u.automatic && u.cancel == nil
 			u.busy, u.cancel, u.automatic = false, nil, false
+			u.disabled = errors.Is(err, mygo.ErrUpdatesDisabled)
+			if u.disabled || u.timer == nil {
+				a.scheduleUpdates()
+			}
 			defer a.finishBackgroundWork()
 			if channel != a.state.Preferences.updateChannel(version) {
 				// Settings can be reset while a check is in flight.
 				a.updateChannelChanged()
-			} else if !manual && !a.state.Preferences.AutoCheck {
+			} else if postponed || !manual && !a.state.Preferences.AutoCheck {
 				u.status = ""
+			} else if u.disabled {
+				u.status = tr("此安装方式由安装包管理，可从发布页获取新版。")
 			} else if err != nil {
 				u.status = tr("检查失败：") + err.Error()
-			} else if next == nil {
+			} else if next == nil || olderReleaseCandidate(version, next.Version) {
 				u.available = nil
 				u.status = tr("已是最新版本")
 			} else {
-				u.available, u.status = next, tr("可更新至 v")+next.Version
-				if a.state.Preferences.AutoCheck && a.state.Preferences.AutoInstall {
-					a.installUpdate()
-				}
+				a.offerUpdate(next, manual)
 			}
 			if a.shelfVisible() {
 				a.invalidateShelf()
@@ -141,40 +167,85 @@ func (a *application) checkUpdate(manual bool) {
 	}()
 }
 
+// MyGo compares alphanumeric SemVer identifiers lexically, so a feed
+// containing rc9 and rc10 can offer rc9 to rc10. Check our compact RC
+// numbering before either manual confirmation or unattended installation.
+func olderReleaseCandidate(current, offered string) bool {
+	parse := func(v string) (string, int, bool) {
+		v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "+")
+		base, suffix, ok := strings.Cut(v, "-rc")
+		n, err := strconv.Atoi(suffix)
+		return base, n, ok && err == nil
+	}
+	base, installed, currentRC := parse(current)
+	target, next, offeredRC := parse(offered)
+	return currentRC && offeredRC && base == target && next <= installed
+}
+
+func (a *application) offerUpdate(next *mygo.Update, manual bool) {
+	u := &a.updateState
+	u.available, u.status = next, tr("可更新至 v")+next.Version
+	if !manual && a.state.Preferences.AutoCheck && a.state.Preferences.AutoInstall {
+		a.installUpdate()
+	}
+}
+
+func (a *application) drawUpdatePrompt(kit uikit.Kit) {
+	u := &a.updateState
+	open := boundField(&u.prompt)
+	title := tr("检查更新")
+	if next := u.available; next != nil {
+		kit.Confirmation(ui.Current(), open, uikit.ConfirmationOptions{
+			DialogViewOptions: uikit.DialogViewOptions{Title: title, CloseLabel: tr("取消")},
+			Message:           u.status, CancelLabel: tr("取消"), ConfirmLabel: tr("下载并安装"),
+			Confirm: func() {
+				if u.prompt && u.available == next {
+					a.installUpdate()
+				}
+			},
+		})
+		return
+	}
+	kit.Dialog(ui.Current(), open, title, tr("关闭窗口"), nil, func() {
+		ui.Text(u.status).Style(s.Width(s.Fill))
+	})
+}
+
 func (a *application) installUpdate() {
 	u := &a.updateState
 	if u.available == nil || u.busy || u.installed {
 		return
 	}
 	next := u.available
+	u.prompt = false
 	a.beginBackgroundWork()
 	u.busy, u.status = true, tr("正在下载并验证 v")+next.Version+"…"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	u.cancel = cancel
 	progress := &updateDownload{}
 	u.download = progress
-	go func() {
-		tick := time.NewTicker(150 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				mygo.RunOnMain(func() {
-					if a.shelfVisible() && a.updateState.download == progress {
-						a.invalidateShelf()
-					}
-				})
-			}
-		}
-	}()
+	if a.shelfVisible() {
+		a.invalidateShelf()
+	}
 	go func() {
 		defer cancel()
+		client := updateClient()
+		var last atomic.Int64
 		err := next.Install(ctx, func(downloaded, total int64) {
 			progress.total.Store(total)
 			progress.downloaded.Store(downloaded)
+			if progress.visible.Load() {
+				now, prev := time.Now().UnixMilli(), last.Load()
+				if now-prev >= 150 && last.CompareAndSwap(prev, now) {
+					mygo.RunOnMain(func() {
+						if progress.visible.Load() && a.updateState.download == progress {
+							a.invalidateShelf()
+						}
+					})
+				}
+			}
 		})
+		client.CloseIdleConnections()
 		mygo.RunOnMain(func() {
 			u.busy, u.cancel, u.download = false, nil, nil
 			defer a.finishBackgroundWork()
@@ -185,7 +256,9 @@ func (a *application) installUpdate() {
 				a.scheduleUpdates()
 				u.status = "v" + next.Version + tr(" 已就绪，下次启动生效")
 			}
-			a.invalidateShelf()
+			if a.shelfVisible() {
+				a.invalidateShelf()
+			}
 		})
 	}()
 }
@@ -264,6 +337,8 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 			})
 		})
 		if d := u.download; d != nil {
+			d.visible.Store(true)
+			ui.OnCleanup(func() { d.visible.Store(false) })
 			total, received := d.total.Load(), d.downloaded.Load()
 			fraction := float64(-1)
 			amount := ""

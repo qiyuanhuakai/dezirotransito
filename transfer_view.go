@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -142,6 +143,7 @@ func (a *application) drawTransferJob(kit uikit.Kit, job *transferJob, running b
 		progress := byteProgress{Total: job.BytesTotal, Done: job.BytesDone, Ready: job.Measured}
 		if running && a.meter != nil {
 			progress = a.meter.sample(time.Now())
+			a.scheduleProgressRefresh()
 		}
 		if running || progress.Ready {
 			fraction := float64(-1)
@@ -214,6 +216,27 @@ func (a *application) drawTransferJob(kit uikit.Kit, job *transferJob, running b
 				ui.Text(tr(item.Detail)).Style(s.Width(s.Fill), s.MaxLines(2), s.Ellipsis("…"), s.FontSize(10), s.TextColor(s.Palette.Warning)).Tooltip(detail)
 			}
 		}
+	})
+}
+
+// The next sample belongs to this view, not to the copy job. Any intervening
+// redraw samples the meter itself and replaces the pending refresh.
+func (a *application) scheduleProgressRefresh() {
+	if a.shutdown == nil || !a.hiddenSince.IsZero() {
+		return
+	}
+	meter := a.meter
+	live := true
+	timer := time.AfterFunc(250*time.Millisecond, func() {
+		mygo.RunOnMain(func() {
+			if live && a.meter == meter && a.view == "transfer" && a.shelfVisible() {
+				a.invalidateShelf()
+			}
+		})
+	})
+	ui.OnCleanup(func() {
+		live = false
+		timer.Stop()
 	})
 }
 
