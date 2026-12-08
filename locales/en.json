@@ -443,5 +443,14 @@
   "文件详情": "File details",
   "悬停展开半环": "Show quick rings on hover",
   "应用图标": "App icon",
-  "无法保存拖入的文件": "Could not save all dropped files"
+  "无法保存拖入的文件": "Could not save all dropped files",
+  "返回标签管理": "Back to tag manager",
+  "标签内的文件": "Files in this tag",
+  "确定删除标签「%s」？": "Delete the tag “%s”?",
+  "移除标签项": "Remove tag items",
+  "确定从「%s」移除 %d 项？": "Remove %[2]d items from “%[1]s”?",
+  "磁盘上的文件会保留。": "Files on disk will be kept.",
+  "已移除 %d 个标签项": "Removed %d tag items",
+  "删除": "Delete",
+  "移除": "Remove"
 }

@@ -182,3 +182,44 @@ func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 		})
 	}
 }
+
+func TestTaggedFileStaysInPlaceAndUsesLightSelectionWhenInactive(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		t.Run(material, func(t *testing.T) {
+			a := testApp(t)
+			a.state.Preferences.Material = material
+			path := writePreviewFixture(t, "notes.txt", "notes")
+			if err := a.state.saveTag("", "Release", []string{path}); err != nil {
+				t.Fatal(err)
+			}
+			a.openTagManager(nil)
+			view := newUITester(a.draw, 396, 480)
+			row, rowOK := view.Find("notes.txt")
+			action, actionOK := view.Find("从标签移除 · notes.txt")
+			if !rowOK || !actionOK {
+				t.Fatal("missing tag row or its action")
+			}
+			view.MoveTo(ui.Point{X: action.X + action.W/2, Y: action.Y + action.H/2})
+			view.Advance(400 * time.Millisecond)
+			if hovered, _ := view.Find("notes.txt"); hovered != row {
+				t.Fatalf("hover moved the row from %+v to %+v", row, hovered)
+			}
+			if hovered, _ := view.Find("从标签移除 · notes.txt"); hovered != action {
+				t.Fatalf("hover moved the action from %+v to %+v", action, hovered)
+			}
+			if err := view.Click("notes.txt"); err != nil {
+				t.Fatal(err)
+			}
+			view.MoveTo(ui.Point{X: 2, Y: 2})
+			view.Advance(400 * time.Millisecond)
+			x, y := int(action.X)-9, int(action.Y+action.H/2)
+			focused := view.Image().RGBAAt(x, y)
+			view.SetWindowActive(false)
+			view.Advance(400 * time.Millisecond)
+			unfocused := view.Image().RGBAAt(x, y)
+			if focused.R < 170 || unfocused.R < 190 || focused.B <= focused.R || unfocused.B <= unfocused.R {
+				t.Fatalf("selected rows should have a readable accent tint: active %v, inactive %v", focused, unfocused)
+			}
+		})
+	}
+}

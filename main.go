@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc8"
+var version = "0.4.0-rc9"
 
 const (
 	appName                 = "dezirotransito"
@@ -39,21 +39,22 @@ var fileDrop = transfer.DropOptions{
 }
 
 type application struct {
-	stopClipboard  func()
-	idleTimer      *time.Timer
-	idleTrimTimer  *time.Timer
-	idleEpoch      uint64
-	idleGC         *idleGCPolicy
-	idleDeferred   bool
-	probeTimer     *time.Timer
-	blurTimer      *time.Timer
-	dialogOpen     bool
-	closingApp     bool
-	archiveCancel  context.CancelFunc
-	preview        filePreview
-	previewHistory []filePreview
-	lastShelfSize  mygo.Rectangle
-	updateState    updateState
+	stopClipboard   func()
+	idleTimer       *time.Timer
+	idleTrimTimer   *time.Timer
+	idleEpoch       uint64
+	idleGC          *idleGCPolicy
+	idleDeferred    bool
+	probeTimer      *time.Timer
+	blurTimer       *time.Timer
+	dialogOpen      bool
+	closingApp      bool
+	archiveCancel   context.CancelFunc
+	preview         filePreview
+	previewHistory  []filePreview
+	previewFromTags bool
+	lastShelfSize   mygo.Rectangle
+	updateState     updateState
 
 	edgeWindows                           map[string]edgeWindow
 	edgeKind                              string
@@ -105,7 +106,10 @@ type application struct {
 	tagActive, tagNameDraft               string
 	tagPending                            []string
 	tagSelected                           *ui.Set[string]
-	tagAnchor                             int
+	tagRow, tagAnchor                     int
+	tagList                               *ui.ListElement[string, string]
+	tagReturnFocus                        bool
+	tagRemoval                            *tagRemoval
 	shakeAvailableApps                    []shakeApp
 	shakeConfig                           atomic.Pointer[shakeGesture]
 	shakeOn                               atomic.Bool
@@ -555,23 +559,41 @@ func (a *application) closeDetail() {
 			a.transferPaths = nil
 		}
 	}
-	if a.view == "tags" {
+	if a.view == "tags" || a.previewFromTags {
 		a.tagPending = nil
+		a.tagRemoval = nil
+		a.tagReturnFocus = false
 	}
-	if a.view != "" && a.view != "preview" && a.window != nil {
+	if a.view != "" && (a.view != "preview" || a.previewFromTags) && a.window != nil {
 		a.window.SetMinimumSize(miniWidth, miniHeight)
 		if a.shelfSize.Width > 0 {
 			a.window.SetSize(a.shelfSize.Width, a.shelfSize.Height)
 		}
 	}
 	a.view = ""
+	a.clearPreview()
+	a.recording = false
+	a.invalidateShelf()
+}
+
+func (a *application) backFromDetail() {
+	if a.view == "preview" && a.previewFromTags {
+		a.clearPreview()
+		a.view = "tags"
+		a.tagReturnFocus = true
+		a.invalidateShelf()
+		return
+	}
+	a.closeDetail()
+}
+
+func (a *application) clearPreview() {
 	if a.preview.request != nil {
 		a.preview.request.cancel()
 	}
 	a.preview = filePreview{}
 	a.previewHistory = nil
-	a.recording = false
-	a.invalidateShelf()
+	a.previewFromTags = false
 }
 
 func (a *application) toggleShelf() {
@@ -1070,7 +1092,10 @@ func (a *application) clipboardPaste() {
 }
 
 func (a *application) clipboardCopy(keys map[string]bool, pathsOnly bool) {
-	paths := a.paths(keys, !pathsOnly)
+	a.copyPaths(a.paths(keys, !pathsOnly), pathsOnly)
+}
+
+func (a *application) copyPaths(paths []string, pathsOnly bool) {
 	if len(paths) == 0 {
 		a.note(tr("请选择可复制的项目"))
 		return

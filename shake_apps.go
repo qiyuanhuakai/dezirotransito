@@ -64,7 +64,7 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 		for _, app := range *rules {
 			ui.Row().Key(app.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 				ui.Text(app.Name).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).Tooltip(app.ID)
-				kit.IconButton(ui.Current(), "clear", tr("移除规则 · ")+app.Name, false, false).OnClick(func() {
+				buttonIcon(kit, "clear", tr("移除规则 · ")+app.Name, false, false, headerButtonSize).OnClick(func() {
 					*rules = slices.DeleteFunc(*rules, func(r shakeApp) bool { return r.ID == app.ID })
 					a.save()
 				})

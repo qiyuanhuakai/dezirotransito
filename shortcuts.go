@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
@@ -129,7 +131,7 @@ func (a *application) drawShelfBindings(kit uikit.Kit) {
 
 func (a *application) windowShortcuts() {
 	c := ui.Current()
-	if a.recording || a.recordingShelf != "" {
+	if a.recording || a.recordingShelf != "" || a.view == "tags" && a.tagRemoval != nil {
 		return
 	}
 	stride := 1
@@ -149,16 +151,20 @@ func (a *application) windowShortcuts() {
 				if a.view == "" {
 					a.hide()
 				} else {
-					a.closeDetail()
+					a.backFromDetail()
 				}
 			}
 		case "preview":
 			if a.view == "" || a.view == "preview" {
 				run = a.togglePreview
+			} else if a.view == "tags" {
+				run = a.tagShortcutHandler(action.id)
 			}
 		default:
 			if a.view == "" {
 				run = a.shelfShortcutHandler(action.id, stride)
+			} else if a.view == "tags" {
+				run = a.tagShortcutHandler(action.id)
 			}
 		}
 		if run != nil {
@@ -186,8 +192,82 @@ func (a *application) shelfShortcutHandler(id string, stride int) func() {
 		return a.restore
 	case "locate":
 		return a.locateCurrentFile
-
 	}
+	direction, mods := selectionDirection(id, stride)
+	if direction == 0 {
+		return nil
+	}
+	return func() { a.moveSelection(direction, mods) }
+}
+
+func (a *application) tagListKey(event ui.KeyEvent) bool {
+	if a.tagRemoval != nil {
+		return false
+	}
+	for _, action := range shelfShortcuts {
+		binding := a.state.Preferences.shelfBinding(action)
+		if binding.Key == event.Key && binding.Mods == event.Mods {
+			if run := a.tagShortcutHandler(action.id); run != nil {
+				run()
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *application) tagShortcutHandler(id string) func() {
+	direction, mods := selectionDirection(id, 1)
+	if direction == 0 {
+		switch id {
+		case "select-all", "remove", "remove-alt", "preview", "locate", "copy", "copy-paths":
+		default:
+			return nil
+		}
+	}
+	return func() {
+		i := a.state.tagIndex(a.tagActive)
+		if i < 0 || a.tagRemoval != nil {
+			return
+		}
+		tag := a.state.Tags[i]
+		paths := tag.Paths
+		switch id {
+		case "select-all":
+			a.selectAllTagPaths(paths)
+		case "remove", "remove-alt":
+			a.requestTagRemoval(tag.Name, a.selectedTagKeys(paths))
+		case "copy", "copy-paths":
+			selected := a.tagDragPaths(paths, true)
+			if id == "copy-paths" {
+				keys := a.selectedTagKeys(paths)
+				selected = slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return !keys[pathKey(path)] })
+			}
+			a.copyPaths(selected, id == "copy-paths")
+		case "preview":
+			if path := a.currentTagPath(paths); path != "" {
+				a.previewFile(path)
+			} else {
+				a.note(tr("请选择可预览的项目"))
+			}
+		case "locate":
+			if path := a.currentTagPath(paths); path != "" {
+				mygo.Shell.ShowItemInFolder(path)
+			}
+		default:
+			if len(paths) == 0 {
+				return
+			}
+			next := max(0, min(a.tagRow+direction, len(paths)-1))
+			a.selectTagPath(paths, next, mods)
+			if a.tagList != nil {
+				a.tagList.ScrollTo(next, s.Center)
+			}
+		}
+	}
+}
+
+func selectionDirection(id string, stride int) (int, ui.Modifiers) {
 	var direction int
 	switch strings.TrimPrefix(id, "range-") {
 	case "left":
@@ -199,11 +279,11 @@ func (a *application) shelfShortcutHandler(id string, stride int) func() {
 	case "down":
 		direction = stride
 	default:
-		return nil
+		return 0, 0
 	}
 	var mods ui.Modifiers
 	if strings.HasPrefix(id, "range-") {
 		mods = ui.Shift
 	}
-	return func() { a.moveSelection(direction, mods) }
+	return direction, mods
 }

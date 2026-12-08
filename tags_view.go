@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
@@ -15,6 +16,11 @@ var addTagFolderIcon = fileGlyph("M3 6 H9 L11 8 H20 V20 H3 Z M9 14 H14 M11.5 11.
 var addTagFileIcon = fileGlyph("M5 3 H13 L19 9 V21 H5 Z M13 3 V9 H19 M9 14 H15 M12 11 V17")
 
 const tagButtonSize = 32
+
+type tagRemoval struct {
+	name string
+	keys map[string]bool
+}
 
 func (a *application) openTagManager(paths []string) {
 	a.tagPending = paths
@@ -29,7 +35,7 @@ func (a *application) openTagManager(paths []string) {
 func (a *application) selectTag(name string) {
 	a.tagActive, a.tagNameDraft = name, name
 	a.tagSelection().Clear()
-	a.tagAnchor = -1
+	a.tagRow, a.tagAnchor = -1, -1
 	a.invalidateShelf()
 }
 
@@ -46,6 +52,7 @@ func (a *application) commitTag() {
 }
 
 func (a *application) drawTags(kit uikit.Kit) {
+	a.tagList = nil
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Columns(s.Tracks(s.Fr(1), s.Fixed(tagButtonSize))), s.GapX(6), s.GapY(8), s.Align(s.Center)).Children(func() {
 			options := make([]uikit.SelectOption, 0, len(a.state.Tags))
@@ -61,10 +68,7 @@ func (a *application) drawTags(kit uikit.Kit) {
 				})
 				dropdown.Style(s.Width(s.Fill), s.MinWidth(0))
 			}
-			// Keep the two field actions in the same column even when the
-			// theme offsets a hovered or active icon button.
-			buttonIcon(kit, "add", tr("新建标签"), false, false, tagButtonSize).
-				Style(s.Pose(s.Transform{})).OnClick(func() { a.selectTag("") })
+			buttonIcon(kit, "add", tr("新建标签"), false, false, tagButtonSize).OnClick(func() { a.selectTag("") })
 			if count := len(a.tagPending); count > 0 {
 				ui.Textf(tr("待添加 %d 项。可选择现有标签或新建。"), count).
 					Style(s.ColumnSpan(2), s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
@@ -75,7 +79,7 @@ func (a *application) drawTags(kit uikit.Kit) {
 			if a.tagActive != "" {
 				label = tr("保存标签")
 			}
-			buttonIcon(kit, "done", label, true, false, tagButtonSize).Style(s.Pose(s.Transform{})).OnClick(a.commitTag)
+			buttonIcon(kit, "done", label, true, false, tagButtonSize).OnClick(a.commitTag)
 			field.OnSubmit(a.commitTag)
 		})
 		index := a.state.tagIndex(a.tagActive)
@@ -95,27 +99,159 @@ func (a *application) drawTags(kit uikit.Kit) {
 			a.glyphButton(kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
 			a.glyphButton(kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
 			buttonIcon(kit, "clear", tr("删除标签"), false, false, tagButtonSize).
-				OnClick(func() { a.deleteTag(tag.Name) })
+				OnClick(func() { a.requestTagRemoval(tag.Name, nil) })
 		})
 		paths := tag.Paths
 		if len(paths) == 0 {
 			ui.Text(tr("此标签暂无文件")).Style(s.TextColor(s.Palette.TextMuted))
 			return
 		}
-		ui.List(paths, pathKey, func(_ string, row ui.ListRow) {
+		selection := a.tagSelection()
+		kit.SelectionToolbar(ui.Current(), controls.BatchToolbarOptions{
+			SelectLabel: tr("全选"), ActionLabel: tr("移除所选"),
+			CountLabel:     func() string { return fmt.Sprintf(tr("已选 %d 项"), selection.Len()) },
+			AllSelected:    func() bool { return selection.Len() == len(paths) },
+			ActionDisabled: func() bool { return selection.Len() == 0 },
+			OnSelect: func() {
+				if selection.Len() == len(paths) {
+					selection.Clear()
+				} else {
+					a.selectAllTagPaths(paths)
+				}
+			},
+			OnAction: func() { a.requestTagRemoval(tag.Name, a.selectedTagKeys(paths)) },
+		})
+		list := ui.List(paths, pathKey, func(_ string, row ui.ListRow) {
 			a.drawTaggedFile(row, kit, tag.Name, paths)
 		}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+		list.Element.Label(tr("标签内的文件")).Multiselectable(true).Focusable().OnKey(a.tagListKey)
+		a.tagList = list
+		ui.OnCleanup(func() {
+			if a.tagList == list {
+				a.tagList = nil
+			}
+		})
+		if a.tagReturnFocus {
+			a.tagReturnFocus = false
+			list.Element.AutoFocus()
+			if a.tagRow >= 0 && a.tagRow < len(paths) {
+				list.ScrollTo(a.tagRow, s.Center)
+			}
+		}
+	})
+	if request := a.tagRemoval; request != nil {
+		a.drawTagRemoval(kit, request)
+	}
+}
+
+func (a *application) requestTagRemoval(name string, keys map[string]bool) {
+	if a.tagRemoval == nil && (keys == nil || len(keys) > 0) {
+		a.tagRemoval = &tagRemoval{name: name, keys: keys}
+		a.invalidateShelf()
+	}
+}
+
+func (a *application) drawTagRemoval(kit uikit.Kit, request *tagRemoval) {
+	open := ui.NewSignal(true)
+	whenChanged(open, func(visible bool) {
+		if !visible && a.tagRemoval == request {
+			a.tagRemoval = nil
+			a.invalidateShelf()
+		}
+	})
+	title, action := tr("删除标签"), tr("删除")
+	message := fmt.Sprintf(tr("确定删除标签「%s」？"), request.name)
+	if request.keys != nil {
+		title, action = tr("移除标签项"), tr("移除")
+		message = fmt.Sprintf(tr("确定从「%s」移除 %d 项？"), request.name, len(request.keys))
+	}
+	kit.TagConfirmation(ui.Current(), open, uikit.TagConfirmationOptions{
+		Title: title, Message: message + "\n" + tr("磁盘上的文件会保留。"),
+		CloseLabel: tr("取消"), CancelLabel: tr("取消"), ConfirmLabel: action,
+		Confirm: func() { a.confirmTagRemoval(request) },
 	})
 }
 
-func (a *application) deleteTag(name string) {
-	if current := a.state.tagIndex(name); current >= 0 {
-		a.state.Tags = slices.Delete(a.state.Tags, current, current+1)
+func (a *application) confirmTagRemoval(request *tagRemoval) {
+	if a.tagRemoval != request {
+		return
+	}
+	a.tagRemoval = nil
+	index := a.state.tagIndex(request.name)
+	if index < 0 {
+		a.invalidateShelf()
+		return
+	}
+	if request.keys == nil {
+		a.state.Tags = slices.Delete(a.state.Tags, index, index+1)
 		a.state.tagLabels = nil
-		a.selectTag("")
+		name := ""
+		if len(a.state.Tags) > 0 {
+			name = a.state.Tags[min(index, len(a.state.Tags)-1)].Name
+		}
+		a.selectTag(name)
 		a.save()
 		a.note(tr("已删除标签"))
+		return
 	}
+	tag := &a.state.Tags[index]
+	selection := a.tagSelection()
+	current := ""
+	if a.tagRow >= 0 && a.tagRow < len(tag.Paths) {
+		current = tag.Paths[a.tagRow]
+	}
+	oldCount := len(tag.Paths)
+	tag.Paths = slices.DeleteFunc(slices.Clone(tag.Paths), func(path string) bool {
+		key := pathKey(path)
+		if request.keys[key] {
+			selection.Delete(key)
+			return true
+		}
+		return false
+	})
+	a.state.tagLabels = nil
+	a.tagRow = slices.Index(tag.Paths, current)
+	a.tagAnchor = a.tagRow
+	a.save()
+	a.note(fmt.Sprintf(tr("已移除 %d 个标签项"), oldCount-len(tag.Paths)))
+}
+
+func (a *application) selectedTagKeys(paths []string) map[string]bool {
+	selection := a.tagSelection()
+	keys := make(map[string]bool, selection.Len())
+	for _, path := range paths {
+		if key := pathKey(path); selection.Has(key) {
+			keys[key] = true
+		}
+	}
+	return keys
+}
+
+func (a *application) selectAllTagPaths(paths []string) {
+	keys := make([]string, len(paths))
+	for i, path := range paths {
+		keys[i] = pathKey(path)
+	}
+	a.tagSelection().Replace(keys...)
+	if len(paths) > 0 && a.tagRow < 0 {
+		a.tagRow, a.tagAnchor = 0, 0
+	}
+}
+
+func (a *application) selectTagPath(paths []string, index int, mods ui.Modifiers) {
+	selectPathRow(a.tagSelection(), &a.tagAnchor, index, len(paths), mods, func(i int) string { return pathKey(paths[i]) })
+	a.tagRow = index
+}
+
+func (a *application) currentTagPath(paths []string) string {
+	valid := a.tagDragPaths(paths, true)
+	if a.tagRow >= 0 && a.tagRow < len(paths) && slices.Contains(valid, paths[a.tagRow]) {
+		return paths[a.tagRow]
+	}
+	if len(valid) > 0 {
+		return valid[0]
+	}
+	return ""
 }
 
 func (a *application) tagDragPaths(paths []string, selectedOnly bool) []string {
@@ -152,10 +288,9 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 	path := paths[i]
 	key := pathKey(path)
 	metadata := a.metadataFor(path)
-	selected := a.tagSelection().Has(key)
 	basename := filepath.Base(path)
 	row := kit.ItemCard(c, uikit.ItemCardOptions{
-		Summary: basename, Selected: selected, FlushHorizontal: true,
+		Summary: basename, ReadOnly: true, FlushHorizontal: true,
 		Media: func(float32) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
 				fileIcon(shelfEntry{Path: path}, metadata, 24)
@@ -165,27 +300,19 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 					if metadata.missing {
 						location = tr("位置失效 · ") + location
 					}
-					ui.Text(location).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(10), s.TextColor(c.Theme().TextMuted)).PassThrough(true)
+					ui.Text(location).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 				})
 				fileAction(kit, "clear", tr("从标签移除 · ")+basename, false).OnClick(func() {
-					if index := a.state.tagIndex(name); index >= 0 {
-						tag := &a.state.Tags[index]
-						tag.Paths = slices.DeleteFunc(slices.Clone(tag.Paths), func(path string) bool { return pathKey(path) == key })
-						a.state.tagLabels = nil
-						a.tagSelection().Delete(key)
-						a.tagAnchor = -1
-						a.save()
-						a.invalidateShelf()
-					}
+					a.requestTagRemoval(name, map[string]bool{key: true})
 				})
 			})
 		},
-	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5)).Tooltip(path).Selected(func() bool { return a.tagSelection().Has(key) })
+	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5), s.Cursor(s.CursorPointer)).Tooltip(path)
+	row.Focusable().FocusRing(true)
+	styleFileSelection(row, func() bool { return a.tagSelection().Has(key) })
 	var mods ui.Modifiers
 	row.OnPointer(func(e ui.PointerEvent) { mods = e.Mods }).OnClick(func() {
-		selectPathRow(a.tagSelection(), &a.tagAnchor, i, len(paths), mods, func(i int) string {
-			return pathKey(paths[i])
-		})
+		a.selectTagPath(paths, i, mods)
 	})
 	if !metadata.missing {
 		a.dragFiles(row, func() []string {

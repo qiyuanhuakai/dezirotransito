@@ -100,6 +100,7 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 	}
 	kit, background := a.appearance()
 	palette := *c.Theme()
+	palette.InactiveAccent = palette.Accent
 	if a.state.Preferences.Material == "liquid-glass" {
 		clear := palette
 		clear.Background = s.Color{}
@@ -200,7 +201,11 @@ func (a *application) drawHeader(kit uikit.Kit, title string, condensed bool, co
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(34), s.Align(s.Center), s.Gap(headerActionGap)).Children(func() {
 		if a.view != "" {
-			headerButton(kit, "back", tr("返回文件架"), false, false, func() float32 { return 0 }).OnClick(a.closeDetail)
+			label := tr("返回文件架")
+			if a.view == "preview" && a.previewFromTags {
+				label = tr("返回标签管理")
+			}
+			headerButton(kit, "back", label, false, false, func() float32 { return 0 }).OnClick(a.backFromDetail)
 		}
 		brand := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(headerBrandGap)).DragWindow()
 		brand.OnWindowDoubleClick(func() {})
@@ -318,7 +323,7 @@ func (a *application) drawShelf(kit uikit.Kit, condensed bool) {
 
 func (a *application) drawActions(kit uikit.Kit, condensed bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-		add := kit.IconButton(ui.Current(), "add", tr("添加文件"), false, false).OnClick(func() { a.addFromDialog(false) })
+		add := buttonIcon(kit, "add", tr("添加文件"), false, false, headerButtonSize).OnClick(func() { a.addFromDialog(false) })
 		attachMenu(kit, add, func() []uikit.MenuAction {
 			return []uikit.MenuAction{
 				{Label: tr("添加文件夹"), Run: func() { a.addFromDialog(true) }},
@@ -345,7 +350,7 @@ func (a *application) drawActions(kit uikit.Kit, condensed bool) {
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
 		}
-		a.attachShelfActions(kit.IconButton(ui.Current(), "more", tr("文件架操作"), false, false))
+		a.attachShelfActions(buttonIcon(kit, "more", tr("文件架操作"), false, false, headerButtonSize))
 	})
 }
 
@@ -413,13 +418,8 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 		row.Style(s.Width(s.Fill), s.Height(height), s.Padding(3, 6), s.Gap(7), s.Align(s.Center))
 	}
 	selection := a.shelfSelection()
-	row.Key(key).Label(filepath.Base(entry.Path)).Tooltip(entry.Path).Style(s.Radius(8), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Background(func() s.Color {
-			if selection.Has(key) {
-				return s.Palette.Selection
-			}
-			return s.Transparent
-		}))
+	row.Key(key).Label(filepath.Base(entry.Path)).Tooltip(entry.Path).Style(s.Radius(8), s.Cursor(s.CursorPointer))
+	styleFileSelection(row, func() bool { return selection.Has(key) })
 	var mods ui.Modifiers
 	row.OnPointer(func(ev ui.PointerEvent) {
 		mods = ev.Mods
@@ -703,9 +703,28 @@ func fileAction(kit uikit.Kit, icon, label string, disabled bool) ui.Element {
 	return buttonIcon(kit, icon, label, false, disabled, 26)
 }
 
+func styleFileSelection(row ui.Element, selected func() bool) {
+	c := ui.Current()
+	active := c.WindowActive()
+	row.AccessSelected(selected).Style(s.Dynamic(func() s.Attr {
+		if !selected() {
+			return s.Hover(s.Background(s.Palette.SurfaceHover))
+		}
+		palette := c.Theme()
+		strength := float32(.12)
+		if active.Get() {
+			strength = .20
+		}
+		fill := palette.Resolve(palette.Surface).Alpha(1).Mix(palette.Resolve(palette.Accent), strength)
+		return s.Background(fill)
+	}))
+}
+
 func buttonIcon(kit uikit.Kit, icon, label string, active, disabled bool, size float32) ui.Element {
+	alignment := s.Of(s.Padding(0), s.X(0), s.Y(0), s.Align(s.Center), s.Justify(s.Center))
 	return kit.IconButton(ui.Current(), icon, label, active, disabled).
-		Style(s.Width(size), s.Height(size), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+		Style(s.Width(size), s.Height(size), s.NoShrink(true), alignment,
+			s.Hover(alignment), s.Pressed(alignment), s.FocusVisible(alignment))
 }
 
 // Reserve the stock icon button's face for an app-specific symbol.

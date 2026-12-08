@@ -63,17 +63,20 @@ func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
 	a := testApp(t)
 	a.state.add([]string{filepath.Join(t.TempDir(), "notes.pdf")})
 	open := ui.NewSignal(true)
-	height := min(580, 40*len(a.shelfActionsMenu())+16)
+	height := shelfMenuHeight(len(a.shelfActionsMenu()))
 	menu := newUITester(func() { a.drawShelfMenu(open, a.shelfActionsMenu) }, shelfMenuWidth, height)
 	last, ok := menu.Find("清空文件架")
-	if !ok || last.Y <= miniHeight || last.Y+last.H > float32(height) {
-		t.Fatalf("last menu row should be visible beyond the mini shelf's bounds: %+v", last)
+	if !ok || height <= miniHeight || last.Y+last.H <= float32(height) || height > shelfMenuMaxHeight {
+		t.Fatalf("long mini menu should extend past the shelf and scroll: menu height %d, last row %+v", height, last)
 	}
 	img := menu.Image()
-	for y := int(last.Y+last.H) + 6; y < height; y++ {
+	if img.RGBAAt(shelfMenuWidth/2, height-shelfMenuMargin-4).A == 0 {
+		t.Fatal("menu content leaves a gap before the outer margin")
+	}
+	for y := height - 2; y < height; y++ {
 		for x := 0; x < shelfMenuWidth; x++ {
 			if img.RGBAAt(x, y).A != 0 {
-				t.Fatalf("floating menu painted a shadow below the last row at (%d, %d)", x, y)
+				t.Fatalf("floating menu painted below its panel at (%d, %d)", x, y)
 			}
 		}
 	}

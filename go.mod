@@ -12,8 +12,8 @@ require (
 	github.com/mholt/archives v0.1.5
 	github.com/mikelolasagasti/xz v1.0.1
 	github.com/nwaples/rardecode/v2 v2.2.0
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.1
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.1
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.2
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.2
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/ulikunitz/xz v0.5.15
 	golang.org/x/image v0.46.0

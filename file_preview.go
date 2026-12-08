@@ -69,8 +69,7 @@ type filePreviewRequest struct{ cancel context.CancelFunc }
 
 func (a *application) togglePreview() {
 	if a.view == "preview" {
-		a.closeDetail()
-		a.invalidateShelf()
+		a.backFromDetail()
 		return
 	}
 	keys := a.selectedKeys()
@@ -90,6 +89,7 @@ func (a *application) togglePreview() {
 }
 
 func (a *application) previewFile(path string) {
+	a.previewFromTags = a.view == "tags" || a.view == "preview" && a.previewFromTags
 	a.previewHistory = nil
 	a.showPreview(previewLocation{path: path})
 }
@@ -117,8 +117,7 @@ func (a *application) showPreview(location previewLocation) {
 				if a.preview.request == req {
 					if runtime.GOOS == "darwin" && a.window != nil && len(a.previewHistory) == 0 &&
 						len(p.tabs()) == 0 && a.quickLook(p.path) == nil {
-						a.closeDetail()
-						a.invalidateShelf()
+						a.backFromDetail()
 						return
 					}
 					a.preview = p
@@ -522,7 +521,7 @@ func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4), s.Gap(1)).Children(func() {
 			for i, entry := range p.entries {
 				kit.ItemCard(c, uikit.ItemCardOptions{
-					Summary: entry.name, FlushHorizontal: true, Activate: func() { a.previewChild(entry) },
+					Summary: entry.name, FlushHorizontal: true, ReadOnly: true,
 					Media: func(float32) {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 							glyph, ink := fileTypeGlyph(entry.name, fileMetadata{directory: entry.directory})
@@ -535,7 +534,9 @@ func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
 							}
 						})
 					},
-				}).Key(i).Style(s.Width(s.Fill), s.Height(30), s.Margin(0), s.Padding(3, 7)).FocusRing(true)
+				}).Key(i).Role(ui.RoleButton).Style(s.Width(s.Fill), s.Height(30), s.Margin(0), s.Padding(3, 7),
+					s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
+					Focusable().FocusRing(true).OnClick(func() { a.previewChild(entry) })
 			}
 			if p.listClipped {
 				ui.Text(tr("仅显示部分项目")).Style(s.Padding(6, 7), s.TextColor(s.Palette.TextMuted))

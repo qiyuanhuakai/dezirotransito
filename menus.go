@@ -14,10 +14,12 @@ import (
 )
 
 const (
-	trayMenuWidth   = 192
-	trayMenuHeight  = 122
-	shelfMenuWidth  = 280
-	shelfMenuMargin = 4
+	trayMenuWidth      = 192
+	trayMenuHeight     = 122
+	shelfMenuWidth     = 280
+	shelfMenuMargin    = 4
+	shelfMenuMaxHeight = 252
+	menuRowHeight      = 30
 )
 
 func (a *application) trayActions() []uikit.MenuAction {
@@ -200,17 +202,23 @@ func styleScrollableMenu(panel ui.Element, width func() float32) {
 
 func styleMenuRow(row ui.Element) {
 	c := ui.Current()
-	row.Style(s.Width(s.Fill), s.MinHeight(30), s.Align(s.Center), s.Gap(8), s.Padding(4, 10),
+	row.Style(s.Width(s.Fill), s.MinHeight(menuRowHeight), s.Align(s.Center), s.Gap(8), s.Padding(4, 10),
 		s.Radius(func() float32 { return c.Theme().Radius }), s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(s.Palette.Selection)), s.FocusVisible(s.Background(s.Palette.Selection)))
 }
 
-func menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction) ui.Element {
+func menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction, fillFlyout bool) ui.Element {
 	size := ui.Current().Size()
 	menu := ui.MenuBase(open)
 	menu.Popup(func(panel ui.Element) {
+		items := actions()
 		styleScrollableMenu(panel, func() float32 { return min(shelfMenuWidth-2*shelfMenuMargin, size.Get().Width-2*shelfMenuMargin) })
-		for _, item := range actions() {
+		if fillFlyout {
+			panel.Style(s.Height(func() float32 {
+				return max(1, min(size.Get().Height, float32(shelfMenuHeight(len(items))))-2*shelfMenuMargin)
+			}))
+		}
+		for _, item := range items {
 			row := menu.Item().Label(item.Label).Disabled(item.Disabled).OnClick(item.Run)
 			styleMenuRow(row)
 			row.Children(func() {
@@ -223,11 +231,17 @@ func menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction) u
 
 func (a *application) attachShelfActions(target ui.Element) {
 	if a.window == nil {
-		attachDropdown(target, func(open *ui.Signal[bool]) ui.Element { return menuWithActions(open, a.toolbarActions) })
+		attachDropdown(target, func(open *ui.Signal[bool]) ui.Element { return menuWithActions(open, a.toolbarActions, false) })
 		return
 	}
 	c, parent := ui.Current(), a.window
 	expanded := ui.NewSignal(false)
+	target.Tooltip(func() string {
+		if expanded.Get() {
+			return ""
+		}
+		return tr("文件架操作")
+	})
 	target.Role(ui.RoleMenuButton).Expanded(expanded.Get).OnClick(func() {
 		box := target.Bounds()
 		anchor := mygo.Rectangle{
@@ -237,7 +251,7 @@ func (a *application) attachShelfActions(target ui.Element) {
 		c.Post(func() {
 			if a.window == parent && a.shelfVisible() && a.view == "" && !a.miniMode {
 				previous := a.shelfMenuWindow
-				a.showShelfMenu(anchor, mygo.PlacementBottomEnd, a.toolbarActions)
+				a.showShelfMenu(anchor, mygo.PlacementTopEnd, a.toolbarActions)
 				if menu := a.shelfMenuWindow; menu != nil && menu != previous {
 					expanded.Set(true)
 					menu.OnClosed(func() { expanded.Set(false) })
@@ -255,7 +269,7 @@ func (a *application) showShelfMenu(anchor mygo.Rectangle, placement mygo.Placem
 	a.closeMiniTooltip()
 	showMenuFlyout(&a.shelfMenuWindow, mygo.FlyoutOptions{
 		Parent: a.window, Anchor: anchor, Placement: placement, Gap: 3,
-		Width: shelfMenuWidth, Height: min(600, 40*len(actions())+16),
+		Width: shelfMenuWidth, Height: shelfMenuHeight(len(actions())),
 	}, a.drawShelfMenu, actions, func() {
 		if !a.closingApp && a.shelfVisible() {
 			a.armBlur()
@@ -263,10 +277,14 @@ func (a *application) showShelfMenu(anchor mygo.Rectangle, placement mygo.Placem
 	})
 }
 
+func shelfMenuHeight(rows int) int {
+	return min(shelfMenuMaxHeight, menuRowHeight*rows+4*shelfMenuMargin+2)
+}
+
 func (a *application) drawShelfMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction) {
 	a.appearance()
 	transparentFlyout(func() {
-		menuWithActions(open, actions).Style(s.Left(0), s.Top(0))
+		menuWithActions(open, actions, true).Style(s.Left(0), s.Top(0))
 	})
 }
 

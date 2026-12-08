@@ -113,6 +113,10 @@ func TestTagManagementThroughFileMenu(t *testing.T) {
 		t.Fatal(a.state.Tags, v.Texts())
 	}
 	click("从标签移除 · first.txt")
+	if len(a.state.Tags[0].Paths) != 2 || a.tagRemoval == nil {
+		t.Fatal("removing a tag item should require confirmation")
+	}
+	click("移除")
 	if !slices.Equal(a.state.Tags[0].Paths, []string{second}) || len(a.state.Entries) != 2 {
 		t.Fatal(a.state.Tags, a.state.Entries)
 	}
@@ -243,5 +247,76 @@ func TestTagRowsAndGroupStartFileDrags(t *testing.T) {
 			}
 			v.Release(ui.Point{X: x + 24, Y: y})
 		})
+	}
+}
+
+func TestTagShortcutsKeepSelectionAcrossPreviewAndConfirmBulkRemoval(t *testing.T) {
+	a := testApp(t)
+	first := writePreviewFixture(t, "first.txt", "first")
+	second := writePreviewFixture(t, "second.txt", "second")
+	third := writePreviewFixture(t, "third.txt", "third")
+	paths := []string{first, second, third}
+	if err := a.state.saveTag("", "Release", paths); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.state.saveTag("", "Other", []string{third}); err != nil {
+		t.Fatal(err)
+	}
+	a.state.add(paths)
+	a.openTagManager(nil)
+	v := newUITester(a.draw, 396, 480)
+	click := func(label string) {
+		t.Helper()
+		if err := v.Click(label); err != nil {
+			t.Fatal(err, v.Texts())
+		}
+	}
+	click("first.txt")
+	v.Key(ui.Shift, ui.KeyDown)
+	v.Key(ui.Shift, ui.KeyRight)
+	if a.tagRow != 2 || a.tagSelection().Len() != 3 {
+		t.Fatal("Shift+Down/Right should extend selection to the last item")
+	}
+	v.Key(ui.Shift, ui.KeyUp)
+	v.Key(ui.Shift, ui.KeyLeft)
+	if a.tagRow != 0 || a.tagSelection().Len() != 1 {
+		t.Fatal("Shift+Up/Left should contract the selection back to the anchor")
+	}
+	v.Key(ui.Shift, ui.KeyDown)
+	v.Key(0, ui.KeySpace)
+	if a.view != "preview" || a.preview.path != second {
+		t.Fatalf("Space should preview the current item in the range: %q, %q", a.view, a.preview.path)
+	}
+	v.Key(0, ui.KeyEscape)
+	if a.view != "tags" || a.tagActive != "Release" || a.tagSelection().Len() != 2 {
+		t.Fatal("closing preview should restore tag and selection")
+	}
+	v.Key(0, ui.KeyDelete)
+	if a.tagRemoval == nil || len(a.tagRemoval.keys) != 2 || len(a.state.Tags[0].Paths) != 3 {
+		t.Fatal("Delete should request confirmation for the range")
+	}
+	v.Key(0, ui.KeyEscape)
+	if a.view != "tags" || a.tagRemoval != nil || len(a.state.Tags[0].Paths) != 3 {
+		t.Fatal("Escape should dismiss the removal dialog without changing the tag")
+	}
+	click("移除所选")
+	click("移除")
+	if !slices.Equal(a.state.Tags[0].Paths, []string{third}) || len(a.state.Entries) != 3 {
+		t.Fatal("bulk removal must only unlink selected tag items", a.state.Tags, a.state.Entries)
+	}
+	click("删除标签")
+	v.Key(0, ui.KeyEscape)
+	if len(a.state.Tags) != 2 {
+		t.Fatal("canceling tag deletion should retain every tag")
+	}
+	click("删除标签")
+	click("删除")
+	if len(a.state.Tags) != 1 || a.tagActive != "Other" || len(a.state.Entries) != 3 {
+		t.Fatal("tag deletion must preserve source files and select the next tag")
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal("tag removal changed a disk file", err)
+		}
 	}
 }
