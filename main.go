@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0-rc7"
+var version = "0.4.0-rc8"
 
 const (
 	appName                 = "dezirotransito"
@@ -66,7 +66,8 @@ type application struct {
 	edge                                  edgeWindow
 	tray                                  *mygo.Tray
 	trayWindow                            *mygo.Window
-	miniMenuWindow, miniTipWindow         *mygo.Window
+	shelfMenuWindow, miniTipWindow        *mygo.Window
+	shelfDropZone, destinationDropZone    *fileDropZone
 	miniMode                              bool
 	miniHint                              miniTooltip
 	icon                                  *ui.Bitmap
@@ -266,6 +267,7 @@ func (a *application) createShelfWindow() {
 		Panel:   keyboardPanel(),
 		Content: ui.View(a.draw),
 	})
+	a.installShelfDropTarget()
 	a.window.OnClose(func(e *mygo.CloseEvent) {
 		if !a.closingApp {
 			e.PreventDefault()
@@ -519,7 +521,7 @@ func (a *application) openSettings() {
 }
 
 func (a *application) openDetail(view string) {
-	a.closeMiniPopups()
+	a.dismissShelfPopups()
 	if a.shutdown != nil {
 		a.createShelfWindow()
 	}
@@ -544,7 +546,7 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
-	a.closeMiniPopups()
+	a.dismissShelfPopups()
 	a.restoreSettingsOpen = false
 	if a.view == "transfer" {
 		a.targetEpoch++
@@ -770,7 +772,9 @@ func (a *application) placeEdge() {
 		}
 		if kind == "orb" {
 			opts.DisableShadow = true
-			next = mygo.NewWindow(opts)
+			orb := mygo.NewWindow(opts)
+			a.installOrbDropTarget(orb)
+			next = orb
 		} else {
 			next = createEdgeWindow(a, opts)
 		}
@@ -811,7 +815,7 @@ func (a *application) armPassive() {
 	}
 	a.edgeTimer = time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
-			if a.edgeGeneration == generation && a.passive != "" && !a.edgeHover && !a.shelfHover && !a.state.Preferences.Pinned && !a.dragging && !a.dialogOpen && a.miniMenuWindow == nil && a.view == "" {
+			if a.edgeGeneration == generation && a.passive != "" && !a.edgeHover && !a.shelfHover && !a.state.Preferences.Pinned && !a.dragging && !a.dialogOpen && a.shelfMenuWindow == nil && a.view == "" {
 				a.hide()
 			}
 		})
@@ -823,12 +827,12 @@ func (a *application) armBlur() {
 		a.blurTimer.Stop()
 	}
 	w := a.window
-	if w == nil || a.state.Preferences.Pinned || a.miniMenuWindow != nil {
+	if w == nil || a.state.Preferences.Pinned || a.shelfMenuWindow != nil {
 		return
 	}
 	a.blurTimer = time.AfterFunc(160*time.Millisecond, func() {
 		mygo.RunOnMain(func() {
-			if a.window == w && a.shelfVisible() && !w.IsFocused() && !a.state.Preferences.Pinned && a.miniMenuWindow == nil &&
+			if a.window == w && a.shelfVisible() && !w.IsFocused() && !a.state.Preferences.Pinned && a.shelfMenuWindow == nil &&
 				a.view == "" && a.passive == "" && !a.dragging && !a.dialogOpen {
 				a.hide()
 			}

@@ -15,8 +15,14 @@ import (
 var layouts = []struct {
 	id, label  string
 	icon, cell float32
+	glyph      *ui.SVG
 }{
-	{"list", "内容", 0, 0}, {"compact-list", "列表", 0, 0}, {"large", "大图标", 68, 104}, {"medium", "中图标", 46, 84}, {"small", "小图标", 30, 68}, {"rack", "文件架", 0, 0},
+	{"list", "内容", 0, 0, fileGlyph("M3 4h6v6H3z M12 5h9 M12 9h6 M3 14h6v6H3z M12 15h9 M12 19h6")},
+	{"compact-list", "列表", 0, 0, shelfListIcon},
+	{"large", "大图标", 68, 104, fileGlyph("M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z")},
+	{"medium", "中图标", 46, 84, fileGlyph("M5 5h5v5H5z M14 5h5v5h-5z M5 14h5v5H5z M14 14h5v5h-5z")},
+	{"small", "小图标", 30, 68, fileGlyph("M4 4h3v3H4z M11 4h3v3h-3z M18 4h3v3h-3z M4 11h3v3H4z M11 11h3v3h-3z M18 11h3v3h-3z M4 18h3v3H4z M11 18h3v3h-3z M18 18h3v3h-3z")},
+	{"rack", "文件架", 0, 0, fileGlyph("M3 5v15 M21 5v15 M3 18h18 M3 11h18 M6 6h5v5H6z M13 13h5v5h-5z")},
 }
 
 func (a *application) forgetEntryCallbacks() {

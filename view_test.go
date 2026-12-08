@@ -47,8 +47,8 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 				}
 			}
 			last, _ := view.Find("退出")
-			if rightInset, bottomInset := trayMenuWidth-item.X-item.W, trayMenuHeight-last.Y-last.H; rightInset > 12 || bottomInset > 12 {
-				t.Fatalf("menu leaves too much space between its visible edge and the tray: right %.1f, bottom %.1f", rightInset, bottomInset)
+			if bottomInset := trayMenuHeight - last.Y - last.H; item.X > 12 || bottomInset > 12 {
+				t.Fatalf("menu leaves too much space between its visible edge and the tray: left %.1f, bottom %.1f", item.X, bottomInset)
 			}
 			view.Key(0, ui.KeyEscape)
 			if open.Peek() || view.HasText("打开文件架") {
@@ -61,12 +61,13 @@ func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
 func TestTrayMenuCanAlignToIconAboveFlyout(t *testing.T) {
 	a := testApp(t)
 	open := ui.NewSignal(true)
+	const iconLeft = 24
 	view := newUITester(func() {
-		a.drawFloatingMenu(open, a.trayActions, ui.Point{X: trayMenuWidth, Y: -16})
+		a.drawFloatingMenu(open, a.trayActions, ui.Point{X: iconLeft, Y: -16})
 	}, trayMenuWidth, trayMenuHeight)
 	item, ok := view.Find("打开文件架")
-	if !ok || item.Y > 12 || trayMenuWidth-item.X-item.W > 12 {
-		t.Fatalf("menu should follow an icon at the top right: %+v", item)
+	if !ok || item.Y > 12 || item.X < iconLeft || item.X > iconLeft+8 {
+		t.Fatalf("the panel should start at the icon's left edge: %+v", item)
 	}
 }
 

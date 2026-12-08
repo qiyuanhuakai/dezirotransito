@@ -64,14 +64,14 @@ func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
 	a.state.add([]string{filepath.Join(t.TempDir(), "notes.pdf")})
 	open := ui.NewSignal(true)
 	height := min(580, 40*len(a.shelfActionsMenu())+16)
-	menu := newUITester(func() { a.drawMiniMenu(open, a.shelfActionsMenu) }, miniMenuWidth, height)
+	menu := newUITester(func() { a.drawShelfMenu(open, a.shelfActionsMenu) }, shelfMenuWidth, height)
 	last, ok := menu.Find("清空文件架")
 	if !ok || last.Y <= miniHeight || last.Y+last.H > float32(height) {
 		t.Fatalf("last menu row should be visible beyond the mini shelf's bounds: %+v", last)
 	}
 	img := menu.Image()
 	for y := int(last.Y+last.H) + 6; y < height; y++ {
-		for x := 0; x < miniMenuWidth; x++ {
+		for x := 0; x < shelfMenuWidth; x++ {
 			if img.RGBAAt(x, y).A != 0 {
 				t.Fatalf("floating menu painted a shadow below the last row at (%d, %d)", x, y)
 			}
@@ -85,6 +85,26 @@ func TestMiniPopupsUseIndependentContentBounds(t *testing.T) {
 	bounds, ok := tip.Find(label)
 	if !ok || bounds.W <= miniWidth || bounds.X+bounds.W > miniTipWidth {
 		t.Fatalf("tooltip should use the width of its own floating window: %+v", bounds)
+	}
+}
+
+func TestShelfActionsScrollbarReachesLastAction(t *testing.T) {
+	a := testApp(t)
+	a.state.add([]string{filepath.Join(t.TempDir(), "notes.pdf")})
+	open := ui.NewSignal(true)
+	const height = 150
+	menu := newUITester(func() { a.drawShelfMenu(open, a.toolbarActions) }, shelfMenuWidth, height)
+	last, ok := menu.Find("清空文件架")
+	if !ok || last.Y < height {
+		t.Fatalf("the last menu item must start outside the short viewport: %+v", last)
+	}
+	x := float32(shelfMenuWidth - shelfMenuMargin - 4)
+	menu.Press(ui.Point{X: x, Y: 16}, 0)
+	menu.MoveTo(ui.Point{X: x, Y: height - 5})
+	menu.Release(ui.Point{X: x, Y: height - 5})
+	if err := menu.Click("清空文件架"); err != nil || len(a.state.Entries) != 0 || open.Peek() {
+		last, _ = menu.Find("清空文件架")
+		t.Fatalf("dragging the scrollbar did not make the last command available: %+v, %v", last, err)
 	}
 }
 

@@ -114,16 +114,18 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 		if a.view == "" && !mini {
 			a.expandedShelf = mygo.Rectangle{Width: int(w), Height: int(h)}
 		}
-		if a.miniMode && !mini && (a.miniMenuWindow != nil || a.miniHint.text != "") {
+		if a.miniMode != mini && (a.shelfMenuWindow != nil || a.miniHint.text != "") {
+			menu := a.shelfMenuWindow
 			time.AfterFunc(0, func() {
 				mygo.RunOnMain(func() {
-					if !a.miniMode {
-						a.closeMiniPopups()
+					if a.miniMode == mini && a.shelfMenuWindow == menu {
+						a.dismissShelfPopups()
 					}
 				})
 			})
 		}
 		a.miniMode = mini
+		a.shelfDropZone, a.destinationDropZone = nil, nil
 		if mini {
 			a.drawMini(kit, compact, miniProgress)
 			return
@@ -225,7 +227,7 @@ func (a *application) drawHeader(kit uikit.Kit, title string, condensed bool, co
 		})
 		if a.view == "" {
 			p := &a.state.Preferences
-			attachDropdown(headerButton(kit, "list", tr("排列方式"), false, condensed, compact), a.layoutMenu)
+			attachDropdown(headerButton(kit, "list", tr("排列方式"), false, condensed, compact), a.drawLayoutMenu)
 			headerButton(kit, "pin", tr("保持展开"), p.Pinned, condensed, compact).OnClick(a.togglePin)
 			headerButton(kit, "tag", tr("标签管理"), false, condensed, compact).OnClick(func() { a.openTagManager(nil) })
 			headerButton(kit, "settings", tr("设置"), false, condensed, compact).OnClick(a.openSettings)
@@ -343,9 +345,7 @@ func (a *application) drawActions(kit uikit.Kit, condensed bool) {
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
 		}
-		attachDropdown(kit.IconButton(ui.Current(), "more", tr("文件架操作"), false, false), func() []uikit.MenuAction {
-			return append([]uikit.MenuAction{{Label: tr("迷你文件架"), Run: a.shrinkShelf}}, a.shelfActionsMenu()...)
-		})
+		a.attachShelfActions(kit.IconButton(ui.Current(), "more", tr("文件架操作"), false, false))
 	})
 }
 
@@ -618,11 +618,9 @@ func (a *application) drawEdgeContent(kind string) {
 		active = active && !a.dragging
 		over.Set(active)
 		a.setEdgeHover(active)
-	}).OnDataDrop(fileDrop, func(drop transfer.Drop) {
+	}).OnDataDrop(shelfDrop, func(drop transfer.Drop) {
 		if !a.dragging {
-			if paths, err := drop.Data.Files(); err == nil {
-				a.receiveEdgeFiles(paths)
-			}
+			a.receiveShelfDrop(drop.Data, a.receiveEdgeFiles)
 		}
 	}).OnHover(func(in bool) {
 		if !over.Peek() {
@@ -682,7 +680,7 @@ func (a *application) receiveEdgeFiles(paths []string) {
 
 func (a *application) receiveShelf(surface ui.Element) *ui.Signal[bool] {
 	over := ui.NewSignal(false)
-	surface.OnDataDragOver(func(_ transfer.Offer, active bool) {
+	setHover := func(active bool) {
 		active = active && !a.dragging
 		over.Set(active)
 		if a.shelfHover != active {
@@ -691,13 +689,11 @@ func (a *application) receiveShelf(surface ui.Element) *ui.Signal[bool] {
 				a.armPassive()
 			}
 		}
-	}).OnDataDrop(fileDrop, func(drop transfer.Drop) {
+	}
+	a.shelfDropZone = &fileDropZone{element: surface, hover: setHover, receive: a.receiveFiles, importFiles: true}
+	surface.OnDataDragOver(func(_ transfer.Offer, active bool) { setHover(active) }).OnDataDrop(shelfDrop, func(drop transfer.Drop) {
 		if !a.dragging {
-			if paths, err := drop.Data.Files(); err == nil {
-				a.receiveFiles(paths)
-			} else {
-				a.note(tr("拖入内容没有可暂存的本地文件"))
-			}
+			a.receiveShelfDrop(drop.Data, a.receiveFiles)
 		}
 	})
 	return over

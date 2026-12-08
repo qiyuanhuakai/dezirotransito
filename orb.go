@@ -272,9 +272,9 @@ func (a *application) drawOrbWithDrag(startDrag func([]string, bool)) {
 		incoming.Set(over)
 		a.setEdgeHover(over)
 		a.trackOrb(over || g.pressed)
-	}).OnDataDrop(fileDrop, func(drop transfer.Drop) {
-		if paths, err := drop.Data.Files(); err == nil && !a.dragging {
-			a.receiveEdgeFiles(paths)
+	}).OnDataDrop(shelfDrop, func(drop transfer.Drop) {
+		if !a.dragging {
+			a.receiveShelfDrop(drop.Data, a.receiveEdgeFiles)
 		}
 	}).OnHover(func(in bool) {
 		if !in {

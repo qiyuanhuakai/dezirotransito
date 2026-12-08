@@ -13,6 +13,7 @@ import (
 )
 
 func (a *application) drawTransfer(kit uikit.Kit) {
+	a.destinationDropZone = nil
 	running := a.cancel != nil
 	p := &a.state.Preferences
 	if !running && (a.hasTargets() || len(a.state.History) > 0) {
@@ -48,7 +49,7 @@ func (a *application) drawTransfer(kit uikit.Kit) {
 			}
 			if !running {
 				settingsCard(kit, tr("复制或移动"), nil, func() {
-					a.drawDestination(kit)
+					a.drawDestination(kit, panel)
 					settingsGroup(func() {
 						kit.SettingsLabel(ui.Current(), tr("传输引擎"))
 						engine := ui.NewSignal(p.Engine)
@@ -81,7 +82,7 @@ func (a *application) drawTransfer(kit uikit.Kit) {
 	})
 }
 
-func (a *application) drawDestination(kit uikit.Kit) {
+func (a *application) drawDestination(kit uikit.Kit, panel ui.Element) {
 	label := a.destination
 	if label == "" {
 		label = tr("选择或拖入一个文件夹")
@@ -110,6 +111,7 @@ func (a *application) drawDestination(kit uikit.Kit) {
 		},
 	}).Style(s.Width(s.Fill))
 	over := ui.NewSignal(false)
+	a.destinationDropZone = &fileDropZone{element: target, clip: panel, hover: over.Set, receive: a.setDestination}
 	target.OnDataDragOver(func(_ transfer.Offer, active bool) { over.Set(active) }).
 		Style(s.Dynamic(func() s.Attr {
 			if over.Get() {

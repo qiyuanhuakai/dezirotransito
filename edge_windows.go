@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	presets "github.com/qiyuanhuakai/deziro-ui/packages/ui-presets"
 	"golang.org/x/sys/windows"
 )
@@ -97,7 +98,11 @@ func newWindowsEdge(a *application, options mygo.WindowOptions) *windowsEdge {
 	}
 	edge := &windowsEdge{hwnd: hwnd, app: a}
 	nativeEdges[hwnd] = edge
-	edge.drop = registerEdgeDropTarget(hwnd)
+	zone := &fileDropZone{importFiles: true, receive: a.receiveEdgeFiles, hover: func(active bool) {
+		a.setEdgeHover(active)
+		edge.Invalidate()
+	}}
+	edge.drop = registerEdgeDropTarget(hwnd, a, func(ui.Point) *fileDropZone { return zone }, false)
 	if edge.drop == nil {
 		edge.Destroy()
 		return nil

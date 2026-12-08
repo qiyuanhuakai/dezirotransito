@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/sys/windows"
 )
 
@@ -33,15 +34,25 @@ var (
 	edgeURIFormat        = sync.OnceValue(func() uint16 { return registerEdgeFormat(string(transfer.URIList)) })
 	edgeFileListFormat   = sync.OnceValue(func() uint16 { return registerEdgeFormat(string(transfer.FileList)) })
 	edgeURLFormat        = sync.OnceValue(func() uint16 { return registerEdgeFormat("UniformResourceLocatorW") })
+	dropDescriptorFormat = sync.OnceValue(func() uint16 { return registerEdgeFormat("FileGroupDescriptorW") })
+	dropContentsFormat   = sync.OnceValue(func() uint16 { return registerEdgeFormat("FileContents") })
+	dropIgnoreContents   = sync.OnceValue(func() uint16 { return registerEdgeFormat("chromium/x-ignore-file-contents") })
+	dropPNGFormat        = sync.OnceValue(func() uint16 { return registerEdgeFormat("PNG") })
+	dropMIMEPNGFormat    = sync.OnceValue(func() uint16 { return registerEdgeFormat(string(transfer.PNG)) })
+	dropFindChild        = user32.NewProc("FindWindowExW")
+	dropScreenToClient   = user32.NewProc("ScreenToClient")
 	iidEdgeUnknown       = windows.GUID{Data4: [8]byte{0xc0, 0, 0, 0, 0, 0, 0, 0x46}}
 	iidEdgeDropTarget    = windows.GUID{Data1: 0x122, Data4: iidEdgeUnknown.Data4}
 )
 
 const (
 	edgeDropCopy       = 1
+	edgeDropLink       = 4
 	edgeFormatFileDrop = 15 // CF_HDROP
 	edgeGetData        = 3  // IDataObject::GetData
 	edgeQueryGetData   = 5  // IDataObject::QueryGetData
+	dropGlobal         = 1  // TYMED_HGLOBAL
+	dropStream         = 4  // TYMED_ISTREAM
 )
 
 type edgeDropTarget struct {
@@ -49,7 +60,16 @@ type edgeDropTarget struct {
 	refs    atomic.Int32
 	pin     runtime.Pinner
 	hwnd    uintptr
-	format  uint16
+	app     *application
+	zoneAt  func(ui.Point) *fileDropZone
+	active  *fileDropZone
+	offer   dropOffer
+}
+
+type dropOffer struct {
+	localFiles   []uint16
+	virtualFiles bool
+	image        uint16
 }
 
 type edgeDataObject struct {
@@ -69,16 +89,56 @@ type edgeMedium struct {
 	handle, releaser uintptr
 }
 
-func registerEdgeDropTarget(hwnd uintptr) *edgeDropTarget {
+func (a *application) installShelfDropTarget() {
+	a.installWindowDropTarget(a.window, func(point ui.Point) *fileDropZone {
+		if a.view == "" {
+			if zone := a.shelfDropZone; zone != nil && zone.element.Bounds().Contains(point) {
+				return zone
+			}
+			return nil
+		}
+		if zone := a.destinationDropZone; a.view == "transfer" && a.transferTab != "quick" && a.transferTab != "history" && a.cancel == nil && zone != nil && zone.element.Bounds().Contains(point) && zone.clip.Bounds().Contains(point) {
+			return zone
+		}
+		return nil
+	})
+}
+
+func (a *application) installOrbDropTarget(window *mygo.Window) {
+	zone := &fileDropZone{importFiles: true, receive: a.receiveEdgeFiles, hover: func(active bool) {
+		a.setEdgeHover(active)
+		a.trackOrb(active || a.orbDrag.pressed)
+	}}
+	a.installWindowDropTarget(window, func(ui.Point) *fileDropZone { return zone })
+}
+
+func (a *application) installWindowDropTarget(window *mygo.Window, zoneAt func(ui.Point) *fileDropZone) {
+	class := windows.StringToUTF16Ptr("MyGoSurface")
+	hwnd, _, _ := dropFindChild.Call(window.NativeHandle(), 0, uintptr(unsafe.Pointer(class)), 0)
+	if hwnd == 0 {
+		return
+	}
+	// MyGo's generic drop target accepts path lists and bitmaps, but it
+	// cannot request the indexed FileContents representations from the shell.
+	// Replace it on our own native surfaces, where these zones own all drops.
+	if target := registerEdgeDropTarget(hwnd, a, zoneAt, true); target != nil {
+		window.OnClosed(func() { target.revoke(hwnd) })
+	}
+}
+
+func registerEdgeDropTarget(hwnd uintptr, a *application, zoneAt func(ui.Point) *fileDropZone, replace bool) *edgeDropTarget {
 	status, _, _ := edgeOLEInitialize.Call(0)
 	if int32(status) < 0 {
 		return nil
 	}
 	edgeDropOnce.Do(func() { edgeDropMethods = newEdgeDropMethods() })
-	t := &edgeDropTarget{hwnd: hwnd, methods: edgeDropMethods}
+	t := &edgeDropTarget{hwnd: hwnd, methods: edgeDropMethods, app: a, zoneAt: zoneAt}
 	t.refs.Store(1)
 	t.pin.Pin(t)
 	t.pin.Pin(t.methods)
+	if replace {
+		edgeRevokeDragDrop.Call(hwnd)
+	}
 	status, _, _ = edgeRegisterDragDrop.Call(hwnd, uintptr(unsafe.Pointer(t)))
 	if status != 0 {
 		t.release()
@@ -120,61 +180,101 @@ func newEdgeDropMethods() *[7]uintptr {
 		}),
 		syscall.NewCallback((*edgeDropTarget).addRef),
 		syscall.NewCallback((*edgeDropTarget).release),
-		syscall.NewCallback(func(t *edgeDropTarget, data *edgeDataObject, _, _ uintptr, effect *uint32) uintptr {
-			t.format = 0
-			if *effect&edgeDropCopy != 0 {
-				t.format = edgeFileFormat(data)
-			}
-			t.dragOver(effect)
+		syscall.NewCallback(func(t *edgeDropTarget, data *edgeDataObject, _, point uintptr, effect *uint32) uintptr {
+			t.offer = readDropOffer(data)
+			t.dragOver(point, effect)
 			return 0
 		}),
-		syscall.NewCallback(func(t *edgeDropTarget, _, _ uintptr, effect *uint32) uintptr {
-			t.dragOver(effect)
+		syscall.NewCallback(func(t *edgeDropTarget, _, point uintptr, effect *uint32) uintptr {
+			t.dragOver(point, effect)
 			return 0
 		}),
 		syscall.NewCallback(func(t *edgeDropTarget) uintptr {
 			t.leave()
 			return 0
 		}),
-		syscall.NewCallback(func(t *edgeDropTarget, data *edgeDataObject, _, _ uintptr, effect *uint32) uintptr {
-			e := nativeEdges[t.hwnd]
-			var paths []string
-			if e != nil && !e.app.dragging && *effect&edgeDropCopy != 0 {
-				if format := edgeFileFormat(data); format != 0 {
-					paths = edgeReadFiles(data, format)
-				}
-			}
-			*effect = 0
-			if len(paths) > 0 {
-				*effect = edgeDropCopy
-				// Return to OLE before creating or activating another window.
-				time.AfterFunc(0, func() {
-					mygo.RunOnMain(func() { e.app.receiveEdgeFiles(paths) })
-				})
-			}
-			t.leave()
+		syscall.NewCallback(func(t *edgeDropTarget, data *edgeDataObject, _, point uintptr, effect *uint32) uintptr {
+			t.drop(data, point, effect)
 			return 0
 		}),
 	}
 }
 
-func (t *edgeDropTarget) dragOver(effect *uint32) {
-	e := nativeEdges[t.hwnd]
-	accept := e != nil && !e.app.dragging && t.format != 0 && *effect&edgeDropCopy != 0
-	*effect = 0
-	if accept {
-		*effect = edgeDropCopy
+func (t *edgeDropTarget) target(point uintptr, allowed uint32) (*fileDropZone, uint32) {
+	if t.app.dragging {
+		return nil, 0
 	}
-	if e != nil && accept != e.app.edgeHover {
-		e.app.setEdgeHover(accept)
-		e.Invalidate()
+	p := struct{ x, y int32 }{int32(uint32(point)), int32(point >> 32)}
+	ok, _, _ := dropScreenToClient.Call(t.hwnd, uintptr(unsafe.Pointer(&p)))
+	if ok == 0 {
+		return nil, 0
+	}
+	dpi, _, _ := dpiForWindow.Call(t.hwnd)
+	if dpi == 0 {
+		dpi = 96
+	}
+	zone := t.zoneAt(ui.Point{X: float32(p.x) * 96 / float32(dpi), Y: float32(p.y) * 96 / float32(dpi)})
+	if zone == nil {
+		return nil, 0
+	}
+	if allowed&edgeDropCopy != 0 && (len(t.offer.localFiles) > 0 || zone.importFiles && (t.offer.virtualFiles || t.offer.image != 0)) {
+		return zone, edgeDropCopy
+	}
+	if allowed&edgeDropLink != 0 && len(t.offer.localFiles) > 0 && t.offer.localFiles[0] == edgeFormatFileDrop {
+		return zone, edgeDropLink
+	}
+	return nil, 0
+}
+
+func (t *edgeDropTarget) setActive(zone *fileDropZone) {
+	if zone == t.active {
+		return
+	}
+	if t.active != nil {
+		t.active.hover(false)
+	}
+	t.active = zone
+	if zone != nil {
+		zone.hover(true)
 	}
 }
 
+func (t *edgeDropTarget) dragOver(point uintptr, effect *uint32) {
+	zone, operation := t.target(point, *effect)
+	*effect = operation
+	t.setActive(zone)
+}
+
 func (t *edgeDropTarget) leave() {
-	t.format = 0
-	effect := uint32(0)
-	t.dragOver(&effect)
+	t.setActive(nil)
+	t.offer = dropOffer{}
+}
+
+func (t *edgeDropTarget) drop(data *edgeDataObject, point uintptr, effect *uint32) {
+	zone, operation := t.target(point, *effect)
+	*effect = 0
+	offer := t.offer
+	t.leave()
+	if zone == nil {
+		return
+	}
+	paths, importFailed := t.app.readNativeDrop(data, offer, zone.importFiles && operation == edgeDropCopy)
+	if len(paths) > 0 {
+		*effect = operation
+	}
+	// Finish OLE callbacks before creating or activating any windows.
+	time.AfterFunc(0, func() {
+		mygo.RunOnMain(func() {
+			if len(paths) > 0 {
+				zone.receive(paths)
+			}
+			if importFailed {
+				t.app.note(tr("无法保存拖入的文件"))
+			} else if len(paths) == 0 && zone.importFiles {
+				t.app.note(tr("拖入内容没有可暂存的本地文件"))
+			}
+		})
+	})
 }
 
 func registerEdgeFormat(name string) uint16 {
@@ -183,33 +283,50 @@ func registerEdgeFormat(name string) uint16 {
 	return uint16(format)
 }
 
-func edgeFileFormat(data *edgeDataObject) uint16 {
-	if data == nil {
-		return 0
-	}
+func readDropOffer(data *edgeDataObject) dropOffer {
+	var offer dropOffer
 	for _, id := range []uint16{edgeFormatFileDrop, edgeFileListFormat(), edgeURIFormat(), edgeURLFormat()} {
-		if id == 0 {
-			continue
-		}
-		format := edgeFormat{id: id, aspect: 1, index: -1, tymed: 1}
-		status, _, _ := syscall.SyscallN(data.methods[edgeQueryGetData], uintptr(unsafe.Pointer(data)), uintptr(unsafe.Pointer(&format)))
-		if status == 0 {
-			return id
+		if data.has(id, -1, dropGlobal) {
+			offer.localFiles = append(offer.localFiles, id)
 		}
 	}
-	return 0
+	offer.virtualFiles = data.has(dropDescriptorFormat(), -1, dropGlobal) && !data.has(dropIgnoreContents(), -1, dropGlobal)
+	for _, id := range []uint16{dropPNGFormat(), dropMIMEPNGFormat(), dropDIBV5, dropDIB} {
+		if data.has(id, -1, dropGlobal|dropStream) {
+			offer.image = id
+			break
+		}
+	}
+	return offer
+}
+
+func (data *edgeDataObject) has(id uint16, index int32, tymed uint32) bool {
+	if data == nil || id == 0 {
+		return false
+	}
+	format := edgeFormat{id: id, aspect: 1, index: index, tymed: tymed}
+	status, _, _ := syscall.SyscallN(data.methods[edgeQueryGetData], uintptr(unsafe.Pointer(data)), uintptr(unsafe.Pointer(&format)))
+	return status == 0
+}
+
+func (data *edgeDataObject) get(id uint16, index int32, tymed uint32) (edgeMedium, bool) {
+	format := edgeFormat{id: id, aspect: 1, index: index, tymed: tymed}
+	var medium edgeMedium
+	status, _, _ := syscall.SyscallN(data.methods[edgeGetData], uintptr(unsafe.Pointer(data)), uintptr(unsafe.Pointer(&format)), uintptr(unsafe.Pointer(&medium)))
+	return medium, status == 0
+}
+
+func releaseDropMedium(medium *edgeMedium) {
+	edgeReleaseMedium.Call(uintptr(unsafe.Pointer(medium)))
 }
 
 func edgeReadFiles(data *edgeDataObject, id uint16) []string {
-	format := edgeFormat{id: id, aspect: 1, index: -1, tymed: 1}
-	var medium edgeMedium
-	status, _, _ := syscall.SyscallN(data.methods[edgeGetData], uintptr(unsafe.Pointer(data)),
-		uintptr(unsafe.Pointer(&format)), uintptr(unsafe.Pointer(&medium)))
-	if status != 0 {
+	medium, ok := data.get(id, -1, dropGlobal)
+	if !ok {
 		return nil
 	}
-	defer func() { edgeReleaseMedium.Call(uintptr(unsafe.Pointer(&medium))) }()
-	if medium.tymed != 1 || medium.handle == 0 {
+	defer releaseDropMedium(&medium)
+	if medium.tymed != dropGlobal || medium.handle == 0 {
 		return nil
 	}
 	size, _, _ := edgeGlobalSize.Call(medium.handle)
@@ -219,17 +336,10 @@ func edgeReadFiles(data *edgeDataObject, id uint16) []string {
 	if id == edgeFormatFileDrop {
 		return edgeReadFileDrop(medium.handle)
 	}
-	address, _, _ := edgeGlobalLock.Call(medium.handle)
-	if address == 0 {
+	raw, err := medium.readBytes(32 << 20)
+	if err != nil {
 		return nil
 	}
-	defer edgeGlobalUnlock.Call(medium.handle)
-	buffer := make([]byte, size)
-	var n uintptr
-	if windows.ReadProcessMemory(windows.CurrentProcess(), address, &buffer[0], size, &n) != nil {
-		return nil
-	}
-	raw := buffer[:n]
 	if id == edgeURLFormat() {
 		wide := make([]uint16, len(raw)/2)
 		for i := range wide {

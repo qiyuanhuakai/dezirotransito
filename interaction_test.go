@@ -285,6 +285,27 @@ func TestThemedDropdownSelectsLayoutWithKeyboard(t *testing.T) {
 	}
 }
 
+func TestLayoutMenuCanScrollInShortShelf(t *testing.T) {
+	a := testApp(t)
+	v := newUITester(a.draw, shelfWidth, minShelfListHeight)
+	if err := v.Click("排列方式"); err != nil {
+		t.Fatal(err)
+	}
+	first, ok := v.Find("内容")
+	if !ok {
+		t.Fatal("layout menu did not open")
+	}
+	last, ok := v.Find("文件架")
+	if !ok || last.Y+last.H/2 < minShelfListHeight {
+		t.Fatalf("the short shelf should require scrolling to reach the last layout: %+v", last)
+	}
+	v.Scroll(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2}, 0, 320)
+	v.Advance(250 * time.Millisecond)
+	if err := v.Click("文件架"); err != nil || a.state.Preferences.Layout != "rack" {
+		t.Fatalf("cannot scroll to and select the last layout: %v, %q", err, a.state.Preferences.Layout)
+	}
+}
+
 func TestRestoreSettingsUsesThemedConfirmation(t *testing.T) {
 	a := testApp(t)
 	a.view, a.settingsTab = "settings", "system"

@@ -442,5 +442,6 @@
   "文件图标上限": "File icon limit",
   "文件详情": "File details",
   "悬停展开半环": "Show quick rings on hover",
-  "应用图标": "App icon"
+  "应用图标": "App icon",
+  "无法保存拖入的文件": "Could not save all dropped files"
 }

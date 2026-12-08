@@ -10,10 +10,7 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
-const (
-	miniMenuWidth = 280
-	miniTipWidth  = 280
-)
+const miniTipWidth = 280
 
 type miniTooltip struct {
 	text   string
@@ -50,28 +47,11 @@ func (a *application) attachMiniMenu(kit uikit.Kit, target ui.Element) {
 		time.AfterFunc(0, func() {
 			mygo.RunOnMain(func() {
 				if a.window == parent && a.miniMode && a.shelfVisible() {
-					a.showMiniMenu(anchor)
+					a.showShelfMenu(anchor, mygo.PlacementBottomStart, a.shelfActionsMenu)
 				}
 			})
 		})
 	})
-}
-
-func (a *application) showMiniMenu(anchor mygo.Rectangle) {
-	a.closeMiniTooltip()
-	showMenuFlyout(&a.miniMenuWindow, mygo.FlyoutOptions{
-		Parent: a.window, Anchor: anchor, Placement: mygo.PlacementBottomStart, Gap: 3,
-		Width: miniMenuWidth, Height: min(580, 40*len(a.shelfActionsMenu())+16),
-	}, a.drawMiniMenu, a.shelfActionsMenu, func() {
-		if !a.closingApp && a.shelfVisible() {
-			a.invalidateShelf()
-			a.armBlur()
-		}
-	})
-}
-
-func (a *application) drawMiniMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction) {
-	a.drawFloatingMenu(open, actions, ui.Point{})
 }
 
 func (a *application) miniTooltipFor(target ui.Element, label string) {
@@ -81,7 +61,7 @@ func (a *application) miniTooltipFor(target ui.Element, label string) {
 		target.Tooltip(label)
 		return
 	}
-	if a.dragging || a.miniMenuWindow != nil {
+	if a.dragging || a.shelfMenuWindow != nil {
 		return
 	}
 	// Reuse the UI's hover delay, keyboard focus and Escape handling.
@@ -117,7 +97,7 @@ func (a *application) syncMiniTooltip(hint miniTooltip) {
 				a.miniTipWindow.Destroy()
 				a.miniTipWindow = nil
 			}
-			if hint.text != "" && a.miniMode && a.shelfVisible() && a.miniMenuWindow == nil && !a.dragging {
+			if hint.text != "" && a.miniMode && a.shelfVisible() && a.shelfMenuWindow == nil && !a.dragging {
 				a.showMiniTooltip(hint)
 			}
 		})
@@ -157,11 +137,10 @@ func (a *application) closeMiniTooltip() {
 	}
 }
 
-func (a *application) closeMiniPopups() {
-	a.miniMode = false
+func (a *application) dismissShelfPopups() {
 	a.closeMiniTooltip()
-	if w := a.miniMenuWindow; w != nil {
-		a.miniMenuWindow = nil
+	if w := a.shelfMenuWindow; w != nil {
+		a.shelfMenuWindow = nil
 		w.Destroy()
 	}
 }
