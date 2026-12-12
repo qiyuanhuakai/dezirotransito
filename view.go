@@ -56,6 +56,7 @@ const (
 const minShelfListHeight = 148
 
 func (a *application) draw() {
+	ui.OnCleanup(func() { a.scrollPositions = nil })
 	if a.shelfRevision == nil {
 		a.shelfRevision = ui.NewSignal(uint64(0))
 	}
@@ -138,6 +139,8 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 				a.drawSettings(kit)
 				if a.restoreSettingsOpen {
 					a.drawRestoreConfirmation(kit)
+				} else if a.storage.confirm {
+					a.drawMigrationConfirmation(kit)
 				} else if a.updateState.prompt {
 					a.drawUpdatePrompt(kit)
 				}
@@ -153,7 +156,9 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 				a.drawShelf(kit, condensed)
 			}
 			status := a.status
-			if status == "" && a.copyCancel != nil {
+			if status == "" && a.storage.migrating {
+				status = a.storage.status
+			} else if status == "" && a.copyCancel != nil {
 				status = tr("正在保存副本…")
 			}
 			if a.saveIssue != "" {
@@ -169,7 +174,7 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 }
 
 func button(kit uikit.Kit, label string, fn func()) ui.Element {
-	return kit.Button(ui.Current(), uikit.ButtonOptions{Label: label}).OnClick(fn)
+	return kit.CompactSettingsAction(ui.Current(), label, false).OnClick(fn)
 }
 
 func (a *application) shelfHeaderTitle(condensed bool) (title string, fits bool) {
@@ -600,6 +605,7 @@ func (a *application) relocate(entry shelfEntry, directory bool) {
 	next := sourceRecord(paths[0])
 	next.Previous = r.Source
 	next.Version, next.Name, next.Saved = r.Version, r.Name, r.Saved
+	next.Storage = r.Storage
 	if a.state.Records[id] != r || !a.replaceRecord(id, next) {
 		a.note(tr("此位置已在文件架中"))
 		return

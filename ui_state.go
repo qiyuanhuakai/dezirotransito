@@ -37,16 +37,15 @@ func (a *application) applyPendingEntryScroll() {
 }
 
 func (a *application) keepScroll(el ui.Element, key string) {
-	state := ui.NewScrollState()
-	at := a.scrollPositions[key]
-	state.ScrollTo(at.X, at.Y)
-	el.TrackScroll(state)
-	ui.OnCleanup(func() {
-		if a.scrollPositions == nil {
-			a.scrollPositions = make(map[string]ui.Point)
-		}
-		a.scrollPositions[key] = ui.Untrack(func() ui.Point { return ui.Point{X: state.X(), Y: state.Y()} })
-	})
+	// A replacement view can be built before the previous view's cleanup.
+	// Bind the live state so the first layout already has the current offset.
+	if a.scrollPositions == nil {
+		a.scrollPositions = make(map[string]*ui.ScrollState)
+	}
+	if a.scrollPositions[key] == nil {
+		a.scrollPositions[key] = ui.NewScrollState()
+	}
+	el.TrackScroll(a.scrollPositions[key])
 }
 
 // The file and preference models are also used while the windows are closed.

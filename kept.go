@@ -52,11 +52,15 @@ func (a *application) startCopies() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.copyCancel = cancel
 	a.beginBackgroundWork()
-	statePath := a.statePath
+	statePath, dir := a.statePath, a.state.CopyDirectory
 	go func() {
 		defer cancel()
 		for i := range jobs {
-			jobs[i].after, jobs[i].err = captureCopy(ctx, statePath, jobs[i].before)
+			target := dir
+			if jobs[i].before.Version != "" {
+				target = jobs[i].before.Storage
+			}
+			jobs[i].after, jobs[i].err = captureCopyTo(ctx, statePath, jobs[i].before, target)
 		}
 		mygo.RunOnMain(func() {
 			a.copyCancel = nil
@@ -69,16 +73,20 @@ func (a *application) startCopies() {
 			} else {
 				a.note(fmt.Sprintf(tr("已保留 %d 项"), count))
 			}
-			if len(a.keepQueue) > 0 && !a.pending {
-				a.startCopies()
-				return
-			}
-			a.finishBackgroundWork()
-			if a.pending && a.cancel == nil && a.archiveCancel == nil {
-				mygo.App.Quit()
-			}
+			a.finishCopyQueue()
 		})
 	}()
+}
+
+func (a *application) finishCopyQueue() {
+	if len(a.keepQueue) > 0 && !a.pending {
+		a.startCopies()
+		return
+	}
+	a.finishBackgroundWork()
+	if a.pending && a.cancel == nil && a.archiveCancel == nil {
+		mygo.App.Quit()
+	}
 }
 
 func (a *application) commitCopies() error {
@@ -92,6 +100,10 @@ func (a *application) commitCopies() error {
 }
 
 func (a *application) publishCopies(jobs []keepRequest) (int, error) {
+	return a.publishAndRetire(jobs, a.recycleVersion)
+}
+
+func (a *application) publishAndRetire(jobs []keepRequest, retire func(fileRecord) error) (int, error) {
 	var failed error
 	var ready []keepRequest
 	for _, j := range jobs {
@@ -107,18 +119,19 @@ func (a *application) publishCopies(jobs []keepRequest) (int, error) {
 		}
 		if a.state.Records[j.id] != j.before || !a.replaceRecord(j.id, j.after) {
 			failed = sourceChanged(j.before.Source)
-			_ = os.RemoveAll(filepath.Dir(j.after.path(a.statePath)))
+			cleanupStaged(a.statePath, []keepRequest{j})
 			continue
 		}
 		ready = append(ready, j)
 	}
 	a.state.syncRecords(a.keeping, a.undo...)
 	if len(ready) > 0 {
+		a.storage.invalidate()
 		if err := a.commitCopies(); err != nil {
 			for _, j := range ready {
 				a.replaceRecord(j.id, j.before)
-				_ = os.RemoveAll(filepath.Dir(j.after.path(a.statePath)))
 			}
+			cleanupStaged(a.statePath, ready)
 			a.save()
 			return 0, err
 		}
@@ -126,7 +139,7 @@ func (a *application) publishCopies(jobs []keepRequest) (int, error) {
 			if j.before.Version == "" {
 				continue
 			}
-			if err := a.recycleVersion(j.before); err != nil {
+			if err := retire(j.before); err != nil {
 				// If the OS cannot recycle a large version, keep it accessible.
 				id := rand.Text()
 				a.state.Records[id] = j.before
@@ -150,7 +163,7 @@ func (a *application) recycleVersion(r fileRecord) error {
 		return fs.ErrPermission
 	}
 	path := r.path(a.statePath)
-	for _, dir := range []string{copyRoot(a.statePath), filepath.Dir(path)} {
+	for _, dir := range []string{storageRoot(a.statePath, r.Storage), filepath.Dir(path)} {
 		if err := checkedDir(dir); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -223,6 +236,7 @@ func (a *application) discardVersion(id string) {
 
 // Unlink the managed version, merging links if the original was added again.
 func (a *application) releaseVersion(id string) {
+	a.storage.invalidate()
 	r := a.state.Records[id]
 	oldKey := pathKey(r.path(a.statePath))
 	if !a.recordLinked(id) {
@@ -232,6 +246,7 @@ func (a *application) releaseVersion(id string) {
 		return
 	}
 	r.Version, r.Name, r.Saved = "", "", 0
+	r.Storage = ""
 	if !a.replaceRecord(id, r) {
 		other := a.state.byPath[pathKey(r.Source)]
 		delete(a.state.byPath, oldKey)

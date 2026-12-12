@@ -78,6 +78,8 @@ type shelfEntry struct {
 }
 
 type shelfState struct {
+	copyRoots       map[string]bool
+	CopyDirectory   string `json:"copyDirectory,omitempty"`
 	migratedRecords bool
 	Records         map[string]fileRecord `json:"records,omitempty"`
 	byPath          map[string]string
@@ -148,6 +150,9 @@ func loadShelf(path string) (shelfState, error) {
 		job.Active = false
 	}
 	loaded.normalizeTransfers()
+	if !filepath.IsAbs(loaded.CopyDirectory) {
+		loaded.CopyDirectory = ""
+	}
 	loaded.migratedRecords = len(loaded.Records) == 0 && (len(loaded.Entries) > 0 || len(loaded.Tags) > 0)
 	loaded.restoreRecords(path)
 	loaded.normalizeTags()

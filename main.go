@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.2"
+var version = "0.4.3"
 
 const (
 	appName                 = "dezirotransito"
@@ -44,6 +44,7 @@ type application struct {
 	copyCancel         context.CancelFunc
 	discardCopy        string
 	copiesFromSettings bool
+	storage            copyStorage
 
 	stopClipboard   func()
 	idleTimer       *time.Timer
@@ -101,7 +102,7 @@ type application struct {
 	entriesScroll                         entryScroller
 	rackScroll                            entryScroller
 	pendingEntryScroll, pendingRackScroll *int
-	scrollPositions                       map[string]ui.Point
+	scrollPositions                       map[string]*ui.ScrollState
 	writer                                *stateWriter
 	meter                                 *copyMeter
 	canEdge, canShake                     bool
@@ -257,6 +258,7 @@ func main() {
 	})
 	mygo.App.OnQuitCanceled(func() { a.closingApp = false })
 	mygo.App.OnQuit(func() {
+		a.storage.leave()
 		a.stopIdle()
 		if a.updateState.timer != nil {
 			a.updateState.timer.Stop()
@@ -546,6 +548,9 @@ func (a *application) openSettings() {
 }
 
 func (a *application) openDetail(view string) {
+	if view != "settings" {
+		a.storage.leave()
+	}
 	a.dismissShelfPopups()
 	if a.shutdown != nil {
 		a.createShelfWindow()
@@ -572,6 +577,7 @@ func (a *application) openDetail(view string) {
 }
 
 func (a *application) closeDetail() {
+	a.storage.leave()
 	a.dismissShelfPopups()
 	a.restoreSettingsOpen = false
 	a.discardCopy = ""

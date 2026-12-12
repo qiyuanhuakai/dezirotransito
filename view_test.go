@@ -9,6 +9,46 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestResetButtonUsesSettingsTheme(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		for _, mode := range []string{"light", "dark"} {
+			t.Run(material+"/"+mode, func(t *testing.T) {
+				a := testApp(t)
+				p := &a.state.Preferences
+				p.Material, p.Mode, p.SurfaceOpacity = material, mode, 40
+				draw := func(stock bool) *ui.Tester {
+					return newUITester(func() {
+						kit, _ := a.appearance()
+						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(122, 80, 30)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							if stock {
+								kit.CompactSettingsAction(ui.Current(), "恢复默认参数", false)
+							} else {
+								button(kit, "恢复默认参数", func() {})
+							}
+						})
+					}, 200, 60)
+				}
+				reset, stock := draw(false), draw(true)
+				for _, hover := range []bool{false, true} {
+					if hover {
+						for _, v := range []*ui.Tester{reset, stock} {
+							v.MoveTo(ui.Point{X: 100, Y: 30})
+							v.Advance(300 * time.Millisecond)
+						}
+					}
+					got, want := reset.Image(), stock.Image()
+					t.Logf("hover=%t fill=%v", hover, got.RGBAAt(100, 20))
+					for x := 0; x < 200; x++ {
+						if got.RGBAAt(x, 20) != want.RGBAAt(x, 20) {
+							t.Fatalf("button differs from theme at x=%d, hover=%t", x, hover)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestPopulatedShelfRendersWithBothPresets(t *testing.T) {
 	for _, material := range []string{"macos", "liquid-glass"} {
 		for _, mode := range []string{"light", "dark"} {

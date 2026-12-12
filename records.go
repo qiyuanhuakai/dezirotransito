@@ -16,6 +16,7 @@ type fileRecord struct {
 	Identity diskIdentity `json:"identity,omitzero"`
 	Bookmark string       `json:"bookmark,omitempty"`
 	Version  string       `json:"version,omitempty"`
+	Storage  string       `json:"storage,omitempty"`
 	Name     string       `json:"name,omitempty"`
 	Saved    int64        `json:"saved,omitempty"`
 }
@@ -28,15 +29,24 @@ type diskIdentity struct {
 
 func copyRoot(statePath string) string { return filepath.Join(filepath.Dir(statePath), "copies") }
 
+// Empty storage keeps legacy copies relative to the state file. Changing
+// the destination for future copies must never retarget an existing record.
+func storageRoot(statePath, dir string) string {
+	if dir == "" {
+		return copyRoot(statePath)
+	}
+	return filepath.Clean(dir)
+}
+
 func (r fileRecord) path(statePath string) string {
 	if r.Version == "" {
 		return r.Source
 	}
-	return filepath.Join(copyRoot(statePath), r.Version, r.Name)
+	return filepath.Join(storageRoot(statePath, r.Storage), r.Version, r.Name)
 }
 
 func (r fileRecord) valid() bool {
-	if !filepath.IsAbs(r.Source) {
+	if !filepath.IsAbs(r.Source) || r.Storage != "" && !filepath.IsAbs(r.Storage) {
 		return false
 	}
 	if r.Version == "" {
@@ -134,7 +144,14 @@ func (s *shelfState) syncRecords(keeping map[string]bool, undo ...undoEntry) {
 			delete(s.byPath, key)
 		}
 	}
+	s.copyRoots = nil
 	for id, r := range s.Records {
+		if r.Version != "" && r.Storage != "" {
+			if s.copyRoots == nil {
+				s.copyRoots = map[string]bool{}
+			}
+			s.copyRoots[pathKey(r.Storage)] = true
+		}
 		if !used[id] && !keeping[id] && r.Version == "" {
 			delete(s.Records, id)
 		}

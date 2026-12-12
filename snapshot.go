@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -18,11 +19,41 @@ func underPath(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// The default folder is private. A user-selected folder can also contain
+// ordinary files alongside our randomly named version directories.
+func inCopyStorage(root, path string, custom bool) bool {
+	rel, err := filepath.Rel(pathKey(root), pathKey(path))
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return !custom || rel == "." || validToken(strings.ToUpper(first))
+}
+
 func (a *application) managedPath(path string) bool {
-	return a.statePath != "" && underPath(copyRoot(a.statePath), path)
+	if a.statePath == "" {
+		return false
+	}
+	if underPath(copyRoot(a.statePath), path) || a.state.CopyDirectory != "" && inCopyStorage(a.state.CopyDirectory, path, true) {
+		return true
+	}
+	for root := range a.state.copyRoots {
+		if inCopyStorage(root, path, true) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *application) moveProtected(path string) bool {
+	if a.state.CopyDirectory != "" && underPath(path, a.state.CopyDirectory) {
+		return true
+	}
+	for root := range a.state.copyRoots {
+		if underPath(path, root) {
+			return true
+		}
+	}
 	return a.statePath != "" && (a.managedPath(path) || underPath(path, copyRoot(a.statePath)))
 }
 
@@ -129,6 +160,10 @@ func snapshotTree(ctx context.Context, src, dest string) error {
 }
 
 func captureCopy(ctx context.Context, statePath string, r fileRecord) (fileRecord, error) {
+	return captureCopyTo(ctx, statePath, r, r.Storage)
+}
+
+func captureCopyTo(ctx context.Context, statePath string, r fileRecord, directory string) (fileRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return r, err
 	}
@@ -140,6 +175,7 @@ func captureCopy(ctx context.Context, statePath string, r fileRecord) (fileRecor
 		return r, errors.New(tr("原件不可用，请重新定位"))
 	}
 	next := r
+	next.Storage = directory
 	if source != r.Source {
 		next.Previous = r.Source
 	}
@@ -150,8 +186,8 @@ func captureCopy(ctx context.Context, statePath string, r fileRecord) (fileRecor
 	if !next.valid() {
 		return r, fs.ErrInvalid
 	}
-	root := copyRoot(statePath)
-	if underPath(source, root) || underPath(root, source) {
+	root := storageRoot(statePath, directory)
+	if underPath(source, root) || inCopyStorage(root, source, directory != "") {
 		return r, errors.New(tr("副本目录与来源重叠"))
 	}
 	real, err := filepath.EvalSymlinks(source)
@@ -168,7 +204,7 @@ func captureCopy(ctx context.Context, statePath string, r fileRecord) (fileRecor
 	if err != nil {
 		return r, err
 	}
-	if underPath(real, resolved) || underPath(resolved, real) {
+	if underPath(real, resolved) || inCopyStorage(resolved, real, directory != "") {
 		return r, errors.New(tr("副本目录与来源重叠"))
 	}
 	next.Identity = identifyPath(source)

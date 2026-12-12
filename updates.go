@@ -107,7 +107,7 @@ func (a *application) scheduleUpdates() {
 // Keep the system proxy and MyGo's redirect and signature checks, but don't
 // leave the updater's connection pool running between checks twelve hours apart.
 func updateClient() *http.Client {
-	client := &http.Client{Transport: netproxy.Transport().Clone()}
+	client := &http.Client{Transport: releaseTransport{netproxy.Transport().Clone()}}
 	mygo.Updater.SetHTTPClient(client)
 	return client
 }
@@ -154,6 +154,9 @@ func (a *application) checkUpdate(manual bool) {
 				u.status = tr("此安装方式由安装包管理，可从发布页获取新版。")
 			} else if err != nil {
 				u.status = tr("检查失败：") + err.Error()
+				if strings.Contains(err.Error(), "403") {
+					u.status = tr("更新服务拒绝了请求（403）。请稍后重试，或从发布页下载安装包。")
+				}
 			} else if next == nil || olderReleaseCandidate(version, next.Version) {
 				u.available = nil
 				u.status = tr("已是最新版本")
