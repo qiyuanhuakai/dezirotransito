@@ -34,8 +34,7 @@ func (a *application) changeCopyDirectory(dir string) {
 func (a *application) drawCopyStorage(kit uikit.Kit) {
 	c := ui.Current()
 	storage := &a.storage
-	root := a.storagePath()
-	rootKey := pathKey(root)
+	rootKey := pathKey(a.storagePath())
 	busy := a.storageBusy()
 	count, other := 0, 0
 	var records []fileRecord
@@ -52,16 +51,28 @@ func (a *application) drawCopyStorage(kit uikit.Kit) {
 	}
 	a.scanCopies(records)
 	settingsGroup(func() {
-		kit.SettingsLabel(c, tr("新副本存储目录"))
-		ui.Text(root).Style(s.Width(s.Fill), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(root)
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
-			kit.CompactSettingsAction(c, tr("选择目录…"), busy).OnClick(a.chooseCopyDirectory)
-			kit.CompactSettingsAction(c, tr("恢复默认目录"), busy || a.state.CopyDirectory == "").OnClick(func() { a.changeCopyDirectory("") })
+		kit.SettingsDataPath(c, tr("新副本存储目录"), a.storagePath, func() {
+			kit.SettingsFolderAction(c, tr("选择目录…"), tr("选择副本目录"), busy).OnClick(a.chooseCopyDirectory)
 		})
+		kit.SettingsDataActions(c, func() {
+			kit.SettingsDataAction(c, tr("恢复默认目录"), "", busy || a.state.CopyDirectory == "").OnClick(func() { a.changeCopyDirectory("") })
+			if storage.migrating {
+				kit.SettingsDataAction(c, tr("取消迁移"), "", false).OnClick(func() {
+					if a.copyCancel != nil {
+						a.copyCancel()
+					}
+				})
+			} else if other > 0 {
+				kit.SettingsDataAction(c, tr("迁移已有副本…"), "", busy).OnClick(func() { storage.confirm = true; a.invalidateShelf() })
+			}
+		})
+		if other > 0 && !storage.migrating {
+			ui.Textf(tr("另有 %d 项保存在其他目录。可继续使用，也可以迁移到上方目录。"), other).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		}
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-			ui.Textf(tr("已保留 %d 项"), count).Style(s.Width(s.Fill), s.FontSize(12))
+			kit.SettingsLabel(c, fmt.Sprintf(tr("已保留 %d 项"), count)).Style(s.Width(s.Fill), s.Wrap(true))
 			amount := tr("正在统计…")
 			if storage.scanned {
 				amount = byteLabel(float64(storage.usage.bytes))
@@ -79,18 +90,6 @@ func (a *application) drawCopyStorage(kit uikit.Kit) {
 	})
 	if storage.status != "" {
 		ui.Text(storage.status).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(storage.status)
-	}
-	if storage.migrating {
-		kit.CompactSettingsAction(c, tr("取消迁移"), false).OnClick(func() {
-			if a.copyCancel != nil {
-				a.copyCancel()
-			}
-		})
-	} else if other > 0 {
-		settingsGroup(func() {
-			ui.Textf(tr("另有 %d 项保存在其他目录。可继续使用，也可以迁移到上方目录。"), other).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-			kit.CompactSettingsAction(c, tr("迁移已有副本…"), busy).Style(s.AlignSelf(s.Start)).OnClick(func() { storage.confirm = true; a.invalidateShelf() })
-		})
 	}
 }
 

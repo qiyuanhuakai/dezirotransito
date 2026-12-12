@@ -2,12 +2,72 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestThemedDirectoryFieldsAtMinimumWidth(t *testing.T) {
+	t.Cleanup(func() { setLanguage("zh-Hans") })
+	for _, material := range []string{"macos", "liquid-glass"} {
+		for _, mode := range []string{"light", "dark"} {
+			for _, lang := range []string{"zh-Hans", "en", "eo"} {
+				setLanguage(lang)
+				a := testApp(t)
+				a.state.Preferences.Material, a.state.Preferences.Mode = material, mode
+				dir := filepath.Join(t.TempDir(), strings.Repeat("documents-", 10))
+				a.state.CopyDirectory, a.destination = dir, dir
+				a.settingsTab = "shelf"
+				a.targetChecks = map[string]targetStatus{pathKey(dir): targetReady}
+				for _, page := range []string{"settings", "transfer"} {
+					a.view = page
+					v := newUITester(a.draw, detailMinWidth, 1550)
+					labels := []string{dir, tr("选择目录…"), tr("恢复默认目录")}
+					if page == "transfer" {
+						labels = []string{dir, tr("选择…"), tr("复制路径"), tr("开始复制"), tr("移动")}
+					}
+					for _, label := range labels {
+						b, ok := v.Find(label)
+						if !ok || b.X < shelfPadding || b.X+b.W > detailMinWidth-shelfPadding || b.H > 50 {
+							t.Fatalf("%s/%s/%s %s %q: %+v", material, mode, lang, page, label, b)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestShakeApplicationFieldEnter(t *testing.T) {
+	if !shakeAppFilteringAvailable() {
+		t.Skip("application filtering unavailable")
+	}
+	a := testApp(t)
+	a.view, a.settingsTab, a.shakeAppsExpanded = "settings", "entry", true
+	a.state.Preferences.Shake = true
+	a.state.Preferences.ShakeAppMode = "block"
+	path, err := executablePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := "可执行文件路径或命令"
+	if runtime.GOOS == "darwin" {
+		label, path = "应用路径或 Bundle ID", "io.example.editor"
+	}
+	v := newUITester(a.draw, detailMinWidth, 1800)
+	if err := v.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	v.Type(path)
+	v.Key(0, ui.KeyEnter)
+	if len(a.state.Preferences.ShakeBlock) != 1 || a.shakeAppInput != "" {
+		t.Fatal(a.shakeAppInput, a.status)
+	}
+}
 
 func TestResetButtonUsesSettingsTheme(t *testing.T) {
 	for _, material := range []string{"macos", "liquid-glass"} {

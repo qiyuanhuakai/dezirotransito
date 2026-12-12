@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
@@ -64,7 +65,7 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 		for _, app := range *rules {
 			ui.Row().Key(app.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 				ui.Text(app.Name).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).Tooltip(app.ID)
-				buttonIcon(kit, "clear", tr("移除规则 · ")+app.Name, false, false, headerButtonSize).OnClick(func() {
+				kit.SettingsRemoveButton(c, tr("移除规则 · ")+app.Name, true, false).OnClick(func() {
 					*rules = slices.DeleteFunc(*rules, func(r shakeApp) bool { return r.ID == app.ID })
 					a.save()
 				})
@@ -89,7 +90,8 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 			if runtime.GOOS == "darwin" {
 				label = tr("应用路径或 Bundle ID")
 			}
-			field := kit.TextField(ui.Current(), boundField(&a.shakeAppInput), label).Placeholder(label)
+			value := boundField(&a.shakeAppInput)
+			field := a.themeControls().Field(c, value, controls.FieldOptions{Label: label, Placeholder: label})
 			field.Style(style.MinWidth(0))
 			if narrow {
 				field.Style(style.Width(style.Fill))
@@ -97,12 +99,19 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 				field.Style(style.Grow(1))
 			}
 			submit := func() {
-				if a.addShakeAppInput(a.shakeAppInput) {
+				if a.addShakeAppInput(value.Peek()) {
 					a.shakeAppInput = ""
+					value.Set("")
 				}
 			}
 			action(tr("添加"), submit)
-			field.OnSubmit(submit)
+			field.OnKey(func(event ui.KeyEvent) bool {
+				if event.Key != ui.KeyEnter || event.Mods != 0 || event.Repeat {
+					return false
+				}
+				submit()
+				return true
+			})
 		})
 		if a.shakeAvailableApps == nil {
 			return
@@ -113,7 +122,7 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 				options = append(options, uikit.SelectOption{Value: item.ID, Label: item.Name})
 			}
 		}
-		kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
+		kit.SearchSelect(c, uikit.SearchSelectOptions{
 			Label: tr("从系统窗口添加应用"), Placeholder: tr("从已打开的窗口添加"), NoMatches: tr("没有可添加的窗口"),
 			Value: ui.NewSignal(""), Choices: options,
 			OnChange: func(value string) {

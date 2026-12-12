@@ -79,7 +79,7 @@ func (a *application) drawSettings(kit uikit.Kit) {
 				settingsCard(kit, tr("字体"), nil, func() {
 					settingsGroup(func() {
 						kit.SettingsLabel(ui.Current(), tr("界面字体"))
-						kit.WithSurfaceOpacity(100).SearchSelect(c, uikit.SearchSelectOptions{
+						kit.SearchSelect(c, uikit.SearchSelectOptions{
 							Label: tr("选择界面字体"), Placeholder: tr("搜索本机字体"), NoMatches: tr("没有匹配的字体"),
 							Value: ui.NewSignal(p.InterfaceFont), Choices: localizedFontChoices(),
 							OnChange: func(value string) {

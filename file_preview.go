@@ -329,7 +329,7 @@ func (a *application) drawPreview(kit uikit.Kit) {
 		for _, tab := range tabs {
 			options = append(options, controls.TabOption{ID: tab.mode, Label: tab.label})
 		}
-		selection = (controls.Kit{}).WithCompactControls().TabStrip(ui.Current(), controls.TabsOptions{
+		selection = a.themeControls().WithCompactControls().TabStrip(ui.Current(), controls.TabsOptions{
 			Label: tr("预览模式"), Value: selected, Tabs: options,
 			OnChange: func(value string) { a.preview.mode = value; selected.Set(value) },
 		}, false)
@@ -525,7 +525,7 @@ func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4), s.Gap(1)).Children(func() {
 			for i, entry := range p.entries {
 				kit.ItemCard(c, uikit.ItemCardOptions{
-					Summary: entry.name, FlushHorizontal: true, ReadOnly: true,
+					Summary: entry.name, FlushHorizontal: true, Activate: func() { a.previewChild(entry) },
 					Media: func(float32) {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 							glyph, ink := fileTypeGlyph(entry.name, fileMetadata{directory: entry.directory})
@@ -538,9 +538,7 @@ func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
 							}
 						})
 					},
-				}).Key(i).Role(ui.RoleButton).Style(s.Width(s.Fill), s.Height(30), s.Margin(0), s.Padding(3, 7),
-					s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover))).
-					Focusable().FocusRing(true).OnClick(func() { a.previewChild(entry) })
+				}).Key(i).Role(ui.RoleButton).Style(s.Width(s.Fill), s.Height(30), s.Margin(0), s.Padding(3, 7)).FocusRing(true)
 			}
 			if p.listClipped {
 				ui.Text(tr("仅显示部分项目")).Style(s.Padding(6, 7), s.TextColor(s.Palette.TextMuted))

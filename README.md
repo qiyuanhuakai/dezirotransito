@@ -10,7 +10,7 @@ dezirotransito 是 Windows、macOS 和 Linux 上的文件中转站。把文件�
 
 | 系统 | AMD64（x86-64） | ARM64 | 安装方式 |
 | --- | --- | --- | --- |
-| Windows | `amd64.exe` | `arm64.exe` | 运行文件名含 `setup` 的安装器 |
+| Windows | `amd64.exe` | `arm64.exe` | 运行文件名含 `setup` 的安装器，自动匹配简体中文或英文 |
 | macOS | `amd64.dmg`（Intel） | `arm64.dmg`（Apple 芯片） | 打开 DMG，把应用拖入「应用程序」 |
 | Debian / Ubuntu | `_amd64.deb` | `_arm64.deb` | `sudo apt install ./下载的文件.deb` |
 | Fedora 等 RPM 系统 | `.x86_64.rpm` | `.aarch64.rpm` | `sudo dnf install ./下载的文件.rpm` |
@@ -115,4 +115,6 @@ go test ./...
 go run .
 ```
 
-Windows 版本已包含编译好的 C 对象。打包命令见[构建工作流](.github/workflows/build.yml)。项目采用 [GPL-3.0-or-later](LICENSE)。
+Windows 版本已包含编译好的 C 对象。生成简体中文和英文双语安装包可执行 `go run ./.github/packaging build-windows -platform windows/amd64,windows/arm64`。
+
+其他平台的打包命令见[构建工作流](.github/workflows/build.yml)。项目采用 [GPL-3.0-or-later](LICENSE)。

@@ -71,7 +71,7 @@ func (a *application) drawTags(kit uikit.Kit) {
 			if len(options) == 0 {
 				ui.Text(tr("暂无标签")).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
 			} else {
-				dropdown := kit.WithSurfaceOpacity(100).SearchSelect(ui.Current(), uikit.SearchSelectOptions{
+				dropdown := kit.SearchSelect(ui.Current(), uikit.SearchSelectOptions{
 					Label: tr("选择标签"), Placeholder: tr("选择标签"), NoMatches: tr("没有匹配的标签"),
 					Value: ui.NewSignal(a.tagActive), Choices: options, OnChange: a.selectTag,
 				})
@@ -82,13 +82,13 @@ func (a *application) drawTags(kit uikit.Kit) {
 				ui.Textf(tr("待添加 %d 项。可选择现有标签或新建。"), count).
 					Style(s.ColumnSpan(2), s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
 			}
-			field := kit.TextField(ui.Current(), boundField(&a.tagNameDraft), tr("标签名称")).Placeholder(tr("标签名称"))
-			field.Style(s.Width(s.Fill), s.MinWidth(0))
+			field := kit.TagNameField(ui.Current(), boundField(&a.tagNameDraft), tr("标签名称"), nil)
 			label := tr("创建标签")
 			if a.tagActive != "" {
 				label = tr("保存标签")
 			}
-			buttonIcon(kit, "done", label, true, false, tagButtonSize).OnClick(a.commitTag)
+			// Align to the editor inside TagNameField, below its caption.
+			buttonIcon(kit, "done", label, true, false, tagButtonSize).Style(s.AlignSelf(s.End), s.MarginBottom(18)).OnClick(a.commitTag)
 			field.OnSubmit(a.commitTag)
 		})
 		index := a.state.tagIndex(a.tagActive)

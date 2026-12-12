@@ -229,4 +229,7 @@ func TestStorageSettingsControls(t *testing.T) {
 	if err := v.Click("取消"); err != nil || a.storage.confirm || a.storage.migrating {
 		t.Fatal(err)
 	}
+	if err := v.Click("恢复默认目录"); err != nil || a.state.CopyDirectory != "" || v.HasText("迁移已有副本…") {
+		t.Fatal("reset did not refresh storage controls", err, a.state.CopyDirectory)
+	}
 }

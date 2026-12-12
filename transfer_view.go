@@ -70,9 +70,8 @@ func (a *application) drawTransfer(kit uikit.Kit) {
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Textf(tr("已选 %d 项"), len(a.transferPaths)).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-						kit.CompactSettingsAction(ui.Current(), tr("移动"), !a.canSend(a.destination) || a.hasProtectedSource()).OnClick(func() { a.startTransfer(false, true) })
-						kit.Button(ui.Current(), uikit.ButtonOptions{Label: tr("开始复制"), Primary: true,
-							Disabled: !a.canSend(a.destination)}).Style(s.Height(28)).OnClick(func() { a.startTransfer(false, false) })
+						a.themedAction(tr("移动"), false, !a.canSend(a.destination) || a.hasProtectedSource()).OnClick(func() { a.startTransfer(false, true) })
+						a.themedAction(tr("开始复制"), true, !a.canSend(a.destination)).OnClick(func() { a.startTransfer(false, false) })
 					})
 				})
 			}
@@ -92,12 +91,15 @@ func (a *application) drawDestination(kit uikit.Kit, panel ui.Element) {
 		Summary: tr("目标文件夹"), ReadOnly: true, FlushHorizontal: true,
 		Media: func(float32) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { kit.SettingsLabel(ui.Current(), tr("目标文件夹")) })
-					kit.CompactSettingsAction(ui.Current(), tr("选择…"), false).OnClick(a.chooseDirectory)
+				c := ui.Current()
+				kit.SettingsDataPath(c, tr("目标文件夹"), func() string { return label }, func() {
+					if a.destination != "" {
+						a.glyphButton(kit, copyToIcon, tr("复制路径"), false, false, 28).OnClick(func() {
+							a.copyPaths([]string{a.destination}, true)
+						})
+					}
+					kit.SettingsFolderAction(c, tr("选择…"), tr("选择或拖入一个文件夹"), false).OnClick(a.chooseDirectory)
 				})
-				ui.Text(label).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Selectable().
-					Tooltip(a.destination)
 				if a.destination != "" {
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 						a.targetLabel(kit, a.destination)

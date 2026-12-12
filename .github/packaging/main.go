@@ -218,8 +218,11 @@ func (c config) verify() error {
 	return nil
 }
 func run() error {
+	if len(os.Args) >= 2 && os.Args[1] == "build-windows" {
+		return buildWindows(os.Args[2:])
+	}
 	if len(os.Args) != 2 {
-		return errors.New("usage: packaging <windows|linux|darwin-amd64|darwin-arm64|arch|verify|publish>")
+		return errors.New("usage: packaging <build-windows|windows|linux|darwin-amd64|darwin-arm64|arch|verify|publish>")
 	}
 	raw, err := os.ReadFile("mygo.json")
 	if err != nil {

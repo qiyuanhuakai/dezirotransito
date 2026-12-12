@@ -41,7 +41,14 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.6
+        if: matrix.target != 'windows'
+      - name: Build localized Windows installers
+        if: matrix.target == 'windows'
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.updates_key }}
+        run: go run ./.github/packaging build-windows -platform "${{ matrix.platforms }}"
       - name: Build installers
+        if: matrix.target != 'windows'
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.updates_key }}
         run: mygo build -platform "${{ matrix.platforms }}"

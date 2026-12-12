@@ -116,18 +116,18 @@ func (a *application) drawFloatingMenu(open *ui.Signal[bool], actions func() []u
 	c := ui.Current()
 	a.appearance()
 	transparentFlyout(func() {
-		menuAnchor(c, open, actions()).Style(
+		a.menuAnchor(c, open, actions()).Style(
 			s.Left(func() float32 { return max(0, min(at.X, c.Size().Get().Width-1)) }),
 			s.Top(func() float32 { return max(0, min(at.Y, c.Size().Get().Height-1)) }))
 	})
 }
 
-func menuAnchor(c *ui.Context, open *ui.Signal[bool], items []uikit.MenuAction) ui.Element {
+func (a *application) menuAnchor(c *ui.Context, open *ui.Signal[bool], items []uikit.MenuAction) ui.Element {
 	choices := make([]controls.MenuChoice, len(items))
 	for i, item := range items {
 		choices[i] = controls.MenuChoice{ID: strconv.Itoa(i), Label: item.Label, Disabled: item.Disabled}
 	}
-	trigger := (controls.Kit{}).WithOpaqueOverlays().Menu(c, open, "", choices, func(id string) {
+	trigger := a.themeControls().WithOpaqueOverlays().Menu(c, open, "", choices, func(id string) {
 		i, err := strconv.Atoi(id)
 		if err == nil && i >= 0 && i < len(items) && items[i].Run != nil {
 			items[i].Run()
@@ -173,14 +173,15 @@ func (a *application) drawLayoutMenu(open *ui.Signal[bool]) ui.Element {
 	}
 	selected := ui.NewSignal(current)
 	menu.Popup(func(panel ui.Element) {
-		styleScrollableMenu(panel, func() float32 { return min(176, size.Get().Width-2*shelfMenuMargin) })
+		theme := a.themeControls()
+		theme.styleScrollableMenu(panel, func() float32 { return min(176, size.Get().Width-2*shelfMenuMargin) })
 		for _, mode := range layouts {
 			label := tr(mode.label)
 			row := menu.RadioItem(selected, mode.id).Label(label).OnClick(func() {
 				a.state.Preferences.Layout = mode.id
 				a.save()
 			})
-			styleMenuRow(row)
+			theme.styleMenuRow(row)
 			row.Children(func() {
 				ui.Icon(mode.glyph).Style(s.Width(17), s.Height(17), s.NoShrink(true)).PassThrough(true)
 				ui.Text(label).Style(s.Grow(1), s.MinWidth(0)).PassThrough(true)
@@ -193,26 +194,42 @@ func (a *application) drawLayoutMenu(open *ui.Signal[bool]) ui.Element {
 	return hiddenMenuAnchor(menu.Trigger)
 }
 
-func styleScrollableMenu(panel ui.Element, width func() float32) {
+func (t themedControls) styleScrollableMenu(panel ui.Element, width func() float32) {
 	c := ui.Current()
-	panel.Style(s.Width(func() float32 { return max(1, width()) }), s.Overflow(s.Scroll), s.Padding(4), s.Radius(func() float32 { return c.Theme().Radius }),
-		s.Background(s.Palette.Surface.Alpha(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
+	palette := t.Theme(c)
+	fill, border := palette.Background, palette.Border
+	if !c.Preferences().HighContrast {
+		fill, border = s.Hex(t.menu.Tokens.PopupFallback), s.Hex(t.menu.Colors.MenuBorder)
+	}
+	radius := t.menu.Recipes.Menu.Default.Radius
+	if radius == 0 {
+		radius = palette.Radius
+	}
+	panel.Style(s.Width(func() float32 { return max(1, width()) }), s.Overflow(s.Scroll), s.Padding(4), s.Radius(radius),
+		s.Background(fill), s.TextColor(palette.Text), s.Font(palette.Font), s.FontSize(palette.FontSize),
+		s.BorderWidth(t.menu.Tokens.BorderWidth), s.BorderColor(border)).
 		ScrollbarAxes(false, true).KeepScrollbars(true)
 }
 
-func styleMenuRow(row ui.Element) {
+func (t themedControls) styleMenuRow(row ui.Element) {
 	c := ui.Current()
+	palette := t.Theme(c)
+	active := s.Background(palette.Selection)
+	if c.Preferences().HighContrast {
+		active = s.Of(active, s.TextColor(palette.AccentText))
+	}
 	row.Style(s.Width(s.Fill), s.MinHeight(menuRowHeight), s.Align(s.Center), s.Gap(8), s.Padding(4, 10),
-		s.Radius(func() float32 { return c.Theme().Radius }), s.Cursor(s.CursorPointer),
-		s.Hover(s.Background(s.Palette.Selection)), s.FocusVisible(s.Background(s.Palette.Selection)))
+		s.Radius(t.menu.Recipes.MenuItem.Default.Radius), s.Cursor(s.CursorPointer),
+		s.Hover(active), s.Focused(active), s.Disabled(s.Cursor(s.CursorDefault), s.TextColor(palette.TextMuted)))
 }
 
-func menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction, fillFlyout bool) ui.Element {
+func (a *application) menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction, fillFlyout bool) ui.Element {
 	size := ui.Current().Size()
 	menu := ui.MenuBase(open)
 	menu.Popup(func(panel ui.Element) {
 		items := actions()
-		styleScrollableMenu(panel, func() float32 { return min(shelfMenuWidth-2*shelfMenuMargin, size.Get().Width-2*shelfMenuMargin) })
+		theme := a.themeControls()
+		theme.styleScrollableMenu(panel, func() float32 { return min(shelfMenuWidth-2*shelfMenuMargin, size.Get().Width-2*shelfMenuMargin) })
 		if fillFlyout {
 			panel.Style(s.Height(func() float32 {
 				return max(1, min(size.Get().Height, float32(shelfMenuHeight(len(items))))-2*shelfMenuMargin)
@@ -220,7 +237,7 @@ func menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction, f
 		}
 		for _, item := range items {
 			row := menu.Item().Label(item.Label).Disabled(item.Disabled).OnClick(item.Run)
-			styleMenuRow(row)
+			theme.styleMenuRow(row)
 			row.Children(func() {
 				ui.Text(item.Label).Style(s.Grow(1), s.MinWidth(0), s.Wrap(true)).PassThrough(true)
 			})
@@ -231,7 +248,7 @@ func menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction, f
 
 func (a *application) attachShelfActions(target ui.Element) {
 	if a.window == nil {
-		attachDropdown(target, func(open *ui.Signal[bool]) ui.Element { return menuWithActions(open, a.toolbarActions, false) })
+		attachDropdown(target, func(open *ui.Signal[bool]) ui.Element { return a.menuWithActions(open, a.toolbarActions, false) })
 		return
 	}
 	c, parent := ui.Current(), a.window
@@ -284,7 +301,7 @@ func shelfMenuHeight(rows int) int {
 func (a *application) drawShelfMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction) {
 	a.appearance()
 	transparentFlyout(func() {
-		menuWithActions(open, actions, true).Style(s.Left(0), s.Top(0))
+		a.menuWithActions(open, actions, true).Style(s.Left(0), s.Top(0))
 	})
 }
 

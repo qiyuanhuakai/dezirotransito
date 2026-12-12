@@ -330,7 +330,7 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 		kit.UpdateActions(ui.Current(), func() {
 			kit.UpdateAction(ui.Current(), uikit.UpdateCheck, tr("检查更新"), u.busy || u.installed).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
-				kit.Button(ui.Current(), uikit.ButtonOptions{Label: tr("立即重启"), Primary: true, Disabled: a.cancel != nil || a.archiveCancel != nil || a.copyCancel != nil || a.dragging}).
+				a.themedAction(tr("立即重启"), true, a.cancel != nil || a.archiveCancel != nil || a.copyCancel != nil || a.dragging).
 					OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
 				kit.UpdateAction(ui.Current(), uikit.UpdateInstall, tr("安装更新"), u.busy).OnClick(a.installUpdate)
