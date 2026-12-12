@@ -31,6 +31,7 @@ type fileMetadata struct {
 }
 
 type fileProbe struct {
+	record          fileRecord
 	path, key       string
 	previous        fileMetadata
 	reloadThumbnail bool
@@ -189,7 +190,18 @@ func (a *application) probeFiles() {
 			if probe.ctx.Err() != nil {
 				continue
 			}
-			metadata := readMetadata(probe)
+			resolved := probe.path
+			if probe.record.Version == "" && probe.record.Source != "" {
+				resolved = probe.record.resolve()
+			}
+			metadata := fileMetadata{missing: true, checked: time.Now()}
+			var learned fileRecord
+			if resolved == probe.path {
+				metadata = readMetadata(probe)
+				if !metadata.missing && probe.record.Source != "" && probe.record.Version == "" && probe.record.Identity.Index == 0 {
+					learned = sourceRecord(resolved)
+				}
+			}
 			if probe.ctx.Err() != nil {
 				continue
 			}
@@ -197,6 +209,24 @@ func (a *application) probeFiles() {
 				defer probe.cancel()
 				if probe.ctx.Err() != nil || a.metadata[probe.key].request != probe {
 					return
+				}
+				id := a.state.byPath[probe.key]
+				r := a.state.Records[id]
+				if learned.Identity.Index != 0 && r == probe.record {
+					r.Identity, r.Bookmark = learned.Identity, learned.Bookmark
+					a.state.Records[id] = r
+					a.save()
+				}
+				if resolved != "" && resolved != probe.path {
+					if r == probe.record {
+						r.Previous, r.Source = r.Source, resolved
+						r.Bookmark = sourceBookmark(resolved)
+						if a.replaceRecord(id, r) {
+							a.save()
+							notifyModel(a.edgeRevision)
+							return
+						}
+					}
 				}
 				a.applyFileMetadata(probe.key, metadata)
 				a.invalidateShelf()
@@ -303,6 +333,7 @@ func (a *application) probeMetadata(path, key string, m fileMetadata, reloadThum
 	}
 	ctx, cancel := context.WithCancel(a.probeContext)
 	probe := &fileProbe{path: path, key: key, previous: m, reloadThumbnail: reloadThumbnail, ctx: ctx, cancel: cancel}
+	probe.record = a.state.Records[a.state.byPath[key]]
 	select {
 	case a.probes <- probe:
 		a.startProbeWorker()

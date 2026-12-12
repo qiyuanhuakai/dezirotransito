@@ -70,7 +70,7 @@ func (a *application) drawTransfer(kit uikit.Kit) {
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Textf(tr("已选 %d 项"), len(a.transferPaths)).Style(s.Grow(1), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-						kit.CompactSettingsAction(ui.Current(), tr("移动"), !a.canSend(a.destination)).OnClick(func() { a.startTransfer(false, true) })
+						kit.CompactSettingsAction(ui.Current(), tr("移动"), !a.canSend(a.destination) || a.hasProtectedSource()).OnClick(func() { a.startTransfer(false, true) })
 						kit.Button(ui.Current(), uikit.ButtonOptions{Label: tr("开始复制"), Primary: true,
 							Disabled: !a.canSend(a.destination)}).Style(s.Height(28)).OnClick(func() { a.startTransfer(false, false) })
 					})
@@ -281,6 +281,20 @@ func (a *application) applyMovedPaths(previous, current *transferJob) {
 			}
 		}
 	}
+	for id, r := range a.state.Records {
+		dest := relocated(r.Source)
+		if dest == r.Source {
+			continue
+		}
+		if r.Version != "" {
+			r.Previous, r.Source = r.Source, dest
+			r.Identity = identifyPath(dest)
+			r.Bookmark = sourceBookmark(dest)
+			a.state.Records[id] = r
+		} else {
+			a.state.moveRecord(pathKey(r.Source), dest)
+		}
+	}
 	seen := map[string]bool{}
 	for i := range a.state.Entries {
 		entry := &a.state.Entries[i]
@@ -314,4 +328,5 @@ func (a *application) applyMovedPaths(previous, current *transferJob) {
 		entry := &a.undo[i].Entry
 		entry.Path = relocated(entry.Path)
 	}
+	a.state.syncRecords(a.keeping, a.undo...)
 }

@@ -10,8 +10,10 @@ import (
 )
 
 type fileTag struct {
-	Name  string   `json:"name"`
-	Paths []string `json:"paths"`
+	Name       string   `json:"name"`
+	Paths      []string `json:"paths"`
+	Records    []string `json:"records,omitempty"`
+	KeepCopies bool     `json:"keepCopies,omitempty"`
 }
 
 func tagKey(name string) string {
@@ -42,10 +44,12 @@ func (s *shelfState) saveTag(previous, name string, paths []string) error {
 	s.tagLabels = nil
 	if index < 0 {
 		s.Tags = append(s.Tags, fileTag{Name: name, Paths: mergeTagPaths(nil, paths)})
+		s.linkTag(len(s.Tags) - 1)
 		return nil
 	}
 	s.Tags[index].Name = name
 	s.Tags[index].Paths = mergeTagPaths(s.Tags[index].Paths, paths)
+	s.linkTag(index)
 	return nil
 }
 
@@ -77,6 +81,9 @@ func (s *shelfState) normalizeTags() {
 		} else {
 			_ = s.saveTag("", tag.Name, tag.Paths)
 		}
+		if i := s.tagIndex(tag.Name); i >= 0 && tag.KeepCopies {
+			s.Tags[i].KeepCopies = true
+		}
 	}
 }
 
@@ -105,6 +112,7 @@ func (s *shelfState) tagsForPath(key string) string {
 }
 
 func (s *shelfState) relocateTaggedPath(oldKey, newPath string) {
+	s.moveRecord(oldKey, newPath)
 	for i := range s.Tags {
 		paths := s.Tags[i].Paths
 		if index := slices.IndexFunc(paths, func(path string) bool { return pathKey(path) == oldKey }); index >= 0 {

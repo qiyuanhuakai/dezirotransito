@@ -34,13 +34,17 @@ func (a *application) openFileDialog(options mygo.OpenDialogOptions) ([]string, 
 }
 
 func (a *application) openFile(path string) {
+	path = a.resolvePath(path)
+	if path == "" {
+		return
+	}
 	if err := mygo.Shell.OpenPath(path); err != nil {
 		a.note(tr("无法打开文件：") + err.Error())
 	}
 }
 
 func (a *application) compressSelected(keys map[string]bool, stash bool) {
-	paths := a.paths(keys, false)
+	paths := a.resolvePaths(a.paths(keys, false))
 	if len(paths) == 0 || a.archiveCancel != nil || a.dialogOpen {
 		return
 	}
@@ -66,6 +70,10 @@ func (a *application) compressSelected(keys map[string]bool, stash bool) {
 	if !strings.EqualFold(filepath.Ext(dest), ".zip") {
 		dest += ".zip"
 	}
+	if a.managedPath(dest) {
+		a.note(tr("请选择副本目录以外的位置"))
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.archiveCancel = cancel
 	a.note(tr("正在压缩所选项目…"))
@@ -90,7 +98,7 @@ func (a *application) compressSelected(keys map[string]bool, stash bool) {
 			} else {
 				a.note(tr("已保存 ") + filepath.Base(dest))
 			}
-			if a.pending && a.cancel == nil {
+			if a.pending && a.cancel == nil && a.copyCancel == nil {
 				mygo.App.Quit()
 			}
 		})

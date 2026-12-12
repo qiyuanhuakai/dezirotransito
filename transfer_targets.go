@@ -158,6 +158,7 @@ func (a *application) drawTargetList(kit uikit.Kit) {
 		ui.Textf(tr("已选 %d 项"), len(a.transferPaths)).Style(style.Grow(1), style.FontWeight(650), style.FontSize(12))
 		kit.CompactSettingsAction(ui.Current(), tr("刷新"), false).OnClick(a.checkTargets)
 	})
+	protected := a.hasProtectedSource()
 	for i, paths := range [][]string{s.PinnedTargets, s.RecentTargets} {
 		for _, path := range paths {
 			kind := tr("固定目标")
@@ -184,7 +185,7 @@ func (a *application) drawTargetList(kit uikit.Kit) {
 								if move {
 									title = tr("移动")
 								}
-								kit.CompactSettingsAction(ui.Current(), title, !a.canSend(path)).OnClick(func() {
+								kit.CompactSettingsAction(ui.Current(), title, !a.canSend(path) || move && protected).OnClick(func() {
 									if a.canSend(path) {
 										a.destination = path
 										a.startTransfer(false, move)

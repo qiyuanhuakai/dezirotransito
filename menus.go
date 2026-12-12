@@ -295,6 +295,7 @@ func (a *application) shelfActionsMenu() []uikit.MenuAction {
 		{Label: tr("添加文件夹"), Run: func() { a.addFromDialog(true) }},
 		{Label: tr("粘贴文件"), Run: a.clipboardPaste},
 		{Label: tr("标签管理"), Run: func() { a.openTagManager(nil) }},
+		{Label: tr("已保留的副本"), Run: func() { a.openDetail("copies") }},
 	}
 	if runtime.GOOS == "windows" {
 		items = append(items, uikit.MenuAction{Label: tr("复制或移动到文件夹"), Run: a.openShelfTransfer})
@@ -315,17 +316,14 @@ func (a *application) fileMenu(entry shelfEntry, metadata fileMetadata) []uikit.
 	items := []uikit.MenuAction{
 		{Label: tr("预览"), Disabled: metadata.missing, Run: func() { a.previewFile(entry.Path) }},
 		{Label: tr("用默认应用打开"), Disabled: metadata.missing, Run: func() { a.openFile(entry.Path) }},
-		{Label: tr("打开所在位置"), Disabled: metadata.missing, Run: func() { mygo.Shell.ShowItemInFolder(entry.Path) }},
+		{Label: tr("打开所在位置"), Disabled: metadata.missing, Run: func() { a.revealFile(entry.Path) }},
 	}
 	keys := map[string]bool{key: true}
 	if a.shelfSelection().Has(key) {
 		keys = a.selectedKeys()
 	}
 	items = append(items, a.selectionMenu(keys, false)...)
-	items = append(items, uikit.MenuAction{Label: tr("重新定位…"), Disabled: !metadata.missing, Run: func() { a.relocate(entry, metadata.directory) }})
-	if metadata.missing && !metadata.directory {
-		items = append(items, uikit.MenuAction{Label: tr("重新定位文件夹…"), Run: func() { a.relocate(entry, true) }})
-	}
+	items = append(items, a.relocationActions(entry, metadata)...)
 	if runtime.GOOS == "windows" {
 		items = append(items, uikit.MenuAction{Label: tr("复制或移动到…"), Disabled: metadata.missing, Run: func() { a.prepareTransfer(a.rowPaths(key)) }})
 	}
@@ -342,6 +340,7 @@ func (a *application) selectionMenu(keys map[string]bool, toolbar bool) []uikit.
 	items := []uikit.MenuAction{
 		{Label: tr("给所选文件打标签…"), Disabled: empty, Run: func() { a.openTagManager(a.paths(keys, false)) }},
 	}
+	items = append(items, a.keepActions(a.paths(keys, false))...)
 	if toolbar {
 		items = append(items, uikit.MenuAction{Label: tr("复制选中文件"), Disabled: empty, Run: func() { a.clipboardCopy(keys, false) }})
 	}

@@ -70,7 +70,12 @@ func TestShelfRestoresReferencesAndOnlyUndoRemovedItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(restored.Entries, []shelfEntry{{one, 1}, {two, 1}, {three, 2}}) || restored.Preferences.Mode != "dark" {
+	want := []shelfEntry{
+		{Path: one, Batch: 1, Record: s.byPath[pathKey(one)]},
+		{Path: two, Batch: 1, Record: s.byPath[pathKey(two)]},
+		{Path: three, Batch: 2, Record: s.byPath[pathKey(three)]},
+	}
+	if !slices.Equal(restored.Entries, want) || restored.Preferences.Mode != "dark" {
 		t.Fatalf("unexpected restored shelf: %#v", restored)
 	}
 }

@@ -145,12 +145,17 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 				a.drawTransfer(kit)
 			case "preview":
 				a.drawPreview(kit)
+			case "copies":
+				a.drawCopies(kit)
 			case "tags":
 				a.drawTags(kit)
 			default:
 				a.drawShelf(kit, condensed)
 			}
 			status := a.status
+			if status == "" && a.copyCancel != nil {
+				status = tr("正在保存副本…")
+			}
 			if a.saveIssue != "" {
 				status = a.saveIssue
 			}
@@ -198,6 +203,8 @@ func (a *application) drawHeader(kit uikit.Kit, title string, condensed bool, co
 		title = tr("文件传输")
 	case "preview":
 		title = tr("预览")
+	case "copies":
+		title = tr("已保留的副本")
 	case "tags":
 		title = tr("标签管理")
 	}
@@ -290,7 +297,7 @@ func (a *application) locateCurrentFile() {
 	if a.row >= 0 && a.row < len(a.state.Entries) {
 		path := a.state.Entries[a.row].Path
 		if !a.metadata[pathKey(path)].missing {
-			mygo.Shell.ShowItemInFolder(path)
+			a.revealFile(path)
 		}
 	}
 }
@@ -395,7 +402,7 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 	if size == 0 && a.state.Preferences.Layout != "rack" && a.state.Preferences.Batches && (i == 0 || entries[i-1].Batch != entry.Batch) {
 		batch := ui.Row().Key("batch").Style(s.Height(23), s.Width(s.Fill), s.Padding(0, 9, 0, 9), s.Align(s.Center))
 		batch.Tooltip(tr("拖动此行可拖出整批"))
-		attachMenu(kit, batch, func() []uikit.MenuAction { return []uikit.MenuAction{a.batchAction(entry.Batch)} })
+		attachMenu(kit, batch, func() []uikit.MenuAction { return a.batchActions(entry.Batch) })
 		batch.Children(func() {
 			ui.Textf(tr("批次 %d"), entry.Batch).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 		})
@@ -420,13 +427,13 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 		row.Style(s.Width(s.Fill), s.Height(height), s.Padding(3, 6), s.Gap(7), s.Align(s.Center))
 	}
 	selection := a.shelfSelection()
-	row.Key(key).Label(filepath.Base(entry.Path)).Tooltip(entry.Path).Style(s.Radius(8), s.Cursor(s.CursorPointer))
+	row.Key(key).Label(filepath.Base(entry.Path)).Tooltip(a.recordTip(entry.Path)).Style(s.Radius(8), s.Cursor(s.CursorPointer))
 	styleFileSelection(row, func() bool { return selection.Has(key) })
 	var mods ui.Modifiers
 	row.OnPointer(func(ev ui.PointerEvent) {
 		mods = ev.Mods
 		if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 && !metadata.missing {
-			mygo.Shell.ShowItemInFolder(entry.Path)
+			a.revealFile(entry.Path)
 		}
 	})
 	row.OnClick(func() {
@@ -465,7 +472,7 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 					return
 				}
 				ui.Text(name).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600)).PassThrough(true)
-				location := filepath.Dir(entry.Path)
+				location := a.locationLabel(entry.Path, filepath.Dir(entry.Path))
 				if tags := a.state.tagsForPath(key); tags != "" {
 					location = tags + " · " + location
 				}
@@ -474,7 +481,7 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 				}
 				ui.Text(location).Style(s.MaxLines(1), s.Ellipsis("…"), s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 			})
-			fileAction(kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { mygo.Shell.ShowItemInFolder(entry.Path) })
+			fileAction(kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { a.revealFile(entry.Path) })
 		}
 		open := a.glyphButton(kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
 		if size > 0 {
@@ -568,9 +575,14 @@ func selectPathRow(selection *ui.Set[string], anchor *int, index, count int, mod
 }
 
 func (a *application) relocate(entry shelfEntry, directory bool) {
+	id := a.state.byPath[pathKey(entry.Path)]
+	r, ok := a.state.Records[id]
+	if !ok || a.keeping[id] {
+		return
+	}
 	paths, err := a.openFileDialog(mygo.OpenDialogOptions{
 		Parent: a.window, Title: tr("重新定位项目"), Directory: directory,
-		DefaultPath: filepath.Dir(entry.Path),
+		DefaultPath: filepath.Dir(r.Source),
 	})
 	if err != nil || len(paths) == 0 {
 		if err != nil {
@@ -578,23 +590,20 @@ func (a *application) relocate(entry shelfEntry, directory bool) {
 		}
 		return
 	}
-	oldKey, newKey := pathKey(entry.Path), pathKey(paths[0])
-	for i, item := range a.state.Entries {
-		if pathKey(item.Path) == oldKey {
-			if oldKey != newKey && len(a.paths(map[string]bool{newKey: true}, false)) > 0 {
-				a.note(tr("此位置已在文件架中"))
-				return
-			}
-			a.state.Entries[i].Path = paths[0]
-			a.state.relocateTaggedPath(oldKey, paths[0])
-			a.shelfSelection().Delete(oldKey)
-			a.shelfSelection().Add(newKey)
-			a.forgetMetadata(oldKey)
-			a.save()
-			a.note(tr("已更新文件位置"))
-			return
-		}
+	if a.managedPath(paths[0]) {
+		a.note(tr("请选择副本目录以外的位置"))
+		return
 	}
+	next := sourceRecord(paths[0])
+	next.Previous = r.Source
+	next.Version, next.Name, next.Saved = r.Version, r.Name, r.Saved
+	if a.state.Records[id] != r || !a.replaceRecord(id, next) {
+		a.note(tr("此位置已在文件架中"))
+		return
+	}
+	a.save()
+	notifyModel(a.edgeRevision)
+	a.note(tr("已更新文件位置"))
 }
 
 func (a *application) drawEdge(kind string) {

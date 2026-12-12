@@ -1,0 +1,218 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+)
+
+func (a *application) hasProtectedSource() bool {
+	return slices.ContainsFunc(a.transferPaths, a.moveProtected)
+}
+
+// A file picker returns the source path, even when another tag already
+// holds a copy. Reuse only an unambiguous match to that original object.
+func (a *application) tagFilePaths(paths []string) []string {
+	bySource := make(map[string]fileRecord)
+	for _, r := range a.state.Records {
+		if r.Version == "" {
+			continue
+		}
+		key := pathKey(r.Source)
+		if _, ok := bySource[key]; ok {
+			bySource[key] = fileRecord{}
+			continue
+		}
+		bySource[key] = r
+	}
+	result := slices.Clone(paths)
+	for i, path := range paths {
+		key := pathKey(path)
+		r := bySource[key]
+		if a.state.byPath[key] == "" && r.Version != "" && r.Identity.Index != 0 && r.Identity == identifyPath(path) {
+			result[i] = r.path(a.statePath)
+		}
+	}
+	return result
+}
+
+func (a *application) newAutoCopies(name string, paths []string) []string {
+	i := a.state.tagIndex(name)
+	if i < 0 || !a.state.Tags[i].KeepCopies {
+		return nil
+	}
+	return mergeTagPaths(a.state.Tags[i].Paths, paths)[len(a.state.Tags[i].Paths):]
+}
+
+func (a *application) batchActions(batch uint64) []uikit.MenuAction {
+	var paths []string
+	for _, e := range a.state.Entries {
+		if e.Batch == batch {
+			paths = append(paths, e.Path)
+		}
+	}
+	return append(a.keepActions(paths), a.batchAction(batch))
+}
+
+func (a *application) keepActions(paths []string) []uikit.MenuAction {
+	var refs, saved []string
+	for _, path := range paths {
+		id := a.state.byPath[pathKey(path)]
+		if id == "" || a.keeping[id] {
+			continue
+		}
+		if a.state.Records[id].Version != "" {
+			saved = append(saved, path)
+		} else {
+			refs = append(refs, path)
+		}
+	}
+	var items []uikit.MenuAction
+	if len(refs) > 0 {
+		items = append(items, uikit.MenuAction{Label: tr("保留副本"), Run: func() { a.keepCopies(refs, false) }})
+	}
+	if len(saved) > 0 {
+		items = append(items, uikit.MenuAction{Label: tr("更新副本"), Disabled: a.cancel != nil || a.archiveCancel != nil, Run: func() { a.keepCopies(saved, true) }})
+		if len(paths) == 1 {
+			id := a.state.byPath[pathKey(saved[0])]
+			items = append(items, uikit.MenuAction{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }})
+		}
+		items = append(items, uikit.MenuAction{Label: tr("管理副本…"), Run: func() { a.openDetail("copies") }})
+	}
+	return items
+}
+
+func (a *application) relocationActions(entry shelfEntry, m fileMetadata) []uikit.MenuAction {
+	id := a.state.byPath[pathKey(entry.Path)]
+	label := tr("重新定位…")
+	saved := a.state.Records[id].Version != ""
+	if saved {
+		label = tr("重新定位原件…")
+	}
+	items := []uikit.MenuAction{{Label: label, Disabled: a.keeping[id] || !saved && !m.missing, Run: func() { a.relocate(entry, m.directory) }}}
+	if m.missing && !m.directory {
+		items = append(items, uikit.MenuAction{Label: tr("重新定位文件夹…"), Disabled: a.keeping[id], Run: func() { a.relocate(entry, true) }})
+	}
+	return items
+}
+
+func (a *application) openOriginal(id string) {
+	r := a.state.Records[id]
+	path := r.resolve()
+	if path == "" {
+		a.note(tr("原件不可用，请重新定位"))
+		return
+	}
+	if path != r.Source {
+		r.Previous, r.Source = r.Source, path
+		r.Bookmark = sourceBookmark(path)
+		a.replaceRecord(id, r)
+		a.save()
+	}
+	if err := mygo.Shell.OpenPath(path); err != nil {
+		a.note(tr("无法打开文件：") + err.Error())
+	}
+}
+
+func (a *application) importCopies(directory bool) {
+	paths, err := a.openFileDialog(mygo.OpenDialogOptions{Parent: a.window, Title: tr("保留副本"), Multiple: true, Directory: directory})
+	if err != nil {
+		a.note(err.Error())
+		return
+	}
+	if len(paths) > 0 {
+		a.add(paths)
+		a.keepCopies(paths, false)
+	}
+}
+
+func (a *application) drawCopies(kit uikit.Kit) {
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
+		button(kit, tr("保留文件…"), func() { a.importCopies(false) })
+		button(kit, tr("保留文件夹…"), func() { a.importCopies(true) })
+	})
+	ui.Text(tr("打开和拖出使用已保存的版本。更新副本时才会重新读取原件。")).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	var ids []string
+	for id, r := range a.state.Records {
+		if r.Version != "" {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(x, y string) int {
+		a, b := a.state.Records[x], a.state.Records[y]
+		return cmp.Or(cmp.Compare(b.Saved, a.Saved), cmp.Compare(a.Name, b.Name), cmp.Compare(x, y))
+	})
+	if len(ids) == 0 {
+		ui.Text(tr("暂无已保留的副本")).Style(s.TextColor(s.Palette.TextMuted))
+		return
+	}
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+		for _, id := range ids {
+			a.drawCopy(kit, id)
+		}
+	})
+	if id := a.discardCopy; id != "" {
+		open := ui.NewSignal(true)
+		whenChanged(open, func(visible bool) {
+			if !visible && a.discardCopy == id {
+				a.discardCopy = ""
+				a.invalidateShelf()
+			}
+		})
+		kit.TagConfirmation(ui.Current(), open, uikit.TagConfirmationOptions{
+			Title: tr("删除副本"), Message: fmt.Sprintf(tr("将「%s」的副本移入回收站？文件架和标签将重新关联原件。"), a.state.Records[id].Name),
+			CloseLabel: tr("取消"), CancelLabel: tr("取消"), ConfirmLabel: tr("移入回收站"),
+			Confirm: func() { a.discardVersion(id) },
+		})
+	}
+}
+
+func (a *application) drawCopy(kit uikit.Kit, id string) {
+	r := a.state.Records[id]
+	path := r.path(a.statePath)
+	paths := []string{path}
+	status := a.recordStatus(path)
+	if a.metadataFor(path).missing {
+		status = tr("位置失效 · ") + status
+	}
+	busy := a.keeping[id] || a.cancel != nil || a.archiveCancel != nil || a.dragging
+	ui.Column().Key(id).Style(s.Width(s.Fill), s.Gap(4), s.Padding(6), s.Margin(0, 0, 6, 0), s.Radius(8), s.Background(s.Palette.Surface)).Children(func() {
+		content := ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
+		content.Children(func() {
+			for i, line := range []string{r.Name, status, tr("原件") + " · " + r.Source} {
+				text := ui.Text(line).Style(s.Width(s.Fill), s.SingleLine(true), s.Ellipsis("…")).PassThrough(true)
+				if i > 0 {
+					text.Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				}
+			}
+		})
+		a.dragFiles(content, func() []string { return paths }, false)
+		content.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 {
+				a.openFile(path)
+			}
+		})
+		attachMenu(kit, content, func() []uikit.MenuAction {
+			return []uikit.MenuAction{
+				{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }},
+				{Label: tr("重新定位原件…"), Disabled: busy, Run: func() {
+					info, err := os.Stat(path)
+					a.relocate(shelfEntry{Path: path}, err == nil && info.IsDir())
+				}},
+				{Label: tr("打开所在位置"), Run: func() { a.revealFile(path) }},
+			}
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
+			buttonIcon(kit, "open", tr("打开副本"), false, false, tagButtonSize).OnClick(func() { a.openFile(path) })
+			a.glyphButton(kit, inboxIcon, tr("加入文件架"), false, false, tagButtonSize).OnClick(func() { a.add(paths) })
+			kit.CompactSettingsAction(ui.Current(), tr("更新副本"), busy).OnClick(func() { a.keepCopies(paths, true) })
+			buttonIcon(kit, "clear", tr("删除副本"), false, busy, tagButtonSize).OnClick(func() { a.discardCopy = id; a.invalidateShelf() })
+		})
+	})
+}

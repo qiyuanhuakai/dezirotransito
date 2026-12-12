@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
@@ -252,7 +251,7 @@ func (a *application) tagShortcutHandler(id string) func() {
 			}
 		case "locate":
 			if path := a.currentTagPath(paths); path != "" {
-				mygo.Shell.ShowItemInFolder(path)
+				a.revealFile(path)
 			}
 		default:
 			if len(paths) == 0 {

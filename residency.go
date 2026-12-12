@@ -101,7 +101,7 @@ func (a *application) beginBackgroundWork() {
 }
 
 func (a *application) busyInBackground() bool {
-	return a.cancel != nil || a.archiveCancel != nil || a.updateState.busy
+	return a.cancel != nil || a.archiveCancel != nil || a.copyCancel != nil || a.updateState.busy
 }
 
 func (a *application) finishBackgroundWork() {

@@ -70,20 +70,24 @@ func (p preferences) idleSeconds() int {
 }
 
 type shelfEntry struct {
-	Path  string `json:"path"`
-	Batch uint64 `json:"batch"`
+	Path   string `json:"path"`
+	Batch  uint64 `json:"batch"`
+	Record string `json:"record,omitempty"`
 }
 
 type shelfState struct {
-	Entries       []shelfEntry     `json:"entries"`
-	LastBatch     uint64           `json:"lastBatch"`
-	Preferences   preferences      `json:"preferences"`
-	Tags          []fileTag        `json:"tags,omitempty"`
-	Transfer      *transferJob     `json:"transfer,omitempty"`
-	RecentTargets []string         `json:"recentTargets,omitempty"`
-	PinnedTargets []string         `json:"pinnedTargets,omitempty"`
-	History       []transferRecord `json:"history,omitempty"`
-	tagLabels     map[string]string
+	migratedRecords bool
+	Records         map[string]fileRecord `json:"records,omitempty"`
+	byPath          map[string]string
+	Entries         []shelfEntry     `json:"entries"`
+	LastBatch       uint64           `json:"lastBatch"`
+	Preferences     preferences      `json:"preferences"`
+	Tags            []fileTag        `json:"tags,omitempty"`
+	Transfer        *transferJob     `json:"transfer,omitempty"`
+	RecentTargets   []string         `json:"recentTargets,omitempty"`
+	PinnedTargets   []string         `json:"pinnedTargets,omitempty"`
+	History         []transferRecord `json:"history,omitempty"`
+	tagLabels       map[string]string
 }
 
 type undoEntry struct {
@@ -142,6 +146,8 @@ func loadShelf(path string) (shelfState, error) {
 		job.Active = false
 	}
 	loaded.normalizeTransfers()
+	loaded.migratedRecords = len(loaded.Records) == 0 && (len(loaded.Entries) > 0 || len(loaded.Tags) > 0)
+	loaded.restoreRecords(path)
 	loaded.normalizeTags()
 	seen := make(map[string]bool, len(loaded.Entries))
 	loaded.Entries = slices.DeleteFunc(loaded.Entries, func(entry shelfEntry) bool {
@@ -150,6 +156,7 @@ func loadShelf(path string) (shelfState, error) {
 		seen[key] = true
 		return duplicate || !filepath.IsAbs(entry.Path)
 	})
+	loaded.syncRecords(nil)
 	return loaded, nil
 }
 
@@ -198,7 +205,7 @@ func (s *shelfState) add(paths []string) (added int, matched map[string]bool) {
 			continue
 		}
 		seen[key] = true
-		s.Entries = append(s.Entries, shelfEntry{Path: path, Batch: batch})
+		s.Entries = append(s.Entries, shelfEntry{Path: path, Batch: batch, Record: s.recordFor(path)})
 		added++
 	}
 	if added > 0 {

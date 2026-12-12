@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/transfer"
@@ -14,6 +15,17 @@ import (
 )
 
 const maxDropBytes = 256 << 20
+
+func fileDragData(paths ...string) (transfer.Data, error) {
+	data, err := transfer.FileData(paths...)
+	if err != nil || runtime.GOOS != "windows" || len(paths) == 0 {
+		return data, err
+	}
+	// MyGo also offers the first URI as UniformResourceLocatorW. Windows
+	// Terminal prefers links over storage items, bypassing the Unicode
+	// CF_HDROP paths and losing the remaining files in a multi-file drag.
+	return data.Materialize([]transfer.Format{transfer.FileList})
+}
 
 var shelfDrop = transfer.DropOptions{
 	Formats:    []transfer.Format{transfer.FileList, transfer.URIList, transfer.PNG},

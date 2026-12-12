@@ -4,11 +4,46 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestFileDragDataPreservesLocalPaths(t *testing.T) {
+	dir := t.TempDir()
+	paths := []string{
+		filepath.Join(dir, "Q版花裙像素精灵.png"),
+		filepath.Join(dir, "中文 空格 #100% + 🗂️.txt"),
+		filepath.Join(dir, "literal%20%2F%23.txt"),
+	}
+	if runtime.GOOS == "windows" {
+		paths = append(paths, `\\server\共享目录\项目 A.txt`)
+	}
+	for _, want := range [][]string{paths[:1], paths[1:2], paths} {
+		data, err := fileDragData(want...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := data.Files()
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("dragged paths %q, want %q (error %v)", got, want, err)
+		}
+		formats := data.Formats()
+		if runtime.GOOS == "windows" {
+			if !slices.Equal(formats, []transfer.Format{transfer.FileList}) {
+				t.Fatalf("Windows must offer only local files, got %v", formats)
+			}
+		} else if !slices.Contains(formats, transfer.URIList) {
+			t.Fatal("lost the native URI list on non-Windows platforms")
+		}
+	}
+	if _, err := fileDragData("relative.png"); err == nil {
+		t.Fatal("accepted a relative path")
+	}
+}
 
 func TestShelfDropImportsImageWithoutLocalPath(t *testing.T) {
 	a := testApp(t)

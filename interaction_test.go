@@ -159,6 +159,7 @@ func TestWriterFlushesLatestSnapshot(t *testing.T) {
 	var state shelfState
 	for i := 0; i < 100; i++ {
 		state.Entries = []shelfEntry{{Path: filepath.Join(filepath.Dir(path), fmt.Sprint(i))}}
+		state.syncRecords(nil)
 		w.save(state)
 	}
 	w.close()

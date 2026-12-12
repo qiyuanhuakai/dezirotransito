@@ -89,6 +89,10 @@ func (a *application) togglePreview() {
 }
 
 func (a *application) previewFile(path string) {
+	path = a.resolvePath(path)
+	if path == "" {
+		return
+	}
 	a.previewFromTags = a.view == "tags" || a.view == "preview" && a.previewFromTags
 	a.previewHistory = nil
 	a.showPreview(previewLocation{path: path})

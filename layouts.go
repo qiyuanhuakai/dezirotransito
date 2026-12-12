@@ -171,7 +171,7 @@ func (a *application) drawRack(kit uikit.Kit, entries []shelfEntry) {
 			a.openBatches[e.Batch] = !a.openBatches[e.Batch]
 			a.invalidateShelf()
 		})
-		attachMenu(kit, stack, func() []uikit.MenuAction { return []uikit.MenuAction{a.batchAction(e.Batch)} })
+		attachMenu(kit, stack, func() []uikit.MenuAction { return a.batchActions(e.Batch) })
 		a.dragSource(stack, func() []string {
 			var paths []string
 			for _, item := range entries[s.index : s.index+s.count] {

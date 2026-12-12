@@ -40,6 +40,7 @@ func (a *application) selectTag(name string) {
 }
 
 func (a *application) commitTag() {
+	added := a.newAutoCopies(a.tagActive, a.tagPending)
 	if err := a.state.saveTag(a.tagActive, a.tagNameDraft, a.tagPending); err != nil {
 		a.note(err.Error())
 		return
@@ -49,6 +50,9 @@ func (a *application) commitTag() {
 	a.tagPending = nil
 	a.save()
 	a.note(tr("已保存标签"))
+	if len(added) > 0 {
+		a.keepCopies(added, false)
+	}
 }
 
 func (a *application) drawTags(kit uikit.Kit) {
@@ -98,6 +102,15 @@ func (a *application) drawTags(kit uikit.Kit) {
 				OnClick(func() { a.add(tag.Paths) })
 			a.glyphButton(kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
 			a.glyphButton(kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
+			buttonIcon(kit, "pin", tr("自动保留新加入项的副本"), tag.KeepCopies, false, tagButtonSize).OnClick(func() {
+				a.state.Tags[index].KeepCopies = !tag.KeepCopies
+				a.save()
+				if !tag.KeepCopies {
+					a.note(tr("自动保留新加入项的副本"))
+				} else {
+					a.note(tr("已关闭自动保留"))
+				}
+			})
 			buttonIcon(kit, "clear", tr("删除标签"), false, false, tagButtonSize).
 				OnClick(func() { a.requestTagRemoval(tag.Name, nil) })
 		})
@@ -274,11 +287,16 @@ func (a *application) addTagFiles(name string, directory bool) {
 		return
 	}
 	if len(paths) > 0 {
+		paths = a.tagFilePaths(paths)
+		added := a.newAutoCopies(name, paths)
 		if err := a.state.saveTag(name, name, paths); err != nil {
 			a.note(err.Error())
 			return
 		}
 		a.save()
+		if len(added) > 0 {
+			a.keepCopies(added, false)
+		}
 		a.invalidateShelf()
 	}
 }
@@ -296,7 +314,7 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 				fileIcon(shelfEntry{Path: path}, metadata, 24)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0)).PassThrough(true).Children(func() {
 					ui.Text(basename).Style(s.SingleLine(true), s.Ellipsis("…")).PassThrough(true)
-					location := filepath.Dir(path)
+					location := a.locationLabel(path, filepath.Dir(path))
 					if metadata.missing {
 						location = tr("位置失效 · ") + location
 					}
@@ -307,7 +325,21 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 				})
 			})
 		},
-	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5), s.Cursor(s.CursorPointer)).Tooltip(path)
+	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
+	attachMenu(kit, row, func() []uikit.MenuAction {
+		selected := []string{path}
+		if a.tagSelection().Has(key) {
+			selected = nil
+			for _, p := range paths {
+				if a.tagSelection().Has(pathKey(p)) {
+					selected = append(selected, p)
+				}
+			}
+		}
+		items := a.keepActions(selected)
+		items = append(items, a.relocationActions(shelfEntry{Path: path}, metadata)...)
+		return items
+	})
 	row.Focusable().FocusRing(true)
 	styleFileSelection(row, func() bool { return a.tagSelection().Has(key) })
 	var mods ui.Modifiers

@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.0"
+var version = "0.4.1"
 
 const (
 	appName                 = "dezirotransito"
@@ -39,6 +39,10 @@ var fileDrop = transfer.DropOptions{
 }
 
 type application struct {
+	keeping         map[string]bool
+	keepQueue       []string
+	copyCancel      context.CancelFunc
+	discardCopy     string
 	stopClipboard   func()
 	idleTimer       *time.Timer
 	idleTrimTimer   *time.Timer
@@ -215,6 +219,9 @@ func main() {
 			}
 		})
 	})
+	if a.state.migratedRecords && a.saveIssue == "" {
+		a.writer.save(a.state)
+	}
 	a.icon, _ = ui.DecodeBitmap(iconPNG)
 
 	mygo.App.OnWindowAllClosed(func() { /* The tray and global shortcuts own the background lifetime. */ })
@@ -229,7 +236,10 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if a.cancel != nil || a.archiveCancel != nil {
+		if a.cancel != nil || a.archiveCancel != nil || a.copyCancel != nil {
+			if a.copyCancel != nil {
+				a.copyCancel()
+			}
 			if a.cancel != nil {
 				a.cancel()
 			}
@@ -561,6 +571,7 @@ func (a *application) openDetail(view string) {
 func (a *application) closeDetail() {
 	a.dismissShelfPopups()
 	a.restoreSettingsOpen = false
+	a.discardCopy = ""
 	a.updateState.prompt = false
 	if d := a.updateState.download; d != nil {
 		d.visible.Store(false)
@@ -939,6 +950,7 @@ func (a *application) hide() {
 }
 
 func (a *application) save() {
+	a.state.syncRecords(a.keeping, a.undo...)
 	if a.writer != nil {
 		a.writer.save(a.state)
 	}
@@ -972,6 +984,7 @@ func (a *application) syncShelfExpiry(now time.Time) {
 	}
 	if len(a.undo) > 0 && !now.Before(a.undoUntil) {
 		a.undo = nil
+		a.state.syncRecords(a.keeping)
 	}
 	next := a.statusUntil
 	if len(a.undo) > 0 && (next.IsZero() || a.undoUntil.Before(next)) {
@@ -1081,11 +1094,11 @@ func (a *application) dragSource(e ui.Element, paths func() []string) {
 func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf bool) {
 	var dragged []string
 	e.DragDataFrom(func() transfer.Data {
-		dragged = paths()
+		dragged = a.resolvePaths(paths())
 		if len(dragged) == 0 {
 			return transfer.Data{}
 		}
-		data, err := transfer.FileData(dragged...)
+		data, err := fileDragData(dragged...)
 		if err != nil {
 			a.note(err.Error())
 		} else {
@@ -1099,11 +1112,12 @@ func (a *application) dragFiles(e ui.Element, paths func() []string, fromShelf b
 }
 
 func (a *application) startOrbDrag(paths []string, fromShelf bool) {
+	paths = a.resolvePaths(paths)
 	window, ok := a.edge.(*mygo.Window)
 	if !ok || len(paths) == 0 || a.dragging {
 		return
 	}
-	data, err := transfer.FileData(paths...)
+	data, err := fileDragData(paths...)
 	if err == nil {
 		a.dragging = true
 		err = window.StartDataDrag(data, transfer.DragOptions{
@@ -1134,6 +1148,9 @@ func (a *application) finishFileDrag(paths []string, fromShelf bool, result tran
 	if fromShelf && a.state.Preferences.RemoveAfterDrag {
 		keys := make(map[string]bool, len(paths))
 		for _, path := range paths {
+			if a.state.Records[a.state.byPath[pathKey(path)]].Version != "" {
+				continue
+			}
 			keys[pathKey(path)] = true
 		}
 		a.remove(keys)
@@ -1161,6 +1178,10 @@ func (a *application) clipboardCopy(keys map[string]bool, pathsOnly bool) {
 func (a *application) copyPaths(paths []string, pathsOnly bool) {
 	if len(paths) == 0 {
 		a.note(tr("请选择可复制的项目"))
+		return
+	}
+	paths = a.resolvePaths(paths)
+	if len(paths) == 0 {
 		return
 	}
 	var err error
@@ -1219,6 +1240,12 @@ func (a *application) setDestination(paths []string) {
 }
 
 func (a *application) prepareTransfer(paths []string) {
+	if len(paths) > 0 {
+		paths = a.resolvePaths(paths)
+		if len(paths) == 0 {
+			return
+		}
+	}
 	a.openDetail("transfer")
 	if a.cancel == nil {
 		a.transferPaths = paths
@@ -1252,6 +1279,24 @@ func (a *application) startTransfer(retry bool, move bool) {
 		}
 		job.Move = move
 		job.StartedAt = time.Now().UnixNano()
+	}
+	if a.managedPath(job.Destination) {
+		a.note(tr("请选择副本目录以外的位置"))
+		return
+	}
+	for i, item := range job.Items {
+		if item.finished() {
+			continue
+		}
+		p := a.resolvePath(item.Source)
+		if p == "" {
+			return
+		}
+		if job.Move && a.moveProtected(p) {
+			a.note(tr("已保留的副本只能复制"))
+			return
+		}
+		job.Items[i].Source = p
 	}
 	a.state.rememberTarget(job.Destination)
 	a.transferTab = "transfer"
@@ -1289,7 +1334,7 @@ func (a *application) startTransfer(retry bool, move bool) {
 			a.finishBackgroundWork()
 			done, skipped, remaining := a.state.Transfer.counts()
 			a.note(fmt.Sprintf(tr("传输完成 %d · 跳过 %d · 待处理 %d"), done, skipped, remaining))
-			if a.pending && a.archiveCancel == nil {
+			if a.pending && a.archiveCancel == nil && a.copyCancel == nil {
 				mygo.App.Quit()
 			}
 		})
