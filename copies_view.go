@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"fmt"
-	"os"
 	"slices"
 
 	"github.com/egoist/mygo"
@@ -12,13 +11,15 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
+var updateCopyIcon = fileGlyph("M20 4v6h-6 M4 20v-6h6 M20 10a8 8 0 0 0-14-3 M4 14a8 8 0 0 0 14 3")
+
 func (a *application) hasProtectedSource() bool {
 	return slices.ContainsFunc(a.transferPaths, a.moveProtected)
 }
 
-// A file picker returns the source path, even when another tag already
-// holds a copy. Reuse only an unambiguous match to that original object.
-func (a *application) tagFilePaths(paths []string) []string {
+// An import may name the original even though we already keep a copy.
+// Reuse only an unambiguous match to that original object.
+func (a *application) pathsWithSavedCopies(paths []string) []string {
 	bySource := make(map[string]fileRecord)
 	for _, r := range a.state.Records {
 		if r.Version == "" {
@@ -30,6 +31,9 @@ func (a *application) tagFilePaths(paths []string) []string {
 			continue
 		}
 		bySource[key] = r
+	}
+	if len(bySource) == 0 {
+		return paths
 	}
 	result := slices.Clone(paths)
 	for i, path := range paths {
@@ -133,11 +137,11 @@ func (a *application) importCopies(directory bool) {
 }
 
 func (a *application) drawCopies(kit uikit.Kit) {
-	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
-		button(kit, tr("保留文件…"), func() { a.importCopies(false) })
-		button(kit, tr("保留文件夹…"), func() { a.importCopies(true) })
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+		a.glyphButton(kit, addTagFileIcon, tr("保留文件…"), false, false, headerButtonSize).OnClick(func() { a.importCopies(false) })
+		a.glyphButton(kit, addTagFolderIcon, tr("保留文件夹…"), false, false, headerButtonSize).OnClick(func() { a.importCopies(true) })
+		ui.Text(tr("打开和拖出均使用副本。更新时重新读取原件。")).Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
-	ui.Text(tr("打开和拖出使用已保存的版本。更新副本时才会重新读取原件。")).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	var ids []string
 	for id, r := range a.state.Records {
 		if r.Version != "" {
@@ -177,42 +181,51 @@ func (a *application) drawCopy(kit uikit.Kit, id string) {
 	r := a.state.Records[id]
 	path := r.path(a.statePath)
 	paths := []string{path}
+	meta := a.metadataFor(path)
 	status := a.recordStatus(path)
-	if a.metadataFor(path).missing {
+	if meta.missing {
 		status = tr("位置失效 · ") + status
 	}
 	busy := a.keeping[id] || a.cancel != nil || a.archiveCancel != nil || a.dragging
-	ui.Column().Key(id).Style(s.Width(s.Fill), s.Gap(4), s.Padding(6), s.Margin(0, 0, 6, 0), s.Radius(8), s.Background(s.Palette.Surface)).Children(func() {
-		content := ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
-		content.Children(func() {
-			for i, line := range []string{r.Name, status, tr("原件") + " · " + r.Source} {
-				text := ui.Text(line).Style(s.Width(s.Fill), s.SingleLine(true), s.Ellipsis("…")).PassThrough(true)
-				if i > 0 {
-					text.Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	card := kit.ItemCard(ui.Current(), uikit.ItemCardOptions{
+		Summary: r.Name, ReadOnly: true, FlushHorizontal: true,
+		Media: func(float32) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				content := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(7), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
+				content.Children(func() {
+					fileIcon(shelfEntry{Path: path}, meta, 30)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).PassThrough(true).Children(func() {
+						ui.Text(r.Name).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(13), s.FontWeight(600)).PassThrough(true)
+						color := s.Palette.TextMuted
+						if meta.missing {
+							color = s.Palette.Warning
+						}
+						ui.Text(status).Style(s.SingleLine(true), s.Ellipsis("…"), s.FontSize(10), s.TextColor(color)).PassThrough(true)
+					})
+				})
+				if !meta.missing {
+					content.OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 {
+							a.openFile(path)
+						}
+					})
 				}
-			}
-		})
-		a.dragFiles(content, func() []string { return paths }, false)
-		content.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerRelease && ev.Button == 0 && ev.Clicks == 2 {
-				a.openFile(path)
-			}
-		})
-		attachMenu(kit, content, func() []uikit.MenuAction {
-			return []uikit.MenuAction{
-				{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }},
-				{Label: tr("重新定位原件…"), Disabled: busy, Run: func() {
-					info, err := os.Stat(path)
-					a.relocate(shelfEntry{Path: path}, err == nil && info.IsDir())
-				}},
-				{Label: tr("打开所在位置"), Run: func() { a.revealFile(path) }},
-			}
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(5)).Children(func() {
-			buttonIcon(kit, "open", tr("打开副本"), false, false, tagButtonSize).OnClick(func() { a.openFile(path) })
-			a.glyphButton(kit, inboxIcon, tr("加入文件架"), false, false, tagButtonSize).OnClick(func() { a.add(paths) })
-			kit.CompactSettingsAction(ui.Current(), tr("更新副本"), busy).OnClick(func() { a.keepCopies(paths, true) })
-			buttonIcon(kit, "clear", tr("删除副本"), false, busy, tagButtonSize).OnClick(func() { a.discardCopy = id; a.invalidateShelf() })
-		})
+				ui.Row().Style(s.NoShrink(true), s.Gap(4)).Children(func() {
+					fileAction(kit, "open", tr("打开副本"), meta.missing).OnClick(func() { a.openFile(path) })
+					a.glyphButton(kit, inboxIcon, tr("加入文件架"), false, meta.missing, 26).OnClick(func() { a.add(paths) })
+					a.glyphButton(kit, updateCopyIcon, tr("更新副本"), false, busy, 26).OnClick(func() { a.keepCopies(paths, true) })
+					fileAction(kit, "clear", tr("删除副本"), busy).OnClick(func() { a.discardCopy = id; a.invalidateShelf() })
+				})
+			})
+			ui.Text(tr("原件")+" · "+r.Source).Style(s.Width(s.Fill), s.Margin(4, 0, 0, 0), s.SingleLine(true), s.Ellipsis("…"), s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Tooltip(r.Source)
+		},
+	}).Key(id).Style(s.Width(s.Fill), s.Padding(9, 10), s.Margin(0, 0, 6, 0))
+	if !meta.missing {
+		a.dragFiles(card, func() []string { return paths }, false)
+	}
+	attachMenu(kit, card, func() []uikit.MenuAction {
+		items := []uikit.MenuAction{{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }}}
+		items = append(items, a.relocationActions(shelfEntry{Path: path}, meta)...)
+		return append(items, uikit.MenuAction{Label: tr("打开所在位置"), Disabled: meta.missing, Run: func() { a.revealFile(path) }})
 	})
 }

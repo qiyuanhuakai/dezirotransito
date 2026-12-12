@@ -54,7 +54,7 @@ func TestKeptRestartAndLibrary(t *testing.T) {
 	if !a.shelfSelection().Has(pathKey(path)) || !a.tagSelection().Has(pathKey(path)) {
 		t.Fatal("lost selection")
 	}
-	if j.before.Identity.Index != 0 && a.tagFilePaths([]string{j.before.Source})[0] != path {
+	if j.before.Identity.Index != 0 && a.pathsWithSavedCopies([]string{j.before.Source})[0] != path {
 		t.Fatal("duplicate snapshot")
 	}
 	if auto := a.newAutoCopies("A", []string{path, j.before.Source}); len(auto) != 1 || auto[0] != j.before.Source {

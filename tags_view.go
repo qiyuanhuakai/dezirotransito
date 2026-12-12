@@ -40,12 +40,17 @@ func (a *application) selectTag(name string) {
 }
 
 func (a *application) commitTag() {
+	creating := a.state.tagIndex(a.tagActive) < 0
 	added := a.newAutoCopies(a.tagActive, a.tagPending)
 	if err := a.state.saveTag(a.tagActive, a.tagNameDraft, a.tagPending); err != nil {
 		a.note(err.Error())
 		return
 	}
 	index := a.state.tagIndex(a.tagNameDraft)
+	if creating && a.state.Preferences.KeepOnNewTag {
+		a.state.Tags[index].KeepCopies = true
+		added = a.state.Tags[index].Paths
+	}
 	a.selectTag(a.state.Tags[index].Name)
 	a.tagPending = nil
 	a.save()
@@ -287,7 +292,7 @@ func (a *application) addTagFiles(name string, directory bool) {
 		return
 	}
 	if len(paths) > 0 {
-		paths = a.tagFilePaths(paths)
+		paths = a.pathsWithSavedCopies(paths)
 		added := a.newAutoCopies(name, paths)
 		if err := a.state.saveTag(name, name, paths); err != nil {
 			a.note(err.Error())

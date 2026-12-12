@@ -174,6 +174,20 @@ func (a *application) drawSettings(kit uikit.Kit) {
 						a.save()
 					})
 				})
+				settingsCard(kit, tr("副本"), nil, func() {
+					settingToggle(kit, &p.KeepOnAdd, tr("手动收纳时保留副本"), "", tr("新加入文件架的文件和文件夹会占用额外空间。剪贴板自动收纳仍只保存引用。"), false, a.save)
+					settingToggle(kit, &p.KeepOnNewTag, tr("新标签默认保留副本"), "", tr("不改变已有标签。可在标签管理中为每个标签单独开关。"), false, a.save)
+					count := 0
+					for _, r := range a.state.Records {
+						if r.Version != "" {
+							count++
+						}
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Textf(tr("已保留 %d 项"), count).Style(s.Grow(1), s.MinWidth(0), s.TextColor(s.Palette.TextMuted), s.FontSize(12))
+						a.glyphButton(kit, copyToIcon, tr("管理副本…"), false, false, headerButtonSize).OnClick(func() { a.openDetail("copies") })
+					})
+				})
 				settingsCard(kit, tr("迷你文件架"), nil, func() {
 					limit := p.miniIconLimit()
 					gestureSlider(kit, tr("文件图标上限"), tr("个"), &limit, 1, maxMiniIconLimit, 1, func() {

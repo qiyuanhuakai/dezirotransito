@@ -28,6 +28,8 @@ type preferences struct {
 	SurfaceOpacity          float64               `json:"surfaceOpacity"`
 	EdgeOffset              float64               `json:"edgeOffset"`
 	CollectCopies           bool                  `json:"collectCopies"`
+	KeepOnAdd               bool                  `json:"keepOnAdd,omitempty"`
+	KeepOnNewTag            bool                  `json:"keepOnNewTag,omitempty"`
 	AutoCheck               bool                  `json:"autoCheck"`
 	AutoInstall             bool                  `json:"autoInstall"`
 	UpdateChannel           string                `json:"updateChannel,omitempty"`

@@ -211,6 +211,9 @@ func (a *application) drawHeader(kit uikit.Kit, title string, condensed bool, co
 	ui.Row().Style(s.Width(s.Fill), s.Height(34), s.Align(s.Center), s.Gap(headerActionGap)).Children(func() {
 		if a.view != "" {
 			label := tr("返回文件架")
+			if a.view == "copies" && a.copiesFromSettings {
+				label = tr("返回设置")
+			}
 			if a.view == "preview" && a.previewFromTags {
 				label = tr("返回标签管理")
 			}

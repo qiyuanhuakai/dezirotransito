@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.1"
+var version = "0.4.2"
 
 const (
 	appName                 = "dezirotransito"
@@ -39,10 +39,12 @@ var fileDrop = transfer.DropOptions{
 }
 
 type application struct {
-	keeping         map[string]bool
-	keepQueue       []string
-	copyCancel      context.CancelFunc
-	discardCopy     string
+	keeping            map[string]bool
+	keepQueue          []string
+	copyCancel         context.CancelFunc
+	discardCopy        string
+	copiesFromSettings bool
+
 	stopClipboard   func()
 	idleTimer       *time.Timer
 	idleTrimTimer   *time.Timer
@@ -558,6 +560,7 @@ func (a *application) openDetail(view string) {
 			a.window.SetSize(396, max(480, min(h, 620)))
 		}
 	}
+	a.copiesFromSettings = view == "copies" && a.view == "settings"
 	a.view = view
 	if view == "transfer" {
 		a.transferTab = "transfer"
@@ -572,6 +575,7 @@ func (a *application) closeDetail() {
 	a.dismissShelfPopups()
 	a.restoreSettingsOpen = false
 	a.discardCopy = ""
+	a.copiesFromSettings = false
 	a.updateState.prompt = false
 	if d := a.updateState.download; d != nil {
 		d.visible.Store(false)
@@ -601,6 +605,11 @@ func (a *application) closeDetail() {
 }
 
 func (a *application) backFromDetail() {
+	if a.view == "copies" && a.copiesFromSettings {
+		a.discardCopy = ""
+		a.openSettings()
+		return
+	}
 	if a.view == "preview" && a.previewFromTags {
 		a.clearPreview()
 		a.view = "tags"
@@ -1018,6 +1027,10 @@ func (a *application) receiveFiles(paths []string) {
 }
 
 func (a *application) add(paths []string) {
+	keep := a.state.Preferences.KeepOnAdd
+	if keep {
+		paths = a.pathsWithSavedCopies(paths)
+	}
 	count, matched := a.state.add(paths)
 	if len(matched) == 0 {
 		a.note(tr("没有可暂存的本地文件"))
@@ -1039,6 +1052,19 @@ func (a *application) add(paths []string) {
 		a.note(fmt.Sprintf(tr("已加入 %d 项"), count))
 	} else {
 		a.note(fmt.Sprintf(tr("已加入 %d 项 · 已选中 %d 项重复文件"), count, len(matched)-count))
+	}
+	if keep && count > 0 {
+		// Only the entries appended by this action are eligible. Background
+		// clipboard collection has a separate path and stays reference-only.
+		var added []string
+		for _, e := range a.state.Entries[len(a.state.Entries)-count:] {
+			if a.state.Records[e.Record].Version == "" {
+				added = append(added, e.Path)
+			}
+		}
+		if len(added) > 0 {
+			a.keepCopies(added, false)
+		}
 	}
 }
 
