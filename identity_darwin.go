@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 
+	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
 
@@ -49,12 +52,43 @@ func resolveBookmark(encoded string) string {
 		defer objc.Send[uintptr](data, objc.RegisterName("release"))
 		const noUIOrMount = uintptr(1<<8 | 1<<9)
 		url := objc.Send[objc.ID](objc.ID(objc.GetClass("NSURL")), objc.RegisterName("URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"), data, noUIOrMount, uintptr(0), uintptr(0), uintptr(0))
-		path := objcText(objc.Send[objc.ID](url, objc.RegisterName("path")))
-		if strings.Contains(path, "/.Trash/") || strings.Contains(path, "/.Trashes/") {
-			return ""
-		}
-		return path
+		return usableMacPath(objcText(objc.Send[objc.ID](url, objc.RegisterName("path"))))
 	})
 }
 
-func locateIdentity(_ string, _ diskIdentity) string { return "" }
+func usableMacPath(path string) string {
+	if !filepath.IsAbs(path) || strings.Contains(path, "/.Trash/") || strings.Contains(path, "/.Trashes/") {
+		return ""
+	}
+	return path
+}
+
+// A bookmark can resolve to a replacement at the previous path. Ask the
+// original volume for the inode's current path, then recheck its identity.
+func locateIdentity(path string, id diskIdentity) string {
+	symbol, err := purego.Dlsym(purego.RTLD_DEFAULT, "fsgetpath")
+	if err != nil || id.Index == 0 {
+		return ""
+	}
+	var volume syscall.Statfs_t
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		err = syscall.Statfs(dir, &volume)
+		if err == nil {
+			break
+		}
+		if err != syscall.ENOENT || dir == filepath.Dir(dir) {
+			return ""
+		}
+	}
+	if uint64(volume.Fsid.Val[0]) != id.Volume {
+		return ""
+	}
+	var getPath func(*byte, uintptr, *syscall.Fsid, uint64) int
+	purego.RegisterFunc(&getPath, symbol)
+	var buf [4096]byte
+	n := getPath(&buf[0], uintptr(len(buf)), &volume.Fsid, id.Index)
+	if n <= 0 || n > len(buf) {
+		return ""
+	}
+	return usableMacPath(string(bytes.TrimRight(buf[:n], "\x00")))
+}

@@ -246,10 +246,10 @@ func (r fileRecord) resolve() string {
 	if r.Identity.Index == 0 || identifyPath(r.Source) == r.Identity {
 		return r.Source
 	}
-	found := resolveBookmark(r.Bookmark)
-	if found == "" {
-		found = locateIdentity(r.Source, r.Identity)
+	if found := resolveBookmark(r.Bookmark); found != "" && identifyPath(found) == r.Identity {
+		return found
 	}
+	found := locateIdentity(r.Source, r.Identity)
 	if found != "" && identifyPath(found) == r.Identity {
 		return found
 	}
