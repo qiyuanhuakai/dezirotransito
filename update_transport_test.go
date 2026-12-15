@@ -53,7 +53,13 @@ func TestUpdatePreviewWithoutRESTQuota(t *testing.T) {
 }
 
 func TestUpdateDirectAndForbidden(t *testing.T) {
-	for _, path := range []string{"/latest/download/update-windows-amd64.json", "/download/v0.4.2/dezirotransito-0.4.2-windows-amd64.mygo-update"} {
+	for _, path := range []string{
+		"/latest/download/update-windows-amd64.json",
+		"/download/v0.4.2/dezirotransito-0.4.2-windows-amd64.mygo-update",
+		"/download/v0.4.2/dezirotransito_0.4.2_arm64.deb",
+		"/download/v0.4.2/dezirotransito-0.4.2-1.x86_64.rpm",
+		"/download/v0.4.2/dezirotransito-bin-0.4.2-1-aarch64.pkg.tar.zst",
+	} {
 		for _, forbidden := range []bool{true, false} {
 			name := path[strings.LastIndexByte(path, '/')+1:]
 			calls := 0

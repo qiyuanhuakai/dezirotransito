@@ -16,7 +16,9 @@ dezirotransito 是 Windows、macOS 和 Linux 上的文件中转站。把文件�
 | Fedora 等 RPM 系统 | `.x86_64.rpm` | `.aarch64.rpm` | `sudo dnf install ./下载的文件.rpm` |
 | Arch Linux | `-x86_64.pkg.tar.zst` | `-aarch64.pkg.tar.zst` | `sudo pacman -U ./下载的文件.pkg.tar.zst` |
 
-Arch 用户也可解开 `-aur.src.tar.gz`，进入含 `PKGBUILD` 的目录后运行 `makepkg -si`。支持应用内更新的安装可在「设置 → 系统」检查新版，由包管理器安装的版本可通过包管理器更新。
+Arch 用户也可解开 `-aur.src.tar.gz`，进入含 `PKGBUILD` 的目录后运行 `makepkg -si`。
+
+在「设置 → 系统」检查新版或开启自动更新。Linux 官方 DEB、RPM 和 Arch 的 `dezirotransito-bin` 会下载并验证对应安装包，经系统授权后由原包管理器升级。需要 `pkexec` 和桌面 polkit 授权服务，也可继续通过包管理器更新。使用 v0.4.4 或更早版本的 Linux 系统包时，请先从发布页手动升级一次。
 
 ## 使用文件架
 

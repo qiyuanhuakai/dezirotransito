@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/qiyuanhuakai/dezirotransito/internal/linuxpkg"
 )
 
 type config struct {
@@ -35,9 +37,14 @@ func (c config) installers(group string) []string {
 	case "darwin-amd64", "darwin-arm64":
 		return []string{n + "-" + v + "-" + strings.TrimPrefix(group, "darwin-") + ".dmg"}
 	default:
-		debV, rpmV, archV := strings.ReplaceAll(v, "-", "."), strings.Replace(v, "-", ".", 1), strings.ReplaceAll(v, "-", "_")
-		return []string{n + "_" + debV + "_amd64.deb", n + "_" + debV + "_arm64.deb", n + "-" + rpmV + "-1.x86_64.rpm", n + "-" + rpmV + "-1.aarch64.rpm",
-			n + "-bin-" + archV + "-1-x86_64.pkg.tar.zst", n + "-bin-" + archV + "-1-aarch64.pkg.tar.zst", n + "-" + v + "-aur.src.tar.gz"}
+		var files []string
+		for _, format := range linuxpkg.Formats {
+			for _, arch := range []string{"amd64", "arm64"} {
+				p := linuxpkg.Package{Version: v, Arch: arch, Format: format}
+				files = append(files, p.Filename())
+			}
+		}
+		return append(files, n+"-"+v+"-aur.src.tar.gz")
 	}
 }
 
@@ -159,6 +166,12 @@ func (c config) collect(group string) error {
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			return err
 		}
+		if group == "linux" {
+			fields["linuxPackages"], err = c.signLinuxPackages(strings.TrimPrefix(target, "linux-"))
+			if err != nil {
+				return err
+			}
+		}
 		fields["url"], err = json.Marshal(c.releaseURL(payload))
 		if err != nil {
 			return err
@@ -186,6 +199,11 @@ func (c config) verify() error {
 			}
 			if err := c.checkManifest(raw, filepath.Join("packages", payload)); err != nil {
 				return err
+			}
+			if group == "linux" {
+				if err := c.verifyLinuxPackages(raw, strings.TrimPrefix(target, "linux-")); err != nil {
+					return err
+				}
 			}
 			var m struct{ URL string }
 			if err := json.Unmarshal(raw, &m); err != nil {

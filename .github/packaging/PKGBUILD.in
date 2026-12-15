@@ -5,7 +5,8 @@ pkgdesc='Native temporary shelf for files and folders'
 arch=('x86_64' 'aarch64')
 url='https://github.com/{{.Repo}}'
 license=('GPL-3.0-or-later')
-depends=('gtk3')
+depends=('gtk4>=1:4.14')
+optdepends=('polkit: authorize in-app package upgrades')
 provides=("{{.Name}}=$pkgver")
 conflicts=('{{.Name}}')
 options=('!strip' '!debug')

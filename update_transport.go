@@ -121,7 +121,9 @@ func releaseAsset(path string) (string, string, bool) {
 		return "", "", false
 	}
 	name := parts[2]
-	if !(strings.HasPrefix(name, "update-") && strings.HasSuffix(name, ".json") || strings.HasPrefix(name, "dezirotransito-") && strings.HasSuffix(name, ".mygo-update")) {
+	isPackage := strings.HasPrefix(name, "dezirotransito_") && strings.HasSuffix(name, ".deb") ||
+		strings.HasPrefix(name, "dezirotransito-") && (strings.HasSuffix(name, ".rpm") || strings.HasSuffix(name, ".pkg.tar.zst"))
+	if !(isPackage || strings.HasPrefix(name, "update-") && strings.HasSuffix(name, ".json") || strings.HasPrefix(name, "dezirotransito-") && strings.HasSuffix(name, ".mygo-update")) {
 		return "", "", false
 	}
 	if parts[0] == "latest" && parts[1] == "download" {

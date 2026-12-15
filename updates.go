@@ -25,11 +25,16 @@ type updateState struct {
 	prompt          bool
 	disabled        bool
 	available       *mygo.Update
+	packageInstall  packageInstallFunc
 	status          string
 	busy, installed bool
 	cancel          context.CancelFunc
 	download        *updateDownload
 }
+
+// Managed Linux installations require a native package transaction. Other
+// installations keep MyGo's normal update and rollback implementation.
+type packageInstallFunc func(context.Context, *http.Client, func(int64, int64), func()) error
 
 type updateDownload struct {
 	downloaded, total atomic.Int64
@@ -58,7 +63,7 @@ func (a *application) updateChannelChanged() {
 	if u.installed || u.download != nil {
 		return
 	}
-	u.available, u.status, u.prompt = nil, "", false
+	u.available, u.packageInstall, u.status, u.prompt = nil, nil, "", false
 	u.due = time.Now()
 	a.scheduleUpdates()
 }
@@ -119,6 +124,7 @@ func (a *application) checkUpdate(manual bool) {
 	}
 	u.prompt = manual
 	u.available = nil
+	u.packageInstall = nil
 	a.beginBackgroundWork()
 	u.busy, u.status, u.automatic = true, tr("正在检查更新…"), !manual
 	if manual {
@@ -135,7 +141,7 @@ func (a *application) checkUpdate(manual bool) {
 		client := updateClient()
 		// Check includes Enabled's installation-directory write probe. Keep
 		// it off the UI thread and out of the show/hide scheduling path.
-		next, err := mygo.Updater.Check(ctx)
+		next, install, err := checkAppUpdate(ctx, client, channel)
 		client.CloseIdleConnections()
 		mygo.RunOnMain(func() {
 			postponed := u.automatic && u.cancel == nil
@@ -161,6 +167,7 @@ func (a *application) checkUpdate(manual bool) {
 				u.available = nil
 				u.status = tr("已是最新版本")
 			} else {
+				u.packageInstall = install
 				a.offerUpdate(next, manual)
 			}
 			if a.shelfVisible() {
@@ -219,7 +226,7 @@ func (a *application) installUpdate() {
 	if u.available == nil || u.busy || u.installed {
 		return
 	}
-	next := u.available
+	next, install := u.available, u.packageInstall
 	u.prompt = false
 	a.beginBackgroundWork()
 	u.busy, u.status = true, tr("正在下载并验证 v")+next.Version+"…"
@@ -234,7 +241,7 @@ func (a *application) installUpdate() {
 		defer cancel()
 		client := updateClient()
 		var last atomic.Int64
-		err := next.Install(ctx, func(downloaded, total int64) {
+		report := func(downloaded, total int64) {
 			progress.total.Store(total)
 			progress.downloaded.Store(downloaded)
 			if progress.visible.Load() {
@@ -247,12 +254,27 @@ func (a *application) installUpdate() {
 					})
 				}
 			}
-		})
+		}
+		var err error
+		if install == nil {
+			err = next.Install(ctx, report)
+		} else {
+			err = install(ctx, client, report, func() {
+				mygo.RunOnMain(func() {
+					if u.download == progress {
+						u.status = tr("已验证安装包，正在请求系统授权并升级…")
+						a.invalidateShelf()
+					}
+				})
+			})
+		}
 		client.CloseIdleConnections()
 		mygo.RunOnMain(func() {
 			u.busy, u.cancel, u.download = false, nil, nil
 			defer a.finishBackgroundWork()
-			if err != nil {
+			if errors.Is(err, context.Canceled) {
+				u.status = tr("已取消更新")
+			} else if err != nil {
 				u.status = tr("安装失败：") + err.Error()
 			} else {
 				u.installed = true
@@ -320,7 +342,11 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 				a.checkUpdate(false)
 			}
 		})
-		settingToggle(kit, &p.AutoInstall, tr("自动安装更新"), "", tr("签名验证通过后安装，下次启动使用新版。"), !p.AutoCheck, func() {
+		help := tr("签名验证通过后安装，下次启动使用新版。")
+		if runtime.GOOS == "linux" {
+			help += tr("系统安装包升级时可能需要管理员授权。")
+		}
+		settingToggle(kit, &p.AutoInstall, tr("自动安装更新"), "", help, !p.AutoCheck, func() {
 			a.save()
 			a.scheduleUpdates()
 			if p.AutoInstall {

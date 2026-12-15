@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.4"
+var version = "0.4.5"
 
 const (
 	appName                 = "dezirotransito"
@@ -175,6 +175,12 @@ func executablePath() (string, error) {
 }
 
 func main() {
+	if runtime.GOOS == "linux" && len(os.Args) == 2 && os.Args[1] == "--install-linux-update" {
+		if err := installLinuxUpdate(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	os.Args = desktopLaunchArgs(os.Args)
 	if len(os.Args) == 3 && os.Args[1] == "--render-preview-pdf" {
 		if err := writePDFPreview(os.Args[2], os.Stdout); err != nil {
