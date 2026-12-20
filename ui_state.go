@@ -57,12 +57,16 @@ func observeModel(revision **ui.Signal[uint64], draw func()) {
 	signal := *revision
 	c := ui.Current()
 	viewport := c.Size()
+	vibrancy := c.Vibrancy()
 	type modelView struct {
 		revision uint64
 		viewport ui.Size
 		prefs    ui.Preferences
+		vibrant  bool
 	}
-	ui.DynamicOn(func() modelView { return modelView{signal.Get(), viewport.Get(), c.Preferences()} }, func(modelView) { draw() })
+	ui.DynamicOn(func() modelView {
+		return modelView{signal.Get(), viewport.Get(), c.Preferences(), vibrancy.Get()}
+	}, func(modelView) { draw() })
 }
 
 func notifyModel(revision *ui.Signal[uint64]) {

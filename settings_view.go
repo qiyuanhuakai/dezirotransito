@@ -57,9 +57,18 @@ func (a *application) drawSettings(kit desktopKit) {
 					a.drawLanguage(kit)
 					settingsGroup(func() {
 						kit.Form().Label(ui.Current(), tr("界面材质"))
-						settingsChoices(kit, tr("界面材质"), p.Material, []patterns.SelectOption{
-							{Value: "macos", Label: tr("平白")}, {Value: "liquid-glass", Label: tr("液态玻璃")},
-						}, true, false, func(value string) { p.Material = value; a.applyMaterial(); a.save() })
+						options := make([]patterns.SelectOption, 0, len(shelfThemes))
+						for _, preset := range shelfThemes {
+							options = append(options, patterns.SelectOption{Value: preset.id, Label: tr(preset.label)})
+						}
+						material := ui.NewSignal(themeByID(p.Material).id)
+						kit.Inputs().Select(c, material, tr("界面材质"), options, false).Style(s.Width(s.Fill), s.MinWidth(0))
+						whenChanged(material, func(value string) {
+							p.Material = value
+							a.applyMaterial()
+							a.refreshEdgeAppearance()
+							a.save()
+						})
 					})
 					if p.Material == "liquid-glass" {
 						settingsGroup(func() { rangePercent(kit, tr("玻璃底色不透明度"), &p.SurfaceOpacity, a.save) })
@@ -74,7 +83,7 @@ func (a *application) drawSettings(kit desktopKit) {
 						kit.Form().Label(ui.Current(), tr("明暗模式"))
 						settingsChoices(kit, tr("明暗模式"), p.Mode, []patterns.SelectOption{
 							{Value: "system", Label: tr("系统")}, {Value: "light", Label: tr("浅色")}, {Value: "dark", Label: tr("深色")},
-						}, true, false, func(value string) { p.Mode = value; a.syncAppearanceMode(); a.save() })
+						}, true, false, func(value string) { p.Mode = value; a.syncAppearanceMode(); a.refreshEdgeAppearance(); a.save() })
 					})
 				})
 				settingsCard(kit, tr("字体"), nil, func() {
@@ -86,10 +95,7 @@ func (a *application) drawSettings(kit desktopKit) {
 							OnChange: func(value string) {
 								p.InterfaceFont = value
 								a.save()
-								if a.edge != nil {
-									a.edge.Invalidate()
-								}
-								notifyModel(a.edgeRevision)
+								a.refreshEdgeAppearance()
 							},
 						})
 					})

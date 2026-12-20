@@ -13,9 +13,11 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/theme"
 )
 
+var testMaterials = []string{"macos", "liquid-glass", "cove", "folio"}
+
 func TestThemedDirectoryFieldsAtMinimumWidth(t *testing.T) {
 	t.Cleanup(func() { setLanguage("zh-Hans") })
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		for _, mode := range []string{"light", "dark"} {
 			for _, lang := range []string{"zh-Hans", "en", "eo"} {
 				setLanguage(lang)
@@ -72,7 +74,7 @@ func TestShakeApplicationFieldEnter(t *testing.T) {
 }
 
 func TestResetButtonUsesSettingsTheme(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		for _, mode := range []string{"light", "dark"} {
 			t.Run(material+"/"+mode, func(t *testing.T) {
 				a := testApp(t)
@@ -111,8 +113,8 @@ func TestResetButtonUsesSettingsTheme(t *testing.T) {
 	}
 }
 
-func TestPopulatedShelfRendersWithBothPresets(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+func TestPopulatedShelfRendersWithAllPresets(t *testing.T) {
+	for _, material := range testMaterials {
 		for _, mode := range []string{"light", "dark"} {
 			t.Run(material+"/"+mode, func(t *testing.T) {
 				a := &application{metadata: make(map[string]fileMetadata)}
@@ -129,7 +131,7 @@ func TestPopulatedShelfRendersWithBothPresets(t *testing.T) {
 }
 
 func TestTrayMenuLeavesTransparentWindowCorners(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		t.Run(material, func(t *testing.T) {
 			a := testApp(t)
 			a.state.Preferences.Material = material
@@ -174,7 +176,7 @@ func TestTrayMenuCanAlignToIconAboveFlyout(t *testing.T) {
 }
 
 func TestCustomGlyphButtonKeepsStockBorderAndHighlight(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		for _, mode := range []string{"light", "dark"} {
 			t.Run(material+"/"+mode, func(t *testing.T) {
 				a := testApp(t)
@@ -214,7 +216,7 @@ func TestCustomGlyphButtonKeepsStockBorderAndHighlight(t *testing.T) {
 }
 
 func TestTagAddAndSaveShareTrailingColumn(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		a := testApp(t)
 		a.state.Preferences.Material = material
 		file := filepath.Join(t.TempDir(), "notes.txt")
@@ -238,7 +240,7 @@ func TestTagAddAndSaveShareTrailingColumn(t *testing.T) {
 }
 
 func TestNativeWindowRecipeAndGlassFallback(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		for _, mode := range []string{"light", "dark"} {
 			t.Run(material+"/"+mode, func(t *testing.T) {
 				a := testApp(t)
@@ -250,7 +252,7 @@ func TestNativeWindowRecipeAndGlassFallback(t *testing.T) {
 				}
 				glass := material == "liquid-glass"
 				window := kit.DesktopWindow(true)
-				if (window.BackdropBlur > 0) != glass {
+				if (window.BackdropBlur > 0) != (glass || material == "cove") {
 					t.Fatalf("unexpected backdrop blur %v", window.BackdropBlur)
 				}
 				view := newUITester(a.draw, shelfWidth, shelfHeight)
@@ -258,19 +260,72 @@ func TestNativeWindowRecipeAndGlassFallback(t *testing.T) {
 				if (background.A < 255) != glass {
 					t.Fatalf("unexpected background %v", background)
 				}
+				view.SetVibrancy(true)
+				tint := view.Image().RGBAAt(1, 1)
+				if material == "cove" {
+					if tint.A != window.Fill[3] || tint.A == 255 {
+						t.Fatalf("Cove lost its recipe tint: %v, expected %v", tint, window.Fill)
+					}
+				} else if tint != background {
+					t.Fatalf("system material changed %s tint from %v to %v", material, background, tint)
+				}
 				view.SetPreferences(ui.Preferences{ReduceTransparency: true})
 				view.Frame()
 				fallback := view.Image().RGBAAt(1, 1)
 				if fallback.A != 255 {
 					t.Fatalf("reduced transparency should use an opaque window, got %v", fallback)
 				}
+				view.SetPreferences(ui.Preferences{HighContrast: true})
+				view.Frame()
+				contrast := view.Image().RGBAAt(1, 1)
+				if contrast.A != 255 || contrast.R != contrast.G || contrast.R != contrast.B || (contrast.R == 0) != (mode == "dark") {
+					t.Fatalf("unexpected high contrast window: %v", contrast)
+				}
+				view.SetPreferences(ui.Preferences{})
+				view.SetVibrancy(false)
+				if restored := view.Image().RGBAAt(1, 1); restored != background {
+					t.Fatalf("window background did not recover: got %v, want %v", restored, background)
+				}
 			})
 		}
 	}
 }
 
+func TestSwitchAndRestoreNativeThemes(t *testing.T) {
+	t.Cleanup(func() { setLanguage("zh-Hans") })
+	for _, lang := range []string{"zh-Hans", "en", "eo"} {
+		setLanguage(lang)
+		a := testApp(t)
+		a.view, a.settingsTab = "settings", "look"
+		p := &a.state.Preferences
+		p.SurfaceOpacity, p.FrostedGlass = 27, true
+		v := newUITester(a.draw, detailMinWidth, 580)
+		path := filepath.Join(t.TempDir(), "state.json")
+		for _, choice := range []struct{ id, label string }{
+			{"cove", "Cove"}, {"folio", "Folio"}, {"liquid-glass", tr("液态玻璃")}, {"macos", tr("平白")},
+		} {
+			if err := v.Click(tr("界面材质")); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.Click(choice.label); err != nil || p.Material != choice.id {
+				t.Fatalf("%s: selecting %s returned %v, got %s: %v", lang, choice.label, err, p.Material, v.Texts())
+			}
+			if id, _ := a.themeControls().DesktopPreset(); id != choice.id {
+				t.Fatalf("expected %s, got %s", choice.id, id)
+			}
+			if err := saveShelf(path, a.state); err != nil {
+				t.Fatal(err)
+			}
+			state, err := loadShelf(path)
+			if err != nil || state.Preferences.Material != choice.id || state.Preferences.SurfaceOpacity != 27 || !state.Preferences.FrostedGlass {
+				t.Fatalf("failed to restore %s with glass preferences: %v, %+v", choice.id, err, state.Preferences)
+			}
+		}
+	}
+}
+
 func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
-	for _, preset := range []string{"macos", "liquid-glass"} {
+	for _, preset := range testMaterials {
 		t.Run(preset, func(t *testing.T) {
 			a := testApp(t)
 			a.state.Preferences.Material = preset
@@ -321,7 +376,7 @@ func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 }
 
 func TestTaggedFileStaysInPlaceAndUsesLightSelectionWhenInactive(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		t.Run(material, func(t *testing.T) {
 			a := testApp(t)
 			a.state.Preferences.Material = material
@@ -354,7 +409,11 @@ func TestTaggedFileStaysInPlaceAndUsesLightSelectionWhenInactive(t *testing.T) {
 			view.SetWindowActive(false)
 			view.Advance(400 * time.Millisecond)
 			unfocused := view.Image().RGBAAt(x, y)
-			if focused.R < 170 || unfocused.R < 190 || focused.B <= focused.R || unfocused.B <= unfocused.R {
+			// Folio's accent is warm, while the other themes use blue or teal.
+			accent, ok := a.themeControls().PaletteColor("accent")
+			if !ok || focused.R < 170 || unfocused.R < 190 || focused == unfocused ||
+				(focused.B > focused.R) != (accent[2] > accent[0]) ||
+				(unfocused.B > unfocused.R) != (accent[2] > accent[0]) {
 				t.Fatalf("selected rows should have a readable accent tint: active %v, inactive %v", focused, unfocused)
 			}
 		})

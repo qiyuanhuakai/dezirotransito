@@ -216,7 +216,7 @@ func TestBackgroundCollectionLeavesInteractionAlone(t *testing.T) {
 
 func TestMaterialClearAndFileType(t *testing.T) {
 	for _, mode := range []string{"light", "dark"} {
-		for _, material := range []string{"macos", "liquid-glass"} {
+		for _, material := range testMaterials {
 			a := testApp(t)
 			a.state.Preferences.Material = material
 			a.state.Preferences.Mode = mode
@@ -377,7 +377,7 @@ func TestSettingsWidthsAndGesturePreferences(t *testing.T) {
 }
 
 func TestNarrowSettingsKeepNavigationAndActionsInsidePanel(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		a := testApp(t)
 		a.state.Preferences.Material = material
 		a.state.Preferences.ShakeAppMode = "allow"

@@ -18,13 +18,17 @@ import (
 // that controls.Menu doesn't expose. Reuse the opaque menu paint from the
 // same embedded recipe while MyGo handles placement and keyboard input.
 type menuRecipe struct {
-	Colors struct{ MenuBorder string }
 	Tokens struct {
 		PopupFallback string
 		BorderWidth   float32
 	}
 	Recipes struct {
-		Menu, MenuItem struct{ Default struct{ Radius float32 } }
+		Menu, MenuItem struct {
+			Default struct {
+				Radius float32
+				Border string
+			}
+		}
 	}
 }
 
@@ -58,20 +62,38 @@ func controlTheme(name string) func() builtinControls {
 	})
 }
 
-var plainControls = controlTheme("macos")
-var glassControls = controlTheme("liquid-glass")
+type shelfTheme struct {
+	id, label string
+	load      func() builtinControls
+}
+
+func nativeTheme(id, label string) shelfTheme {
+	return shelfTheme{id, label, controlTheme(id)}
+}
+
+var shelfThemes = []shelfTheme{
+	nativeTheme("macos", "平白"),
+	nativeTheme("liquid-glass", "液态玻璃"),
+	nativeTheme("cove", "Cove"),
+	nativeTheme("folio", "Folio"),
+}
+
+func themeByID(id string) shelfTheme {
+	for _, preset := range shelfThemes {
+		if preset.id == id {
+			return preset
+		}
+	}
+	return shelfThemes[0]
+}
 
 func (a *application) themeControls() themedControls {
 	p := &a.state.Preferences
-	source := plainControls
-	if p.Material == "liquid-glass" {
-		source = glassControls
-	}
 	mode := "light"
 	if a.appearanceMode() == "dark" {
 		mode = "dark"
 	}
-	preset := source()
+	preset := themeByID(p.Material).load()
 	kit, err := preset.Kit(mode)
 	if err != nil {
 		panic(err)
@@ -101,14 +123,17 @@ func (a *application) appearance() (desktopKit, s.Color) {
 	palette := kit.Theme(c)
 	c.SetTheme(palette)
 	prefs := c.Preferences()
-	glass := p.Material == "liquid-glass" && !prefs.ReduceTransparency && !prefs.HighContrast
-	// Native supplies the window tint and control blur. The host owns the
-	// desktop blur switch and the user's independent window opacity.
-	fill := kit.DesktopWindow(glass).Fill
-	background := s.RGB(fill[0], fill[1], fill[2])
-	if glass {
-		background = background.Alpha(float32(p.SurfaceOpacity) / 100)
-	} else if prefs.HighContrast {
+	// Cove uses its authored tint only over a working system material.
+	// Liquid Glass also supports a clear desktop with system blur off.
+	composited := !prefs.ReduceTransparency && !prefs.HighContrast &&
+		(p.Material == "liquid-glass" || p.Material == "cove" && c.Vibrancy().Get())
+	fill := kit.DesktopWindow(composited).Fill
+	opacity := float32(fill[3]) / 255
+	if composited && p.Material == "liquid-glass" {
+		opacity = float32(p.SurfaceOpacity) / 100
+	}
+	background := s.RGBA(fill[0], fill[1], fill[2], opacity)
+	if prefs.HighContrast {
 		background = palette.Background
 	}
 	styles := desktop.FromRecipe(kit.Kit, theme.Select(kit.mode), desktop.Options{InterfaceFont: p.InterfaceFont}, nil)

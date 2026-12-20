@@ -198,7 +198,10 @@ func (t themedControls) styleScrollableMenu(panel ui.Element, width func() float
 	palette := t.Theme(c)
 	fill, border := palette.Background, palette.Border
 	if !c.Preferences().HighContrast {
-		fill, border = s.Hex(t.menu.Tokens.PopupFallback), s.Hex(t.menu.Colors.MenuBorder)
+		fill = s.Hex(t.menu.Tokens.PopupFallback)
+		if color, ok := t.PaletteColor(t.menu.Recipes.Menu.Default.Border); ok {
+			border = s.RGBA(color[0], color[1], color[2], float32(color[3])/255)
+		}
 	}
 	radius := t.menu.Recipes.Menu.Default.Radius
 	if radius == 0 {

@@ -87,7 +87,7 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 	kit, background := a.appearance()
 	palette := *c.Theme()
 	palette.InactiveAccent = palette.Accent
-	if a.state.Preferences.Material == "liquid-glass" {
+	if background.A < 255 {
 		clear := palette
 		clear.Background = s.Color{}
 		c.SetTheme(&clear)
@@ -713,7 +713,7 @@ func styleFileSelection(row ui.Element, selected func() bool) {
 	active := c.WindowActive()
 	row.AccessSelected(selected).Style(s.Dynamic(func() s.Attr {
 		if !selected() {
-			return s.Hover(s.Background(s.Palette.SurfaceHover))
+			return s.Hover(ui.GradientFill(nil), s.Background(s.Palette.SurfaceHover))
 		}
 		palette := c.Theme()
 		strength := float32(.12)
@@ -721,7 +721,8 @@ func styleFileSelection(row ui.Element, selected func() bool) {
 			strength = .20
 		}
 		fill := palette.Resolve(palette.Surface).Alpha(1).Mix(palette.Resolve(palette.Accent), strength)
-		return s.Background(fill)
+		// A card's authored gradient would otherwise cover the selection tint.
+		return s.Of(ui.GradientFill(nil), s.Background(fill))
 	}))
 }
 

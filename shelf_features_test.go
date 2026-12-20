@@ -331,7 +331,7 @@ func TestIdleRendererToggleDoesNotAnimateNeighboringSwitches(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("the neighboring memory switches are Windows-only")
 	}
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		t.Run(material, func(t *testing.T) {
 			const width = 396
 			a := testApp(t)
@@ -399,7 +399,7 @@ func TestMiniHeaderAnimatesIconAndControls(t *testing.T) {
 }
 
 func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		a := testApp(t)
 		a.state.Preferences.Material = material
 		v := newUITester(a.draw, 420, shelfHeight)
@@ -416,7 +416,8 @@ func TestShelfHeaderSwitchesToMiniWhenActionsCannotFit(t *testing.T) {
 			{shelfWidth, "DT", 32},
 		} {
 			v.Resize(float32(test.width), float32(shelfHeight))
-			v.Advance(200 * time.Millisecond)
+			// Let the Native toolbar transition settle after the shelf resizes.
+			v.Advance(400 * time.Millisecond)
 			if test.title == "" {
 				if !v.HasText("应用图标") || !v.HasText("文件堆叠") || v.HasText("排列方式") || v.HasText("标签管理") || v.HasText("拖出全部") {
 					t.Fatalf("%s at %d: expected mini shelf, got %v", material, test.width, v.Texts())

@@ -7,7 +7,7 @@ import (
 )
 
 func TestCopyIconLayout(t *testing.T) {
-	for _, material := range []string{"macos", "liquid-glass"} {
+	for _, material := range testMaterials {
 		for _, mode := range []string{"light", "dark"} {
 			t.Run(material+"-"+mode, func(t *testing.T) {
 				a, j := prepareKept(t)

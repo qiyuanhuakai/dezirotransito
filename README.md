@@ -100,11 +100,13 @@ Arch 用户也可解开 `-aur.src.tar.gz`，进入含 `PKGBUILD` 的目录后运
 
 ## 外观与桌面集成
 
-文件架支持列表、图标和批次堆叠，拖窄窗口可进入迷你模式。平白和液态玻璃主题均支持浅色、深色或跟随系统。
+文件架支持列表、图标和批次堆叠，拖窄窗口可进入迷你模式。在「设置 → 外观 → 界面材质」中可选择平白、液态玻璃、Cove 或 Folio，四套主题都支持浅色、深色和跟随系统。
 
 | 平白 · 深色 | 液态玻璃 · 浅色 |
 | --- | --- |
 | <img src="docs/screenshots/flatwhite-dark-shelf.png" alt="平白深色文件架" width="300"> | <img src="docs/screenshots/liquid-glass-light-shelf.png" alt="液态玻璃浅色文件架" width="300"> |
+| **Cove · 深色** | **Folio · 浅色** |
+| <img src="docs/screenshots/cove-dark-shelf.png" alt="Cove 深色文件架" width="300"> | <img src="docs/screenshots/folio-light-shelf.png" alt="Folio 浅色文件架" width="300"> |
 
 可在设置中调整贴边浮球位置、登录启动、摇晃灵敏度和后台内存。Linux 需要 GTK 4.14 或更高版本与图形会话。Wayland 的快捷键取决于桌面 Portal，贴边接收需要 layer-shell，也可在桌面设置中绑定 `dezirotransito` 命令。
 
@@ -125,4 +127,4 @@ Windows 版本已包含编译好的 C 对象。生成简体中文和英文双语
 
 dezirotransito 自有代码及资源采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。该许可证对 Anthropic 及相关方设有限制，详见第 2 条。已发布的旧版本沿用各自随附的许可。
 
-界面采用 [Deziro UI MyGo Native v0.8.1](https://github.com/qiyuanhuakai/deziro-ui/tree/v0.8.1/packages/ui-native)，包括平白和液态玻璃主题。本项目在该模块的双许可中选用 MITNC-1.0。第三方组件保留各自的许可，见[第三方许可声明](THIRD-PARTY-LICENSES.txt)。
+界面采用 [Deziro UI MyGo Native v0.8.2](https://github.com/qiyuanhuakai/deziro-ui/tree/v0.8.2/packages/ui-native)。本项目在该模块的双许可中选用 MITNC-1.0。第三方组件保留各自的许可，见[第三方许可声明](THIRD-PARTY-LICENSES.txt)。

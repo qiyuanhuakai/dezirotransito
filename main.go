@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.7"
+var version = "0.4.8"
 
 const (
 	appName                 = "dezirotransito"
@@ -319,10 +319,15 @@ func (a *application) applyMaterial() {
 		return
 	}
 	material := mygo.VibrancyNone
-	if a.state.Preferences.Material == "liquid-glass" && a.state.Preferences.FrostedGlass {
+	switch a.state.Preferences.Material {
+	case "cove":
 		material = mygo.VibrancyAcrylic
-		if runtime.GOOS == "darwin" {
-			material = mygo.VibrancyGlassClear
+	case "liquid-glass":
+		if a.state.Preferences.FrostedGlass {
+			material = mygo.VibrancyAcrylic
+			if runtime.GOOS == "darwin" {
+				material = mygo.VibrancyGlassClear
+			}
 		}
 	}
 	a.window.SetVibrancy(material)
@@ -338,15 +343,19 @@ func (a *application) syncAppearanceMode() {
 	setBackdropDark(a.window, mode == "dark" || mode == "system" && mygo.Theme.IsDark())
 }
 
+func (a *application) refreshEdgeAppearance() {
+	if a.edge != nil {
+		a.edge.Invalidate()
+	}
+	notifyModel(a.edgeRevision)
+}
+
 func (a *application) start(args []string) {
 	mygo.Theme.OnUpdated(func() {
 		if a.state.Preferences.Mode == "system" {
 			a.syncAppearanceMode()
 			a.invalidateShelf()
-			if a.edge != nil {
-				a.edge.Invalidate()
-			}
-			notifyModel(a.edgeRevision)
+			a.refreshEdgeAppearance()
 		}
 	})
 	a.syncClipboard()
