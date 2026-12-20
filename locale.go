@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 //go:embed locales/en.json
@@ -49,18 +49,18 @@ func tr(message string) string {
 	return message
 }
 
-func (a *application) drawLanguage(kit uikit.Kit) {
+func (a *application) drawLanguage(kit desktopKit) {
 	value := a.languageChoice
-	options := []uikit.SelectOption{
+	options := []patterns.SelectOption{
 		{Value: "", Label: tr("跟随系统")},
 		{Value: "zh-Hans", Label: "简体中文"},
 		{Value: "en", Label: "English"},
 		{Value: "eo", Label: "Esperanto"},
 	}
 	settingsGroup(func() {
-		kit.SettingsLabel(ui.Current(), tr("语言"))
+		kit.Form().Label(ui.Current(), tr("语言"))
 		next := ui.NewSignal(value)
-		kit.Select(ui.Current(), next, tr("语言"), options, false).Style(style.Width(style.Fill), style.MinWidth(0))
+		kit.Inputs().Select(ui.Current(), next, tr("语言"), options, false).Style(style.Width(style.Fill), style.MinWidth(0))
 		whenChanged(next, func(next string) {
 			a.languageChoice = next
 			mygo.App.SetLocale(next)

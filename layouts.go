@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 )
 
 var layouts = []struct {
@@ -29,7 +29,7 @@ func (a *application) forgetEntryCallbacks() {
 	a.entriesScroll, a.rackScroll = nil, nil
 }
 
-func (a *application) drawEntries(kit uikit.Kit) {
+func (a *application) drawEntries(kit desktopKit) {
 	a.forgetEntryCallbacks()
 	entries := a.state.Entries
 	key := func(entry shelfEntry) string { return pathKey(entry.Path) }
@@ -134,7 +134,7 @@ func fileIcon(e shelfEntry, m fileMetadata, size float32) {
 	})
 }
 
-func (a *application) drawRack(kit uikit.Kit, entries []shelfEntry) {
+func (a *application) drawRack(kit desktopKit, entries []shelfEntry) {
 	type slot struct{ index, count int }
 	var slots []slot
 	for first := 0; first < len(entries); {
@@ -171,7 +171,7 @@ func (a *application) drawRack(kit uikit.Kit, entries []shelfEntry) {
 			a.openBatches[e.Batch] = !a.openBatches[e.Batch]
 			a.invalidateShelf()
 		})
-		attachMenu(kit, stack, func() []uikit.MenuAction { return a.batchActions(e.Batch) })
+		attachMenu(kit, stack, func() []controls.ContextAction { return a.batchActions(e.Batch) })
 		a.dragSource(stack, func() []string {
 			var paths []string
 			for _, item := range entries[s.index : s.index+s.count] {
@@ -229,7 +229,7 @@ type edgeWindow interface {
 
 const miniWidth, miniHeight = 112, 84
 
-func (a *application) drawMini(kit uikit.Kit, compact, transition func() float32) {
+func (a *application) drawMini(kit desktopKit, compact, transition func() float32) {
 	area := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(5), style.Gap(1)).Label(tr("迷你文件架"))
 	over := a.receiveShelf(area)
 	area.Style(style.BorderColor(style.Palette.Accent), style.BorderWidth(func() float32 {

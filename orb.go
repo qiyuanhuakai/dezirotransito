@@ -359,7 +359,10 @@ func (a *application) drawOrbWithDrag(startDrag func([]string, bool)) {
 	box.Draw(func(p *ui.Painter, _ ui.Rect) {
 		hovered := hover.Peek()
 		plate := geometry.wedge(0, orbRadius, 0, 1, 0)
-		p.FillPath(&plate, palette.Surface.Mix(palette.Border, .22).Alpha(1))
+		// The Native surface and border may both be translucent. Keep only the corners clear.
+		base := palette.Surface.Mix(palette.Border, .22)
+		base.A = 255
+		p.FillPath(&plate, base)
 		p.StrokePath(&plate, 1, palette.Border)
 		for _, ring := range []struct {
 			min, max float64

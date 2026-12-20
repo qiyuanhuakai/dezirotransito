@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 type shakeApp struct {
@@ -47,7 +47,7 @@ func (p *preferences) allowsShakeApp(id string) bool {
 	return !found
 }
 
-func (a *application) drawShakeAppFilter(kit uikit.Kit) {
+func (a *application) drawShakeAppFilter(kit desktopKit) {
 	c := ui.Current()
 	p := &a.state.Preferences
 	settingsCard(kit, tr("摇晃唤出的应用名单"), &a.shakeAppsExpanded, func() {
@@ -55,7 +55,7 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 		if mode == "" {
 			mode = "off"
 		}
-		settingsChoices(kit, tr("应用名单模式"), mode, []uikit.SelectOption{
+		settingsChoices(kit, tr("应用名单模式"), mode, []patterns.SelectOption{
 			{Value: "off", Label: tr("不限应用")}, {Value: "allow", Label: tr("白名单")}, {Value: "block", Label: tr("黑名单")},
 		}, true, false, func(s string) { p.ShakeAppMode = s; a.save() })
 		if mode == "off" {
@@ -65,7 +65,7 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 		for _, app := range *rules {
 			ui.Row().Key(app.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 				ui.Text(app.Name).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).Tooltip(app.ID)
-				kit.SettingsRemoveButton(c, tr("移除规则 · ")+app.Name, true, false).OnClick(func() {
+				kit.Form().RemoveButton(c, tr("移除规则 · ")+app.Name, true, false).OnClick(func() {
 					*rules = slices.DeleteFunc(*rules, func(r shakeApp) bool { return r.ID == app.ID })
 					a.save()
 				})
@@ -116,13 +116,13 @@ func (a *application) drawShakeAppFilter(kit uikit.Kit) {
 		if a.shakeAvailableApps == nil {
 			return
 		}
-		options := make([]uikit.SelectOption, 0, len(a.shakeAvailableApps))
+		options := make([]patterns.SelectOption, 0, len(a.shakeAvailableApps))
 		for _, item := range a.shakeAvailableApps {
 			if !slices.ContainsFunc(*rules, func(r shakeApp) bool { return r.ID == item.ID }) {
-				options = append(options, uikit.SelectOption{Value: item.ID, Label: item.Name})
+				options = append(options, patterns.SelectOption{Value: item.ID, Label: item.Name})
 			}
 		}
-		kit.SearchSelect(c, uikit.SearchSelectOptions{
+		kit.Inputs().SearchSelect(c, patterns.SearchSelectOptions{
 			Label: tr("从系统窗口添加应用"), Placeholder: tr("从已打开的窗口添加"), NoMatches: tr("没有可添加的窗口"),
 			Value: ui.NewSignal(""), Choices: options,
 			OnChange: func(value string) {

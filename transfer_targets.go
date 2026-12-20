@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 type targetStatus uint8
@@ -113,25 +113,25 @@ func (a *application) canSend(path string) bool {
 	return len(a.transferPaths) > 0 && path != "" && a.targetChecks[pathKey(path)] == targetReady
 }
 
-func (a *application) targetLabel(kit uikit.Kit, path string) {
-	label, tone := tr("检查中…"), uikit.ItemStatusPending
+func (a *application) targetLabel(kit desktopKit, path string) {
+	label, tone := tr("检查中…"), patterns.ItemStatusPending
 	switch a.targetChecks[pathKey(path)] {
 	case targetReady:
-		label, tone = tr("可用"), uikit.ItemStatusNeutral
+		label, tone = tr("可用"), patterns.ItemStatusNeutral
 	case targetMissing:
-		label, tone = tr("不可用"), uikit.ItemStatusNegative
+		label, tone = tr("不可用"), patterns.ItemStatusNegative
 	case targetTimeout:
-		label, tone = tr("检查超时"), uikit.ItemStatusNegative
+		label, tone = tr("检查超时"), patterns.ItemStatusNegative
 	}
-	kit.ItemCardStatus(ui.Current(), label, tone)
+	kit.Cards().ItemCardStatus(ui.Current(), label, tone)
 }
 
-func (a *application) pinButton(kit uikit.Kit, path string) {
+func (a *application) pinButton(kit desktopKit, path string) {
 	label := tr("固定")
 	if targetIndex(a.state.PinnedTargets, path) >= 0 {
 		label = tr("取消固定")
 	}
-	kit.CompactSettingsAction(ui.Current(), label, false).OnClick(func() {
+	kit.Form().CompactAction(ui.Current(), label, false).OnClick(func() {
 		if !a.state.toggleTarget(path) {
 			a.note(fmt.Sprintf(tr("最多固定 %d 个目录"), pinLimit))
 			return
@@ -148,7 +148,7 @@ func (a *application) hasTargets() bool {
 	return len(a.state.PinnedTargets)+len(a.state.RecentTargets) > 0
 }
 
-func (a *application) drawTargetList(kit uikit.Kit) {
+func (a *application) drawTargetList(kit desktopKit) {
 	c := ui.Current()
 	s := &a.state
 	if len(s.PinnedTargets)+len(s.RecentTargets) == 0 {
@@ -156,7 +156,7 @@ func (a *application) drawTargetList(kit uikit.Kit) {
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Textf(tr("已选 %d 项"), len(a.transferPaths)).Style(style.Grow(1), style.FontWeight(650), style.FontSize(12))
-		kit.CompactSettingsAction(ui.Current(), tr("刷新"), false).OnClick(a.checkTargets)
+		kit.Form().CompactAction(ui.Current(), tr("刷新"), false).OnClick(a.checkTargets)
 	})
 	protected := a.hasProtectedSource()
 	for i, paths := range [][]string{s.PinnedTargets, s.RecentTargets} {
@@ -168,7 +168,7 @@ func (a *application) drawTargetList(kit uikit.Kit) {
 				}
 				kind = tr("最近使用")
 			}
-			kit.ItemCard(c, uikit.ItemCardOptions{
+			kit.Cards().ItemCard(c, patterns.ContentCardOptions{
 				Summary: path, ReadOnly: true, FlushHorizontal: true,
 				Media: func(float32) {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
@@ -185,7 +185,7 @@ func (a *application) drawTargetList(kit uikit.Kit) {
 								if move {
 									title = tr("移动")
 								}
-								kit.CompactSettingsAction(ui.Current(), title, !a.canSend(path) || move && protected).OnClick(func() {
+								kit.Form().CompactAction(ui.Current(), title, !a.canSend(path) || move && protected).OnClick(func() {
 									if a.canSend(path) {
 										a.destination = path
 										a.startTransfer(false, move)

@@ -15,7 +15,8 @@ import (
 	"github.com/egoist/mygo/netproxy"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 type updateState struct {
@@ -200,13 +201,13 @@ func (a *application) offerUpdate(next *mygo.Update, manual bool) {
 	}
 }
 
-func (a *application) drawUpdatePrompt(kit uikit.Kit) {
+func (a *application) drawUpdatePrompt(kit desktopKit) {
 	u := &a.updateState
 	open := boundField(&u.prompt)
 	title := tr("检查更新")
 	if next := u.available; next != nil {
-		kit.Confirmation(ui.Current(), open, uikit.ConfirmationOptions{
-			DialogViewOptions: uikit.DialogViewOptions{Title: title, CloseLabel: tr("取消")},
+		kit.Dialogs().Confirmation(ui.Current(), open, patterns.ConfirmationOptions{
+			DialogViewOptions: patterns.DialogViewOptions{Title: title, CloseLabel: tr("取消")},
 			Message:           u.status, CancelLabel: tr("取消"), ConfirmLabel: tr("下载并安装"),
 			Confirm: func() {
 				if u.prompt && u.available == next {
@@ -216,9 +217,9 @@ func (a *application) drawUpdatePrompt(kit uikit.Kit) {
 		})
 		return
 	}
-	kit.Dialog(ui.Current(), open, title, tr("关闭窗口"), nil, func() {
+	kit.Dialogs().DialogView(ui.Current(), open, patterns.DialogViewOptions{Title: title, CloseLabel: tr("关闭窗口")}, func() {
 		ui.Text(u.status).Style(s.Width(s.Fill))
-	})
+	}, nil)
 }
 
 func (a *application) installUpdate() {
@@ -288,7 +289,7 @@ func (a *application) installUpdate() {
 	}()
 }
 
-func (a *application) drawSystemSettings(kit uikit.Kit) {
+func (a *application) drawSystemSettings(kit desktopKit) {
 	p, u := &a.state.Preferences, &a.updateState
 	settingsCard(kit, tr("后台内存"), nil, func() {
 		// Preserve each switch's animation state as the idle delay field appears.
@@ -298,10 +299,24 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 		if p.ReleaseRenderer {
 			ui.Row().Key("idle-seconds").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				draft := ui.NewSignal(a.idleSecondsDraft)
-				field := kit.SettingsNumberField(ui.Current(), draft, tr("空闲等待时间（秒）"), nil, func(next string) {
-					a.idleSecondsDraft = next
+				c := ui.Current()
+				field := kit.Inputs().NumberField(c, draft, tr("空闲等待时间（秒）"))
+				finish := func() {
+					a.idleSecondsDraft = draft.Peek()
 					a.saveIdleSeconds(true)
 					draft.Set(a.idleSecondsDraft)
+				}
+				field.OnSubmit(finish)
+				field.OnFocus(func(focused bool) {
+					if !focused {
+						finish()
+						return
+					}
+					c.Post(func() {
+						if field.Focused() {
+							field.SetTextSelection(0, len(draft.Peek()))
+						}
+					})
 				})
 				field.Style(s.Width(104))
 				ui.Text(tr("秒")).Style(s.TextColor(s.Palette.TextMuted))
@@ -322,9 +337,9 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 	})
 	settingsCard(kit, tr("应用更新"), nil, func() {
 		settingsGroup(func() {
-			kit.SettingsLabel(ui.Current(), tr("更新渠道"))
+			kit.Form().Label(ui.Current(), tr("更新渠道"))
 			channel := p.updateChannel(version)
-			settingsChoices(kit, tr("更新渠道"), channel, []uikit.SelectOption{
+			settingsChoices(kit, tr("更新渠道"), channel, []patterns.SelectOption{
 				{Value: updateStable, Label: tr("仅正式版")},
 				{Value: updatePreview, Label: tr("含预发布版")},
 			}, true, u.busy || u.installed, func(value string) {
@@ -353,15 +368,15 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 				a.installUpdate()
 			}
 		})
-		kit.UpdateActions(ui.Current(), func() {
-			kit.UpdateAction(ui.Current(), uikit.UpdateCheck, tr("检查更新"), u.busy || u.installed).OnClick(func() { a.checkUpdate(true) })
+		kit.Form().Commands(ui.Current(), func() {
+			kit.Form().Command(ui.Current(), controls.Glyph("RefreshCw"), tr("检查更新"), u.busy || u.installed).OnClick(func() { a.checkUpdate(true) })
 			if u.installed {
 				a.themedAction(tr("立即重启"), true, a.cancel != nil || a.archiveCancel != nil || a.copyCancel != nil || a.dragging).
 					OnClick(a.restartAfterUpdate)
 			} else if u.available != nil {
-				kit.UpdateAction(ui.Current(), uikit.UpdateInstall, tr("安装更新"), u.busy).OnClick(a.installUpdate)
+				kit.Form().Command(ui.Current(), controls.Glyph("Download"), tr("安装更新"), u.busy).OnClick(a.installUpdate)
 			}
-			kit.UpdateAction(ui.Current(), uikit.UpdateReleases, tr("发布页"), false).OnClick(func() {
+			kit.Form().Command(ui.Current(), controls.Glyph("ExternalLink"), tr("发布页"), false).OnClick(func() {
 				mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/releases")
 			})
 		})
@@ -375,7 +390,7 @@ func (a *application) drawSystemSettings(kit uikit.Kit) {
 				fraction = min(1, float64(received)/float64(total))
 				amount = fmt.Sprintf("%.1f / %.1f MiB", float64(received)/(1<<20), float64(total)/(1<<20))
 			}
-			kit.UpdateProgress(ui.Current(), uikit.UpdateProgressOptions{Status: u.status, Amount: amount, Label: tr("安装更新"), Fraction: fraction})
+			kit.Form().Progress(ui.Current(), patterns.ProgressOptions{Status: u.status, Amount: amount, Label: tr("安装更新"), Fraction: fraction})
 		} else if u.status != "" {
 			ui.Text(u.status).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		}

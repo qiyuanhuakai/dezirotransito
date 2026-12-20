@@ -67,9 +67,9 @@ func (c config) buildArch() error {
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, struct {
-		Name, ArchVersion, Repo string
-		Debs                    []deb
-	}{c.Name, archV, c.Updates.GitHub, debs}); err != nil {
+		Name, ArchVersion, Repo, License string
+		Debs                             []deb
+	}{c.Name, archV, c.Updates.GitHub, c.License, debs}); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(work, "PKGBUILD"), buf.Bytes(), 0644); err != nil {

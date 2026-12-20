@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 func (a *application) chooseCopyDirectory() {
@@ -31,7 +31,7 @@ func (a *application) changeCopyDirectory(dir string) {
 	a.note(tr("已设置新副本的存储目录"))
 }
 
-func (a *application) drawCopyStorage(kit uikit.Kit) {
+func (a *application) drawCopyStorage(kit desktopKit) {
 	c := ui.Current()
 	storage := &a.storage
 	rootKey := pathKey(a.storagePath())
@@ -51,19 +51,19 @@ func (a *application) drawCopyStorage(kit uikit.Kit) {
 	}
 	a.scanCopies(records)
 	settingsGroup(func() {
-		kit.SettingsDataPath(c, tr("新副本存储目录"), a.storagePath, func() {
-			kit.SettingsFolderAction(c, tr("选择目录…"), tr("选择副本目录"), busy).OnClick(a.chooseCopyDirectory)
+		kit.Form().Readout(c, tr("新副本存储目录"), a.storagePath, func() {
+			kit.Form().FolderAction(c, tr("选择目录…"), tr("选择副本目录"), busy).OnClick(a.chooseCopyDirectory)
 		})
-		kit.SettingsDataActions(c, func() {
-			kit.SettingsDataAction(c, tr("恢复默认目录"), "", busy || a.state.CopyDirectory == "").OnClick(func() { a.changeCopyDirectory("") })
+		kit.Form().Actions(c, func() {
+			kit.Form().Action(c, tr("恢复默认目录"), nil, busy || a.state.CopyDirectory == "").OnClick(func() { a.changeCopyDirectory("") })
 			if storage.migrating {
-				kit.SettingsDataAction(c, tr("取消迁移"), "", false).OnClick(func() {
+				kit.Form().Action(c, tr("取消迁移"), nil, false).OnClick(func() {
 					if a.copyCancel != nil {
 						a.copyCancel()
 					}
 				})
 			} else if other > 0 {
-				kit.SettingsDataAction(c, tr("迁移已有副本…"), "", busy).OnClick(func() { storage.confirm = true; a.invalidateShelf() })
+				kit.Form().Action(c, tr("迁移已有副本…"), nil, busy).OnClick(func() { storage.confirm = true; a.invalidateShelf() })
 			}
 		})
 		if other > 0 && !storage.migrating {
@@ -72,7 +72,7 @@ func (a *application) drawCopyStorage(kit uikit.Kit) {
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-			kit.SettingsLabel(c, fmt.Sprintf(tr("已保留 %d 项"), count)).Style(s.Width(s.Fill), s.Wrap(true))
+			kit.Form().Label(c, fmt.Sprintf(tr("已保留 %d 项"), count)).Style(s.Width(s.Fill), s.Wrap(true))
 			amount := tr("正在统计…")
 			if storage.scanned {
 				amount = byteLabel(float64(storage.usage.bytes))
@@ -85,17 +85,17 @@ func (a *application) drawCopyStorage(kit uikit.Kit) {
 			}
 			ui.Text(tr("磁盘占用")+" · "+amount).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		})
-		a.glyphButton(kit, updateCopyIcon, tr("刷新磁盘占用"), false, storage.scan != nil || storage.migrating, headerButtonSize).OnClick(func() { storage.invalidate(); a.invalidateShelf() })
-		a.glyphButton(kit, copyToIcon, tr("管理副本…"), false, false, headerButtonSize).OnClick(func() { a.openDetail("copies") })
+		glyphButton(kit, updateCopyIcon, tr("刷新磁盘占用"), false, storage.scan != nil || storage.migrating, headerButtonSize).OnClick(func() { storage.invalidate(); a.invalidateShelf() })
+		glyphButton(kit, copyToIcon, tr("管理副本…"), false, false, headerButtonSize).OnClick(func() { a.openDetail("copies") })
 	})
 	if storage.status != "" {
 		ui.Text(storage.status).Style(s.Width(s.Fill), s.Wrap(true), s.FontSize(12), s.TextColor(s.Palette.TextMuted)).Tooltip(storage.status)
 	}
 }
 
-func (a *application) drawMigrationConfirmation(kit uikit.Kit) {
-	kit.Confirmation(ui.Current(), boundField(&a.storage.confirm), uikit.ConfirmationOptions{
-		DialogViewOptions: uikit.DialogViewOptions{Title: tr("迁移已有副本"), CloseLabel: tr("取消")},
+func (a *application) drawMigrationConfirmation(kit desktopKit) {
+	kit.Dialogs().Confirmation(ui.Current(), boundField(&a.storage.confirm), patterns.ConfirmationOptions{
+		DialogViewOptions: patterns.DialogViewOptions{Title: tr("迁移已有副本"), CloseLabel: tr("取消")},
 		Message:           fmt.Sprintf(tr("将 %d 项已保存的副本迁移到下列目录？"), len(a.migrationJobs())) + "\n" + a.storagePath() + "\n\n" + tr("迁移会临时占用额外空间。校验并保存成功后，旧副本会移入回收站。原件不受影响。"),
 		CancelLabel:       tr("取消"), ConfirmLabel: tr("开始迁移"), Confirm: a.startMigration,
 	})

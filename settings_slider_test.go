@@ -49,7 +49,7 @@ func TestStandaloneThemeSliderPosition(t *testing.T) {
 		kit, _ := a.appearance()
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Height(500), s.NoShrink(true))
-			kit.Slider(value, 0, 100, 1, "slider").Style(s.Width(s.Fill))
+			kit.Inputs().Slider(value, 0, 100, 1, "slider").Style(s.Width(s.Fill))
 			ui.Box().Style(s.Height(500), s.NoShrink(true))
 		})
 	}, 360, 360)

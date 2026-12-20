@@ -10,7 +10,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
 const (
@@ -22,8 +21,8 @@ const (
 	menuRowHeight      = 30
 )
 
-func (a *application) trayActions() []uikit.MenuAction {
-	return []uikit.MenuAction{
+func (a *application) trayActions() []controls.ContextAction {
+	return []controls.ContextAction{
 		{Label: tr("打开文件架"), Run: func() { a.closeDetail(); a.show("") }},
 		{Label: tr("设置"), Run: func() { a.openSettings(); a.show("") }},
 		{Label: tr("退出"), Run: mygo.App.Quit},
@@ -41,7 +40,7 @@ func (a *application) showTrayMenu() {
 }
 
 func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
-	draw func(*ui.Signal[bool], func() []uikit.MenuAction), actions func() []uikit.MenuAction, onClose func(),
+	draw func(*ui.Signal[bool], func() []controls.ContextAction), actions func() []controls.ContextAction, onClose func(),
 ) {
 	if *slot != nil {
 		(*slot).Destroy()
@@ -69,7 +68,7 @@ func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
 	options.Hidden = true
 	options.Focusable = true
 	options.Content = ui.View(func() {
-		draw(open, func() []uikit.MenuAction {
+		draw(open, func() []controls.ContextAction {
 			items := actions()
 			for i := range items {
 				run := items[i].Run
@@ -96,7 +95,7 @@ func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
 	window.Show()
 }
 
-func (a *application) drawTrayMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction) {
+func (a *application) drawTrayMenu(open *ui.Signal[bool], actions func() []controls.ContextAction) {
 	c := ui.Current()
 	anchor := ui.Point{Y: c.Size().Peek().Height}
 	if a.tray != nil && a.trayWindow != nil {
@@ -112,7 +111,7 @@ func (a *application) drawTrayMenu(open *ui.Signal[bool], actions func() []uikit
 	a.drawFloatingMenu(open, actions, anchor)
 }
 
-func (a *application) drawFloatingMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction, at ui.Point) {
+func (a *application) drawFloatingMenu(open *ui.Signal[bool], actions func() []controls.ContextAction, at ui.Point) {
 	c := ui.Current()
 	a.appearance()
 	transparentFlyout(func() {
@@ -122,7 +121,7 @@ func (a *application) drawFloatingMenu(open *ui.Signal[bool], actions func() []u
 	})
 }
 
-func (a *application) menuAnchor(c *ui.Context, open *ui.Signal[bool], items []uikit.MenuAction) ui.Element {
+func (a *application) menuAnchor(c *ui.Context, open *ui.Signal[bool], items []controls.ContextAction) ui.Element {
 	choices := make([]controls.MenuChoice, len(items))
 	for i, item := range items {
 		choices[i] = controls.MenuChoice{ID: strconv.Itoa(i), Label: item.Label, Disabled: item.Disabled}
@@ -150,7 +149,7 @@ func transparentFlyout(content func()) {
 	ui.Themed(ui.NewSignal(&palette)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(content)
 }
 
-func attachMenu(kit uikit.Kit, target ui.Element, actions func() []uikit.MenuAction) {
+func attachMenu(kit desktopKit, target ui.Element, actions func() []controls.ContextAction) {
 	kit.AttachContextMenu(ui.Current(), target, ui.NewSignal(false), actions)
 }
 
@@ -223,7 +222,7 @@ func (t themedControls) styleMenuRow(row ui.Element) {
 		s.Hover(active), s.Focused(active), s.Disabled(s.Cursor(s.CursorDefault), s.TextColor(palette.TextMuted)))
 }
 
-func (a *application) menuWithActions(open *ui.Signal[bool], actions func() []uikit.MenuAction, fillFlyout bool) ui.Element {
+func (a *application) menuWithActions(open *ui.Signal[bool], actions func() []controls.ContextAction, fillFlyout bool) ui.Element {
 	size := ui.Current().Size()
 	menu := ui.MenuBase(open)
 	menu.Popup(func(panel ui.Element) {
@@ -278,11 +277,11 @@ func (a *application) attachShelfActions(target ui.Element) {
 	})
 }
 
-func (a *application) toolbarActions() []uikit.MenuAction {
-	return append([]uikit.MenuAction{{Label: tr("迷你文件架"), Run: a.shrinkShelf}}, a.shelfActionsMenu()...)
+func (a *application) toolbarActions() []controls.ContextAction {
+	return append([]controls.ContextAction{{Label: tr("迷你文件架"), Run: a.shrinkShelf}}, a.shelfActionsMenu()...)
 }
 
-func (a *application) showShelfMenu(anchor mygo.Rectangle, placement mygo.Placement, actions func() []uikit.MenuAction) {
+func (a *application) showShelfMenu(anchor mygo.Rectangle, placement mygo.Placement, actions func() []controls.ContextAction) {
 	a.closeMiniTooltip()
 	showMenuFlyout(&a.shelfMenuWindow, mygo.FlyoutOptions{
 		Parent: a.window, Anchor: anchor, Placement: placement, Gap: 3,
@@ -298,16 +297,16 @@ func shelfMenuHeight(rows int) int {
 	return min(shelfMenuMaxHeight, menuRowHeight*rows+4*shelfMenuMargin+2)
 }
 
-func (a *application) drawShelfMenu(open *ui.Signal[bool], actions func() []uikit.MenuAction) {
+func (a *application) drawShelfMenu(open *ui.Signal[bool], actions func() []controls.ContextAction) {
 	a.appearance()
 	transparentFlyout(func() {
 		a.menuWithActions(open, actions, true).Style(s.Left(0), s.Top(0))
 	})
 }
 
-func (a *application) shelfActionsMenu() []uikit.MenuAction {
+func (a *application) shelfActionsMenu() []controls.ContextAction {
 	empty := len(a.state.Entries) == 0
-	items := []uikit.MenuAction{
+	items := []controls.ContextAction{
 		{Label: tr("添加文件"), Run: func() { a.addFromDialog(false) }},
 		{Label: tr("添加文件夹"), Run: func() { a.addFromDialog(true) }},
 		{Label: tr("粘贴文件"), Run: a.clipboardPaste},
@@ -315,22 +314,22 @@ func (a *application) shelfActionsMenu() []uikit.MenuAction {
 		{Label: tr("已保留的副本"), Run: func() { a.openDetail("copies") }},
 	}
 	if runtime.GOOS == "windows" {
-		items = append(items, uikit.MenuAction{Label: tr("复制或移动到文件夹"), Run: a.openShelfTransfer})
+		items = append(items, controls.ContextAction{Label: tr("复制或移动到文件夹"), Run: a.openShelfTransfer})
 	}
 	items = append(items,
-		uikit.MenuAction{Label: tr("全选"), Disabled: empty, Run: a.selectAll},
-		uikit.MenuAction{Label: tr("撤销"), Disabled: len(a.undo) == 0, Run: a.restore},
+		controls.ContextAction{Label: tr("全选"), Disabled: empty, Run: a.selectAll},
+		controls.ContextAction{Label: tr("撤销"), Disabled: len(a.undo) == 0, Run: a.restore},
 	)
 	items = append(items, a.selectionMenu(a.selectedKeys(), true)...)
 	return append(items,
-		uikit.MenuAction{Label: tr("移除所选"), Disabled: a.shelfSelection().Len() == 0, Run: func() { a.remove(a.selectedKeys()) }},
-		uikit.MenuAction{Label: tr("清空文件架"), Disabled: empty, Run: func() { a.remove(nil) }},
+		controls.ContextAction{Label: tr("移除所选"), Disabled: a.shelfSelection().Len() == 0, Run: func() { a.remove(a.selectedKeys()) }},
+		controls.ContextAction{Label: tr("清空文件架"), Disabled: empty, Run: func() { a.remove(nil) }},
 	)
 }
 
-func (a *application) fileMenu(entry shelfEntry, metadata fileMetadata) []uikit.MenuAction {
+func (a *application) fileMenu(entry shelfEntry, metadata fileMetadata) []controls.ContextAction {
 	key := pathKey(entry.Path)
-	items := []uikit.MenuAction{
+	items := []controls.ContextAction{
 		{Label: tr("预览"), Disabled: metadata.missing, Run: func() { a.previewFile(entry.Path) }},
 		{Label: tr("用默认应用打开"), Disabled: metadata.missing, Run: func() { a.openFile(entry.Path) }},
 		{Label: tr("打开所在位置"), Disabled: metadata.missing, Run: func() { a.revealFile(entry.Path) }},
@@ -342,32 +341,32 @@ func (a *application) fileMenu(entry shelfEntry, metadata fileMetadata) []uikit.
 	items = append(items, a.selectionMenu(keys, false)...)
 	items = append(items, a.relocationActions(entry, metadata)...)
 	if runtime.GOOS == "windows" {
-		items = append(items, uikit.MenuAction{Label: tr("复制或移动到…"), Disabled: metadata.missing, Run: func() { a.prepareTransfer(a.rowPaths(key)) }})
+		items = append(items, controls.ContextAction{Label: tr("复制或移动到…"), Disabled: metadata.missing, Run: func() { a.prepareTransfer(a.rowPaths(key)) }})
 	}
-	items = append(items, uikit.MenuAction{Label: tr("移除此项"), Run: func() { a.remove(map[string]bool{key: true}) }})
+	items = append(items, controls.ContextAction{Label: tr("移除此项"), Run: func() { a.remove(map[string]bool{key: true}) }})
 	return append(items, a.batchAction(entry.Batch))
 }
 
-func (a *application) batchAction(batch uint64) uikit.MenuAction {
-	return uikit.MenuAction{Label: tr("删除整个批次"), Run: func() { a.removeBatch(batch) }}
+func (a *application) batchAction(batch uint64) controls.ContextAction {
+	return controls.ContextAction{Label: tr("删除整个批次"), Run: func() { a.removeBatch(batch) }}
 }
 
-func (a *application) selectionMenu(keys map[string]bool, toolbar bool) []uikit.MenuAction {
+func (a *application) selectionMenu(keys map[string]bool, toolbar bool) []controls.ContextAction {
 	empty := len(keys) == 0
-	items := []uikit.MenuAction{
+	items := []controls.ContextAction{
 		{Label: tr("给所选文件打标签…"), Disabled: empty, Run: func() { a.openTagManager(a.paths(keys, false)) }},
 	}
 	items = append(items, a.keepActions(a.paths(keys, false))...)
 	if toolbar {
-		items = append(items, uikit.MenuAction{Label: tr("复制选中文件"), Disabled: empty, Run: func() { a.clipboardCopy(keys, false) }})
+		items = append(items, controls.ContextAction{Label: tr("复制选中文件"), Disabled: empty, Run: func() { a.clipboardCopy(keys, false) }})
 	}
 	label := tr("复制路径")
 	if toolbar || len(keys) > 1 {
 		label = tr("复制所选文件路径")
 	}
 	return append(items,
-		uikit.MenuAction{Label: label, Disabled: empty, Run: func() { a.clipboardCopy(keys, true) }},
-		uikit.MenuAction{Label: tr("将选中文件压缩为 ZIP…"), Disabled: empty || a.archiveCancel != nil, Run: func() { a.compressSelected(keys, false) }},
-		uikit.MenuAction{Label: tr("压缩为 ZIP 并暂存到文件架"), Disabled: empty || a.archiveCancel != nil, Run: func() { a.compressSelected(keys, true) }},
+		controls.ContextAction{Label: label, Disabled: empty, Run: func() { a.clipboardCopy(keys, true) }},
+		controls.ContextAction{Label: tr("将选中文件压缩为 ZIP…"), Disabled: empty || a.archiveCancel != nil, Run: func() { a.compressSelected(keys, false) }},
+		controls.ContextAction{Label: tr("压缩为 ZIP 并暂存到文件架"), Disabled: empty || a.archiveCancel != nil, Run: func() { a.compressSelected(keys, true) }},
 	)
 }

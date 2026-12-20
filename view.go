@@ -10,8 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
-	presets "github.com/qiyuanhuakai/deziro-ui/packages/ui-presets"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
 )
 
 func (a *application) appearanceMode() string {
@@ -23,20 +22,6 @@ func (a *application) appearanceMode() string {
 		}
 	}
 	return mode
-}
-
-func (a *application) appearance() (uikit.Kit, s.Color) {
-	p := a.state.Preferences
-	preset := presets.Select(p.Material, a.appearanceMode())
-	kit := preset.Kit().WithInterfaceFont(p.InterfaceFont)
-	if p.Material == "liquid-glass" {
-		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
-	}
-	kit.Apply(ui.Current())
-	if p.Material == "liquid-glass" {
-		return kit, preset.WindowBackground(int(p.SurfaceOpacity))
-	}
-	return kit, preset.WindowBackground(100)
 }
 
 const (
@@ -173,8 +158,8 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 	})
 }
 
-func button(kit uikit.Kit, label string, fn func()) ui.Element {
-	return kit.CompactSettingsAction(ui.Current(), label, false).OnClick(fn)
+func button(kit desktopKit, label string, fn func()) ui.Element {
+	return kit.Form().CompactAction(ui.Current(), label, false).OnClick(fn)
 }
 
 func (a *application) shelfHeaderTitle(condensed bool) (title string, fits bool) {
@@ -200,7 +185,7 @@ func (a *application) shelfHeaderTitle(condensed bool) (title string, fits bool)
 	return "", countWidth+2 <= available
 }
 
-func (a *application) drawHeader(kit uikit.Kit, title string, condensed bool, compact func() float32) {
+func (a *application) drawHeader(kit desktopKit, title string, condensed bool, compact func() float32) {
 	switch a.view {
 	case "settings":
 		title = tr("设置")
@@ -292,7 +277,7 @@ func (a *application) drawHeaderIcon(compact func() float32) {
 	ui.Image(a.icon).Style(s.Width(size), s.Height(size), s.NoShrink(true)).PassThrough(true)
 }
 
-func headerButton(kit uikit.Kit, icon, label string, active, condensed bool, compact func() float32) ui.Element {
+func headerButton(kit desktopKit, icon, label string, active, condensed bool, compact func() float32) ui.Element {
 	size := float32(headerButtonSize)
 	if condensed {
 		size = compactButtonSize
@@ -310,7 +295,7 @@ func (a *application) locateCurrentFile() {
 	}
 }
 
-func (a *application) drawShelf(kit uikit.Kit, condensed bool) {
+func (a *application) drawShelf(kit desktopKit, condensed bool) {
 	c := ui.Current()
 	surface := ui.Column().Key("files").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Radius(c.Theme().Radius), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip))
 	over := a.receiveShelf(surface)
@@ -338,22 +323,22 @@ func (a *application) drawShelf(kit uikit.Kit, condensed bool) {
 	a.drawActions(kit, condensed)
 }
 
-func (a *application) drawActions(kit uikit.Kit, condensed bool) {
+func (a *application) drawActions(kit desktopKit, condensed bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 		add := buttonIcon(kit, "add", tr("添加文件"), false, false, headerButtonSize).OnClick(func() { a.addFromDialog(false) })
-		attachMenu(kit, add, func() []uikit.MenuAction {
-			return []uikit.MenuAction{
+		attachMenu(kit, add, func() []controls.ContextAction {
+			return []controls.ContextAction{
 				{Label: tr("添加文件夹"), Run: func() { a.addFromDialog(true) }},
 				{Label: tr("粘贴文件"), Run: a.clipboardPaste},
 			}
 		})
 		if runtime.GOOS == "windows" {
-			a.glyphButton(kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
+			glyphButton(kit, copyToIcon, tr("复制或移动到文件夹"), a.cancel != nil, false, 28).OnClick(a.openShelfTransfer)
 		}
 		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(30))
 		count := len(a.state.Entries)
 		if !condensed && len(a.undo) > 0 {
-			a.glyphButton(kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
+			glyphButton(kit, undoIcon, tr("撤销"), false, false, 28).OnClick(a.restore)
 		}
 		if !condensed {
 			selection := a.shelfSelection()
@@ -362,7 +347,7 @@ func (a *application) drawActions(kit uikit.Kit, condensed bool) {
 					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			})
 		}
-		all := a.glyphButton(kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
+		all := glyphButton(kit, dragAllIcon, tr("拖出全部"), true, count == 0, 28)
 		all.Tooltip(tr("按住并拖到另一应用"))
 		if count > 0 {
 			a.dragSource(all, func() []string { return a.paths(nil, true) })
@@ -402,7 +387,7 @@ func (a *application) drawEmpty(over bool) {
 	})
 }
 
-func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size float32) {
+func (a *application) drawFile(kit desktopKit, entries []shelfEntry, i int, size float32) {
 	entry := entries[i]
 	key := pathKey(entry.Path)
 	metadata := a.metadataFor(entry.Path)
@@ -410,7 +395,7 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 	if size == 0 && a.state.Preferences.Layout != "rack" && a.state.Preferences.Batches && (i == 0 || entries[i-1].Batch != entry.Batch) {
 		batch := ui.Row().Key("batch").Style(s.Height(23), s.Width(s.Fill), s.Padding(0, 9, 0, 9), s.Align(s.Center))
 		batch.Tooltip(tr("拖动此行可拖出整批"))
-		attachMenu(kit, batch, func() []uikit.MenuAction { return a.batchActions(entry.Batch) })
+		attachMenu(kit, batch, func() []controls.ContextAction { return a.batchActions(entry.Batch) })
 		batch.Children(func() {
 			ui.Textf(tr("批次 %d"), entry.Batch).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted)).PassThrough(true)
 		})
@@ -447,7 +432,7 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 	row.OnClick(func() {
 		a.selectRow(i, mods)
 	})
-	attachMenu(kit, row, func() []uikit.MenuAction { return a.fileMenu(entry, metadata) })
+	attachMenu(kit, row, func() []controls.ContextAction { return a.fileMenu(entry, metadata) })
 	if !metadata.missing {
 		a.dragSource(row, func() []string { return a.rowPaths(key) })
 	}
@@ -491,7 +476,7 @@ func (a *application) drawFile(kit uikit.Kit, entries []shelfEntry, i int, size 
 			})
 			fileAction(kit, "open", tr("打开所在位置 · ")+name, metadata.missing).OnClick(func() { a.revealFile(entry.Path) })
 		}
-		open := a.glyphButton(kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
+		open := glyphButton(kit, launchIcon, tr("用默认应用打开 · ")+name, false, metadata.missing, 26)
 		if size > 0 {
 			open.Style(s.Position(s.Absolute), s.Left(2), s.Top(2))
 		}
@@ -719,7 +704,7 @@ func (a *application) receiveShelf(surface ui.Element) *ui.Signal[bool] {
 	return over
 }
 
-func fileAction(kit uikit.Kit, icon, label string, disabled bool) ui.Element {
+func fileAction(kit desktopKit, icon, label string, disabled bool) ui.Element {
 	return buttonIcon(kit, icon, label, false, disabled, 26)
 }
 
@@ -740,26 +725,14 @@ func styleFileSelection(row ui.Element, selected func() bool) {
 	}))
 }
 
-func buttonIcon(kit uikit.Kit, icon, label string, active, disabled bool, size float32) ui.Element {
-	alignment := s.Of(s.Padding(0), s.X(0), s.Y(0), s.Align(s.Center), s.Justify(s.Center))
-	return kit.IconButton(ui.Current(), icon, label, active, disabled).
-		Style(s.Width(size), s.Height(size), s.NoShrink(true), alignment,
-			s.Hover(alignment), s.Pressed(alignment), s.FocusVisible(alignment))
+func buttonIcon(kit desktopKit, icon, label string, active, disabled bool, size float32) ui.Element {
+	return glyphButton(kit, shelfGlyphs[icon], label, active, disabled, size)
 }
 
-// Reserve the stock icon button's face for an app-specific symbol.
-func (a *application) glyphButton(kit uikit.Kit, icon *ui.SVG, label string, active, disabled bool, size float32) ui.Element {
-	b := buttonIcon(kit, "", "", active, disabled, size).Label(label).Tooltip(label)
-	ink := s.Palette.Text
-	if active {
-		ink = s.Palette.AccentText
-		if kit.Mode == "dark" || a.state.Preferences.Material == "liquid-glass" {
-			ink = s.Palette.Accent
-		}
-	}
-	return b.Children(func() {
-		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
-			ui.Icon(icon).Style(s.Width(16), s.Height(16), s.TextColor(ink)).PassThrough(true)
-		})
-	})
+// Custom and stock symbols share the Native button's ink and interaction states.
+func glyphButton(kit desktopKit, icon *ui.SVG, label string, active, disabled bool, size float32) ui.Element {
+	alignment := s.Of(s.Padding(0), s.X(0), s.Y(0), s.Align(s.Center), s.Justify(s.Center))
+	return kit.Toolbar().IconButton(ui.Current(), icon, label, active, disabled).
+		Style(s.Width(size), s.Height(size), s.NoShrink(true), alignment,
+			s.Hover(alignment), s.Pressed(alignment), s.FocusVisible(alignment))
 }

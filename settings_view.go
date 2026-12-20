@@ -11,19 +11,20 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 var feedbackIcon = fileGlyph("M4 4 H20 V16 H10 L5 20 V16 H4 Z M8 9 H16 M8 12 H13")
 
-func (a *application) drawSettings(kit uikit.Kit) {
+func (a *application) drawSettings(kit desktopKit) {
 	c := ui.Current()
 	p := &a.state.Preferences
-	tabs := []uikit.SelectOption{{Value: "entry", Label: tr("唤出")}, {Value: "shelf", Label: tr("文件架")}, {Value: "look", Label: tr("外观")}}
+	tabs := []patterns.SelectOption{{Value: "entry", Label: tr("唤出")}, {Value: "shelf", Label: tr("文件架")}, {Value: "look", Label: tr("外观")}}
 	if runtime.GOOS == "windows" {
-		tabs = append(tabs, uikit.SelectOption{Value: "copy", Label: tr("复制")})
+		tabs = append(tabs, patterns.SelectOption{Value: "copy", Label: tr("复制")})
 	}
-	tabs = append(tabs, uikit.SelectOption{Value: "system", Label: tr("系统")})
+	tabs = append(tabs, patterns.SelectOption{Value: "system", Label: tr("系统")})
 	if a.settingsTab == "" {
 		a.settingsTab = "entry"
 	}
@@ -40,7 +41,7 @@ func (a *application) drawSettings(kit uikit.Kit) {
 		}
 		if width < 380 || tr("设置") != "设置" {
 			tab := ui.NewSignal(a.settingsTab)
-			kit.Select(c, tab, tr("设置分类"), tabs, false).Style(s.Width(s.Fill), s.MinWidth(0))
+			kit.Inputs().Select(c, tab, tr("设置分类"), tabs, false).Style(s.Width(s.Fill), s.MinWidth(0))
 			whenChanged(tab, selectTab)
 		} else {
 			settingsChoices(kit, tr("设置分类"), a.settingsTab, tabs, true, false, selectTab)
@@ -55,8 +56,8 @@ func (a *application) drawSettings(kit uikit.Kit) {
 				settingsCard(kit, tr("外观"), nil, func() {
 					a.drawLanguage(kit)
 					settingsGroup(func() {
-						kit.SettingsLabel(ui.Current(), tr("界面材质"))
-						settingsChoices(kit, tr("界面材质"), p.Material, []uikit.SelectOption{
+						kit.Form().Label(ui.Current(), tr("界面材质"))
+						settingsChoices(kit, tr("界面材质"), p.Material, []patterns.SelectOption{
 							{Value: "macos", Label: tr("平白")}, {Value: "liquid-glass", Label: tr("液态玻璃")},
 						}, true, false, func(value string) { p.Material = value; a.applyMaterial(); a.save() })
 					})
@@ -70,16 +71,16 @@ func (a *application) drawSettings(kit uikit.Kit) {
 						}
 					}
 					settingsGroup(func() {
-						kit.SettingsLabel(ui.Current(), tr("明暗模式"))
-						settingsChoices(kit, tr("明暗模式"), p.Mode, []uikit.SelectOption{
+						kit.Form().Label(ui.Current(), tr("明暗模式"))
+						settingsChoices(kit, tr("明暗模式"), p.Mode, []patterns.SelectOption{
 							{Value: "system", Label: tr("系统")}, {Value: "light", Label: tr("浅色")}, {Value: "dark", Label: tr("深色")},
 						}, true, false, func(value string) { p.Mode = value; a.syncAppearanceMode(); a.save() })
 					})
 				})
 				settingsCard(kit, tr("字体"), nil, func() {
 					settingsGroup(func() {
-						kit.SettingsLabel(ui.Current(), tr("界面字体"))
-						kit.SearchSelect(c, uikit.SearchSelectOptions{
+						kit.Form().Label(ui.Current(), tr("界面字体"))
+						kit.Inputs().SearchSelect(c, patterns.SearchSelectOptions{
 							Label: tr("选择界面字体"), Placeholder: tr("搜索本机字体"), NoMatches: tr("没有匹配的字体"),
 							Value: ui.NewSignal(p.InterfaceFont), Choices: localizedFontChoices(),
 							OnChange: func(value string) {
@@ -124,7 +125,7 @@ func (a *application) drawSettings(kit uikit.Kit) {
 						hint = tr("当前桌面无法放置边缘浮球。")
 					}
 					ui.Text(hint).Style(s.FontSize(12), s.Margin(5, 0, 7, 0), s.TextColor(s.Palette.TextMuted))
-					settingsChoices(kit, tr("浮球位置"), p.Edge, []uikit.SelectOption{
+					settingsChoices(kit, tr("浮球位置"), p.Edge, []patterns.SelectOption{
 						{Value: "left", Label: tr("左侧")}, {Value: "right", Label: tr("右侧")}, {Value: "top", Label: tr("顶部")}, {Value: "bottom", Label: tr("底部")}, {Value: "off", Label: tr("关闭")},
 					}, false, !a.canEdge, func(value string) { p.Edge = value; a.orbExpanded = false; a.trackOrb(false); a.placeEdge(); a.save() })
 					if p.Edge != "off" && a.canEdge {
@@ -196,23 +197,23 @@ func (a *application) drawSettings(kit uikit.Kit) {
 					if p.KernelChunks {
 						mode = "chunk"
 					}
-					kit.SettingsLabel(ui.Current(), tr("数据通路"))
-					settingsChoices(kit, tr("数据通路"), mode, []uikit.SelectOption{{Value: "iocp", Label: tr("独立 IOCP 读写")}, {Value: "chunk", Label: tr("内核分块")}}, true, false, func(v string) { p.KernelChunks = v == "chunk"; a.save() })
+					kit.Form().Label(ui.Current(), tr("数据通路"))
+					settingsChoices(kit, tr("数据通路"), mode, []patterns.SelectOption{{Value: "iocp", Label: tr("独立 IOCP 读写")}, {Value: "chunk", Label: tr("内核分块")}}, true, false, func(v string) { p.KernelChunks = v == "chunk"; a.save() })
 					if !p.KernelChunks {
 						window := "fixed"
 						if p.AdaptiveIOCP {
 							window = "adaptive"
 						}
-						kit.SettingsLabel(ui.Current(), tr("单个大文件"))
-						settingsChoices(kit, tr("单个大文件"), window, []uikit.SelectOption{
+						kit.Form().Label(ui.Current(), tr("单个大文件"))
+						settingsChoices(kit, tr("单个大文件"), window, []patterns.SelectOption{
 							{Value: "fixed", Label: tr("固定窗口")}, {Value: "adaptive", Label: tr("动态请求")},
 						}, true, false, func(v string) { p.AdaptiveIOCP = v == "adaptive"; a.save() })
 						ui.Text(tr("单独复制至少 2 GiB 的普通文件到快速本地 NTFS 卷时，动态请求会实测并调整请求大小。文件达到 8 GiB 时可试用 64 MiB 在途窗口。")).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						return
 					}
 					settingsGroup(func() {
-						kit.SettingsLabel(ui.Current(), tr("大文件在途窗口上限"))
-						settingsChoices(kit, tr("大文件在途窗口上限"), p.WindowMode, []uikit.SelectOption{
+						kit.Form().Label(ui.Current(), tr("大文件在途窗口上限"))
+						settingsChoices(kit, tr("大文件在途窗口上限"), p.WindowMode, []patterns.SelectOption{
 							{Value: "64", Label: "64 MiB"}, {Value: "256", Label: "256 MiB"},
 							{Value: "512", Label: "512 MiB"}, {Value: "1024", Label: "1 GiB"},
 							{Value: "adaptive", Label: tr("自动上探")},
@@ -232,10 +233,10 @@ func (a *application) drawSettings(kit uikit.Kit) {
 			ui.Row().Style(s.Width(s.Fill), s.PaddingEnd(8), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text("v"+version).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Grow(1))
 				if a.settingsTab == "system" {
-					a.glyphButton(kit, feedbackIcon, tr("问题反馈"), false, false, 32).OnClick(func() {
+					glyphButton(kit, feedbackIcon, tr("问题反馈"), false, false, 32).OnClick(func() {
 						mygo.Shell.OpenExternal("https://github.com/qiyuanhuakai/dezirotransito/issues/new")
 					})
-					a.glyphButton(kit, undoIcon, tr("恢复初始设置"), false, false, 32).OnClick(func() {
+					glyphButton(kit, undoIcon, tr("恢复初始设置"), false, false, 32).OnClick(func() {
 						a.restoreSettingsOpen = true
 						a.invalidateShelf()
 					})
@@ -269,8 +270,8 @@ func (a *application) edgePreview() {
 	})
 }
 
-func (a *application) drawHotkey(kit uikit.Kit) {
-	kit.HotkeyRowWithOptions(ui.Current(), tr("全局快捷键"), uikit.HotkeyRowOptions{
+func (a *application) drawHotkey(kit desktopKit) {
+	kit.Shortcuts().Row(ui.Current(), tr("全局快捷键"), patterns.ShortcutRowOptions{
 		Description: tr("点击键帽后按下新的组合键。Esc 取消录入。"), HelpLabel: tr("如何更改快捷键"),
 		Error: a.shortcutIssue, ClearLabel: tr("清除绑定"), OnClear: func() {
 			if a.bindShortcut("") {
@@ -285,7 +286,7 @@ func (a *application) drawHotkey(kit uikit.Kit) {
 			modifier = "Cmd"
 		}
 		value := strings.ReplaceAll(a.state.Preferences.Shortcut, "CmdOrCtrl", modifier)
-		key := kit.HotkeyBinding(ui.Current(), tr("录入全局快捷键"), value, tr("按下组合键"), a.recording, false)
+		key := kit.shortcutBinding(ui.Current(), tr("录入全局快捷键"), value, tr("按下组合键"), a.recording, false)
 		key.OnClick(func() { a.recording = !a.recording; a.invalidateShelf() })
 		if a.recording {
 			key.AutoFocus().OnKey(func(ev ui.KeyEvent) bool {
@@ -358,7 +359,7 @@ func shortcutChord(e ui.KeyEvent) string {
 	return strings.Join(append(parts, name), "+")
 }
 
-func rangePercent(kit uikit.Kit, label string, value *float64, changed func()) {
+func rangePercent(kit desktopKit, label string, value *float64, changed func()) {
 	level := ui.NewSignal(*value)
 	ui.Text(func() string { return fmt.Sprintf("%s · %.0f%%", label, level.Get()) })
 	settingsSlider(kit, level, label, 0, 100, 1, func(next float64) { *value = next; changed() })
@@ -366,12 +367,12 @@ func rangePercent(kit uikit.Kit, label string, value *float64, changed func()) {
 
 const settingsCardWidth = 412
 
-func settingsCard(kit uikit.Kit, title string, open *bool, content func()) {
+func settingsCard(kit desktopKit, title string, open *bool, content func()) {
 	var expanded *ui.Signal[bool]
 	if open != nil {
 		expanded = boundField(open)
 	}
-	kit.SettingsSectionCard(ui.Current(), title, expanded, func() {
+	kit.Form().Section(ui.Current(), title, expanded, nil, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Padding(3, 0, 4, 0)).Children(content)
 	})
 }
@@ -380,7 +381,7 @@ func settingsGroup(content func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(content)
 }
 
-func gestureSlider(kit uikit.Kit, label, unit string, target *int, low, high, step float64, changed func()) {
+func gestureSlider(kit desktopKit, label, unit string, target *int, low, high, step float64, changed func()) {
 	settingsGroup(func() {
 		level := ui.NewSignal(float64(*target))
 		ui.Text(func() string { return fmt.Sprintf("%s · %d %s", label, int(level.Get()), unit) })
@@ -388,7 +389,7 @@ func gestureSlider(kit uikit.Kit, label, unit string, target *int, low, high, st
 	})
 }
 
-func settingsSlider(kit uikit.Kit, level *ui.Signal[float64], label string, low, high, step float64, commit func(float64)) {
+func settingsSlider(kit desktopKit, level *ui.Signal[float64], label string, low, high, step float64, commit func(float64)) {
 	initial, held := level.Peek(), false
 	apply := func() {
 		if next := level.Peek(); next != initial {
@@ -396,7 +397,7 @@ func settingsSlider(kit uikit.Kit, level *ui.Signal[float64], label string, low,
 			commit(next)
 		}
 	}
-	kit.Slider(level, low, high, step, label).Style(s.Width(s.Fill)).OnPress(func(down bool) {
+	kit.Inputs().Slider(level, low, high, step, label).Style(s.Width(s.Fill)).OnPress(func(down bool) {
 		held = down
 		if !held {
 			apply()
@@ -409,28 +410,32 @@ func settingsSlider(kit uikit.Kit, level *ui.Signal[float64], label string, low,
 	})
 }
 
-func settingsChoices(kit uikit.Kit, label, active string, options []uikit.SelectOption, segmented, disabled bool, choose func(string)) {
-	kit.SettingsChoices(ui.Current(), label, func() string { return active }, options, segmented, func() bool { return disabled }, choose)
+func settingsChoices(kit desktopKit, label, active string, options []patterns.SelectOption, segmented, disabled bool, choose func(string)) {
+	choices := make([]controls.RadioOption, len(options))
+	for i, opt := range options {
+		choices[i] = controls.RadioOption{Value: opt.Value, Label: opt.Label, Disabled: opt.Disabled}
+	}
+	kit.Form().Choices(ui.Current(), label, func() string { return active }, choices, segmented, func() bool { return disabled }, choose)
 }
 
-func settingToggle(kit uikit.Kit, value *bool, label, help, description string, disabled bool, changed func()) {
+func settingToggle(kit desktopKit, value *bool, label, help, description string, disabled bool, changed func()) {
 	on := ui.NewSignal(*value)
-	kit.SettingsToggleField(ui.Current(), on, label, help, description, func() bool { return disabled })
+	kit.Form().ToggleField(ui.Current(), patterns.FormRowOptions{Last: true}, on, label, help, description, func() bool { return disabled })
 	whenChanged(on, func(next bool) {
 		*value = next
 		changed()
 	})
 }
 
-var interfaceFontChoices = sync.OnceValue(func() []uikit.SelectOption {
-	choices := []uikit.SelectOption{{Value: "", Label: "跟随主题"}}
+var interfaceFontChoices = sync.OnceValue(func() []patterns.SelectOption {
+	choices := []patterns.SelectOption{{Value: "", Label: "跟随主题"}}
 	for _, f := range ui.FontFamilies() {
-		choices = append(choices, uikit.SelectOption{Value: f.Name, Label: f.Name, FontFamily: f.Name})
+		choices = append(choices, patterns.SelectOption{Value: f.Name, Label: f.Name, FontFamily: f.Name})
 	}
 	return choices
 })
 
-func localizedFontChoices() []uikit.SelectOption {
+func localizedFontChoices() []patterns.SelectOption {
 	choices := interfaceFontChoices()
 	label := tr(choices[0].Label)
 	if label == choices[0].Label {
@@ -441,9 +446,9 @@ func localizedFontChoices() []uikit.SelectOption {
 	return localized
 }
 
-func (a *application) drawRestoreConfirmation(kit uikit.Kit) {
-	kit.Confirmation(ui.Current(), boundField(&a.restoreSettingsOpen), uikit.ConfirmationOptions{
-		DialogViewOptions: uikit.DialogViewOptions{Title: tr("恢复初始设置"), CloseLabel: tr("取消")},
+func (a *application) drawRestoreConfirmation(kit desktopKit) {
+	kit.Dialogs().Confirmation(ui.Current(), boundField(&a.restoreSettingsOpen), patterns.ConfirmationOptions{
+		DialogViewOptions: patterns.DialogViewOptions{Title: tr("恢复初始设置"), CloseLabel: tr("取消")},
 		Message:           tr("要恢复初始设置吗？") + "\n" + tr("文件架、文件标签与复制记录会保留。"),
 		CancelLabel:       tr("取消"),
 		ConfirmLabel:      tr("恢复"),

@@ -36,6 +36,10 @@ func TestImagePreviewZoomAtMinimumWidth(t *testing.T) {
 		ready:           true,
 	}
 	view := newUITester(a.draw, detailMinWidth, 420)
+	open, ok := view.Find("用默认应用打开")
+	if !ok || open.W < 24 || open.X+open.W > detailMinWidth {
+		t.Fatalf("missing or clipped image action: %+v", open)
+	}
 	for _, step := range []struct {
 		label string
 		fit   bool

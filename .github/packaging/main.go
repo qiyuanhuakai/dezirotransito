@@ -18,8 +18,8 @@ import (
 )
 
 type config struct {
-	Name, Version string
-	Updates       struct{ PublicKey, GitHub string }
+	Name, Version, License string
+	Updates                struct{ PublicKey, GitHub string }
 }
 
 var targets = map[string][]string{

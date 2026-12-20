@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	presets "github.com/qiyuanhuakai/deziro-ui/packages/ui-presets"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/theme"
 	"golang.org/x/sys/windows"
 )
 
@@ -120,7 +120,7 @@ func (e *windowsEdge) IsVisible() bool {
 	return visible != 0
 }
 func (e *windowsEdge) Invalidate() {
-	tokens := presets.Select(e.app.state.Preferences.Material, e.app.appearanceMode()).Tokens()
+	tokens := e.app.themeControls().DesktopTokens(theme.Select(e.app.appearanceMode()))
 	e.fill, e.border = s.Hex(tokens.Accent).Alpha(.5), s.Transparent
 	switch {
 	case e.app.orbExpanded:

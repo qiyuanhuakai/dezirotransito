@@ -9,7 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 var addTagFolderIcon = fileGlyph("M3 6 H9 L11 8 H20 V20 H3 Z M9 14 H14 M11.5 11.5 V16.5")
@@ -60,18 +60,18 @@ func (a *application) commitTag() {
 	}
 }
 
-func (a *application) drawTags(kit uikit.Kit) {
+func (a *application) drawTags(kit desktopKit) {
 	a.tagList = nil
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(8)).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Columns(s.Tracks(s.Fr(1), s.Fixed(tagButtonSize))), s.GapX(6), s.GapY(8), s.Align(s.Center)).Children(func() {
-			options := make([]uikit.SelectOption, 0, len(a.state.Tags))
+			options := make([]patterns.SelectOption, 0, len(a.state.Tags))
 			for _, tag := range a.state.Tags {
-				options = append(options, uikit.SelectOption{Value: tag.Name, Label: fmt.Sprintf(tr("%s · %d 项"), tag.Name, len(tag.Paths))})
+				options = append(options, patterns.SelectOption{Value: tag.Name, Label: fmt.Sprintf(tr("%s · %d 项"), tag.Name, len(tag.Paths))})
 			}
 			if len(options) == 0 {
 				ui.Text(tr("暂无标签")).Style(s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
 			} else {
-				dropdown := kit.SearchSelect(ui.Current(), uikit.SearchSelectOptions{
+				dropdown := kit.Inputs().SearchSelect(ui.Current(), patterns.SearchSelectOptions{
 					Label: tr("选择标签"), Placeholder: tr("选择标签"), NoMatches: tr("没有匹配的标签"),
 					Value: ui.NewSignal(a.tagActive), Choices: options, OnChange: a.selectTag,
 				})
@@ -82,7 +82,7 @@ func (a *application) drawTags(kit uikit.Kit) {
 				ui.Textf(tr("待添加 %d 项。可选择现有标签或新建。"), count).
 					Style(s.ColumnSpan(2), s.Width(s.Fill), s.TextColor(s.Palette.TextMuted))
 			}
-			field := kit.TagNameField(ui.Current(), boundField(&a.tagNameDraft), tr("标签名称"), nil)
+			field := kit.Dialogs().NameField(ui.Current(), boundField(&a.tagNameDraft), tr("标签名称"), nil)
 			label := tr("创建标签")
 			if a.tagActive != "" {
 				label = tr("保存标签")
@@ -100,13 +100,13 @@ func (a *application) drawTags(kit uikit.Kit) {
 			canDrag := slices.ContainsFunc(tag.Paths, func(path string) bool {
 				return !a.metadata[pathKey(path)].missing
 			})
-			full := a.glyphButton(kit, dragAllIcon, tr("拖出整个标签"), true, !canDrag, tagButtonSize).
+			full := glyphButton(kit, dragAllIcon, tr("拖出整个标签"), true, !canDrag, tagButtonSize).
 				Tooltip(tr("按住并拖动以送出整个标签"))
 			a.dragFiles(full, func() []string { return a.tagDragPaths(tag.Paths, false) }, false)
-			a.glyphButton(kit, inboxIcon, tr("加入文件架"), false, len(tag.Paths) == 0, tagButtonSize).
+			glyphButton(kit, inboxIcon, tr("加入文件架"), false, len(tag.Paths) == 0, tagButtonSize).
 				OnClick(func() { a.add(tag.Paths) })
-			a.glyphButton(kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
-			a.glyphButton(kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
+			glyphButton(kit, addTagFileIcon, tr("添加文件…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, false) })
+			glyphButton(kit, addTagFolderIcon, tr("添加文件夹…"), false, false, tagButtonSize).OnClick(func() { a.addTagFiles(tag.Name, true) })
 			buttonIcon(kit, "pin", tr("自动保留新加入项的副本"), tag.KeepCopies, false, tagButtonSize).OnClick(func() {
 				a.state.Tags[index].KeepCopies = !tag.KeepCopies
 				a.save()
@@ -125,7 +125,7 @@ func (a *application) drawTags(kit uikit.Kit) {
 			return
 		}
 		selection := a.tagSelection()
-		kit.SelectionToolbar(ui.Current(), controls.BatchToolbarOptions{
+		kit.Toolbar().SelectionToolbar(ui.Current(), controls.BatchToolbarOptions{
 			SelectLabel: tr("全选"), ActionLabel: tr("移除所选"),
 			CountLabel:     func() string { return fmt.Sprintf(tr("已选 %d 项"), selection.Len()) },
 			AllSelected:    func() bool { return selection.Len() == len(paths) },
@@ -169,7 +169,7 @@ func (a *application) requestTagRemoval(name string, keys map[string]bool) {
 	}
 }
 
-func (a *application) drawTagRemoval(kit uikit.Kit, request *tagRemoval) {
+func (a *application) drawTagRemoval(kit desktopKit, request *tagRemoval) {
 	open := ui.NewSignal(true)
 	whenChanged(open, func(visible bool) {
 		if !visible && a.tagRemoval == request {
@@ -183,9 +183,10 @@ func (a *application) drawTagRemoval(kit uikit.Kit, request *tagRemoval) {
 		title, action = tr("移除标签项"), tr("移除")
 		message = fmt.Sprintf(tr("确定从「%s」移除 %d 项？"), request.name, len(request.keys))
 	}
-	kit.TagConfirmation(ui.Current(), open, uikit.TagConfirmationOptions{
-		Title: title, Message: message + "\n" + tr("磁盘上的文件会保留。"),
-		CloseLabel: tr("取消"), CancelLabel: tr("取消"), ConfirmLabel: action,
+	kit.Dialogs().Confirmation(ui.Current(), open, patterns.ConfirmationOptions{
+		DialogViewOptions: patterns.DialogViewOptions{Title: title, CloseLabel: tr("取消")},
+		Message:           message + "\n" + tr("磁盘上的文件会保留。"),
+		CancelLabel:       tr("取消"), ConfirmLabel: action,
 		Confirm: func() { a.confirmTagRemoval(request) },
 	})
 }
@@ -306,13 +307,13 @@ func (a *application) addTagFiles(name string, directory bool) {
 	}
 }
 
-func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name string, paths []string) {
+func (a *application) drawTaggedFile(listRow ui.ListRow, kit desktopKit, name string, paths []string) {
 	c, i := ui.Current(), listRow.Index()
 	path := paths[i]
 	key := pathKey(path)
 	metadata := a.metadataFor(path)
 	basename := filepath.Base(path)
-	row := kit.ItemCard(c, uikit.ItemCardOptions{
+	row := kit.Cards().ItemCard(c, patterns.ContentCardOptions{
 		Summary: basename, ReadOnly: true, FlushHorizontal: true,
 		Media: func(float32) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
@@ -331,7 +332,7 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit uikit.Kit, name str
 			})
 		},
 	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
-	attachMenu(kit, row, func() []uikit.MenuAction {
+	attachMenu(kit, row, func() []controls.ContextAction {
 		selected := []string{path}
 		if a.tagSelection().Has(key) {
 			selected = nil

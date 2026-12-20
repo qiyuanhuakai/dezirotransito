@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
 )
 
 const miniTipWidth = 280
@@ -17,7 +16,7 @@ type miniTooltip struct {
 	anchor mygo.Rectangle
 }
 
-func (a *application) attachMiniMenu(kit uikit.Kit, target ui.Element) {
+func (a *application) attachMiniMenu(kit desktopKit, target ui.Element) {
 	if a.window == nil {
 		attachMenu(kit, target, a.shelfActionsMenu)
 		return

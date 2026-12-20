@@ -8,7 +8,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 var updateCopyIcon = fileGlyph("M20 4v6h-6 M4 20v-6h6 M20 10a8 8 0 0 0-14-3 M4 14a8 8 0 0 0 14 3")
@@ -54,7 +55,7 @@ func (a *application) newAutoCopies(name string, paths []string) []string {
 	return mergeTagPaths(a.state.Tags[i].Paths, paths)[len(a.state.Tags[i].Paths):]
 }
 
-func (a *application) batchActions(batch uint64) []uikit.MenuAction {
+func (a *application) batchActions(batch uint64) []controls.ContextAction {
 	var paths []string
 	for _, e := range a.state.Entries {
 		if e.Batch == batch {
@@ -64,7 +65,7 @@ func (a *application) batchActions(batch uint64) []uikit.MenuAction {
 	return append(a.keepActions(paths), a.batchAction(batch))
 }
 
-func (a *application) keepActions(paths []string) []uikit.MenuAction {
+func (a *application) keepActions(paths []string) []controls.ContextAction {
 	var refs, saved []string
 	for _, path := range paths {
 		id := a.state.byPath[pathKey(path)]
@@ -77,31 +78,31 @@ func (a *application) keepActions(paths []string) []uikit.MenuAction {
 			refs = append(refs, path)
 		}
 	}
-	var items []uikit.MenuAction
+	var items []controls.ContextAction
 	if len(refs) > 0 {
-		items = append(items, uikit.MenuAction{Label: tr("保留副本"), Run: func() { a.keepCopies(refs, false) }})
+		items = append(items, controls.ContextAction{Label: tr("保留副本"), Run: func() { a.keepCopies(refs, false) }})
 	}
 	if len(saved) > 0 {
-		items = append(items, uikit.MenuAction{Label: tr("更新副本"), Disabled: a.cancel != nil || a.archiveCancel != nil, Run: func() { a.keepCopies(saved, true) }})
+		items = append(items, controls.ContextAction{Label: tr("更新副本"), Disabled: a.cancel != nil || a.archiveCancel != nil, Run: func() { a.keepCopies(saved, true) }})
 		if len(paths) == 1 {
 			id := a.state.byPath[pathKey(saved[0])]
-			items = append(items, uikit.MenuAction{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }})
+			items = append(items, controls.ContextAction{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }})
 		}
-		items = append(items, uikit.MenuAction{Label: tr("管理副本…"), Run: func() { a.openDetail("copies") }})
+		items = append(items, controls.ContextAction{Label: tr("管理副本…"), Run: func() { a.openDetail("copies") }})
 	}
 	return items
 }
 
-func (a *application) relocationActions(entry shelfEntry, m fileMetadata) []uikit.MenuAction {
+func (a *application) relocationActions(entry shelfEntry, m fileMetadata) []controls.ContextAction {
 	id := a.state.byPath[pathKey(entry.Path)]
 	label := tr("重新定位…")
 	saved := a.state.Records[id].Version != ""
 	if saved {
 		label = tr("重新定位原件…")
 	}
-	items := []uikit.MenuAction{{Label: label, Disabled: a.keeping[id] || !saved && !m.missing, Run: func() { a.relocate(entry, m.directory) }}}
+	items := []controls.ContextAction{{Label: label, Disabled: a.keeping[id] || !saved && !m.missing, Run: func() { a.relocate(entry, m.directory) }}}
 	if m.missing && !m.directory {
-		items = append(items, uikit.MenuAction{Label: tr("重新定位文件夹…"), Disabled: a.keeping[id], Run: func() { a.relocate(entry, true) }})
+		items = append(items, controls.ContextAction{Label: tr("重新定位文件夹…"), Disabled: a.keeping[id], Run: func() { a.relocate(entry, true) }})
 	}
 	return items
 }
@@ -136,10 +137,10 @@ func (a *application) importCopies(directory bool) {
 	}
 }
 
-func (a *application) drawCopies(kit uikit.Kit) {
+func (a *application) drawCopies(kit desktopKit) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-		a.glyphButton(kit, addTagFileIcon, tr("保留文件…"), false, false, headerButtonSize).OnClick(func() { a.importCopies(false) })
-		a.glyphButton(kit, addTagFolderIcon, tr("保留文件夹…"), false, false, headerButtonSize).OnClick(func() { a.importCopies(true) })
+		glyphButton(kit, addTagFileIcon, tr("保留文件…"), false, false, headerButtonSize).OnClick(func() { a.importCopies(false) })
+		glyphButton(kit, addTagFolderIcon, tr("保留文件夹…"), false, false, headerButtonSize).OnClick(func() { a.importCopies(true) })
 		ui.Text(tr("打开和拖出均使用副本。更新时重新读取原件。")).Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})
 	var ids []string
@@ -169,15 +170,16 @@ func (a *application) drawCopies(kit uikit.Kit) {
 				a.invalidateShelf()
 			}
 		})
-		kit.TagConfirmation(ui.Current(), open, uikit.TagConfirmationOptions{
-			Title: tr("删除副本"), Message: fmt.Sprintf(tr("将「%s」的副本移入回收站？文件架和标签将重新关联原件。"), a.state.Records[id].Name),
-			CloseLabel: tr("取消"), CancelLabel: tr("取消"), ConfirmLabel: tr("移入回收站"),
+		kit.Dialogs().Confirmation(ui.Current(), open, patterns.ConfirmationOptions{
+			DialogViewOptions: patterns.DialogViewOptions{Title: tr("删除副本"), CloseLabel: tr("取消")},
+			Message:           fmt.Sprintf(tr("将「%s」的副本移入回收站？文件架和标签将重新关联原件。"), a.state.Records[id].Name),
+			CancelLabel:       tr("取消"), ConfirmLabel: tr("移入回收站"),
 			Confirm: func() { a.discardVersion(id) },
 		})
 	}
 }
 
-func (a *application) drawCopy(kit uikit.Kit, id string) {
+func (a *application) drawCopy(kit desktopKit, id string) {
 	r := a.state.Records[id]
 	path := r.path(a.statePath)
 	paths := []string{path}
@@ -187,7 +189,7 @@ func (a *application) drawCopy(kit uikit.Kit, id string) {
 		status = tr("位置失效 · ") + status
 	}
 	busy := a.keeping[id] || a.cancel != nil || a.archiveCancel != nil || a.dragging
-	card := kit.ItemCard(ui.Current(), uikit.ItemCardOptions{
+	card := kit.Cards().ItemCard(ui.Current(), patterns.ContentCardOptions{
 		Summary: r.Name, ReadOnly: true, FlushHorizontal: true,
 		Media: func(float32) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -212,8 +214,8 @@ func (a *application) drawCopy(kit uikit.Kit, id string) {
 				}
 				ui.Row().Style(s.NoShrink(true), s.Gap(4)).Children(func() {
 					fileAction(kit, "open", tr("打开副本"), meta.missing).OnClick(func() { a.openFile(path) })
-					a.glyphButton(kit, inboxIcon, tr("加入文件架"), false, meta.missing, 26).OnClick(func() { a.add(paths) })
-					a.glyphButton(kit, updateCopyIcon, tr("更新副本"), false, busy, 26).OnClick(func() { a.keepCopies(paths, true) })
+					glyphButton(kit, inboxIcon, tr("加入文件架"), false, meta.missing, 26).OnClick(func() { a.add(paths) })
+					glyphButton(kit, updateCopyIcon, tr("更新副本"), false, busy, 26).OnClick(func() { a.keepCopies(paths, true) })
 					fileAction(kit, "clear", tr("删除副本"), busy).OnClick(func() { a.discardCopy = id; a.invalidateShelf() })
 				})
 			})
@@ -223,9 +225,9 @@ func (a *application) drawCopy(kit uikit.Kit, id string) {
 	if !meta.missing {
 		a.dragFiles(card, func() []string { return paths }, false)
 	}
-	attachMenu(kit, card, func() []uikit.MenuAction {
-		items := []uikit.MenuAction{{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }}}
+	attachMenu(kit, card, func() []controls.ContextAction {
+		items := []controls.ContextAction{{Label: tr("打开原件"), Run: func() { a.openOriginal(id) }}}
 		items = append(items, a.relocationActions(shelfEntry{Path: path}, meta)...)
-		return append(items, uikit.MenuAction{Label: tr("打开所在位置"), Disabled: meta.missing, Run: func() { a.revealFile(path) }})
+		return append(items, controls.ContextAction{Label: tr("打开所在位置"), Disabled: meta.missing, Run: func() { a.revealFile(path) }})
 	})
 }

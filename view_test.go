@@ -81,7 +81,7 @@ func TestResetButtonUsesSettingsTheme(t *testing.T) {
 						kit, _ := a.appearance()
 						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(122, 80, 30)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 							if stock {
-								kit.CompactSettingsAction(ui.Current(), "恢复默认参数", false)
+								kit.Form().CompactAction(ui.Current(), "恢复默认参数", false)
 							} else {
 								button(kit, "恢复默认参数", func() {})
 							}
@@ -183,7 +183,7 @@ func TestCustomGlyphButtonKeepsStockBorderAndHighlight(t *testing.T) {
 							kit, background := a.appearance()
 							ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 								if custom {
-									a.glyphButton(kit, inboxIcon, "Action", active, false, 32)
+									glyphButton(kit, inboxIcon, "Action", active, false, 32)
 								} else {
 									buttonIcon(kit, "add", "Action", active, false, 32)
 								}
@@ -263,7 +263,7 @@ func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 				reference := newUITester(func() {
 					kit, background := a.appearance()
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background)).Children(func() {
-						kit.IconButton(ui.Current(), action.icon, action.label, action.active, false).
+						kit.Toolbar().IconButton(ui.Current(), shelfGlyphs[action.icon], action.label, action.active, false).
 							Style(s.Position(s.Absolute), s.Left(bounds.X), s.Top(bounds.Y), s.Width(bounds.W), s.Height(bounds.H),
 								s.Padding(0), s.Align(s.Center), s.Justify(s.Center))
 					})

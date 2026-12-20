@@ -15,7 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 )
@@ -48,7 +48,7 @@ type filePreview struct {
 	ready   bool
 
 	image       *ui.Bitmap
-	imageView   uikit.PreviewImage
+	imageView   controls.ImageViewport
 	vector      *ui.SVG
 	visualIssue string
 	visualNote  string
@@ -308,7 +308,7 @@ func (p *filePreview) readContent(ctx context.Context, f io.ReadSeeker, size int
 	}
 }
 
-func (a *application) drawPreview(kit uikit.Kit) {
+func (a *application) drawPreview(kit desktopKit) {
 	p := a.preview
 	tabs := p.tabs()
 	mode := p.mode
@@ -317,11 +317,7 @@ func (a *application) drawPreview(kit uikit.Kit) {
 	}
 	selected := ui.NewSignal(mode)
 	ui.DynamicOn(selected.Get, func(mode string) {
-		if mode == "image" && p.image != nil {
-			a.drawImagePreviewToolbar(kit, p)
-		} else {
-			a.drawPreviewHeading(kit, p)
-		}
+		a.drawPreviewHeading(kit, p, mode == "image" && p.image != nil)
 	})
 	var selection controls.TabSelection
 	if len(tabs) > 1 {
@@ -345,57 +341,43 @@ func (a *application) drawPreview(kit uikit.Kit) {
 	})
 }
 
-func (a *application) drawImagePreviewToolbar(kit uikit.Kit, p filePreview) {
-	var actions []uikit.ViewerToolbarAction
-	if len(a.previewHistory) > 0 {
-		actions = append(actions, uikit.ViewerToolbarAction{Label: tr("返回上一级预览"), Icon: "back", Run: a.previousPreview})
-	}
-	if p.entry.member == "" {
-		if runtime.GOOS == "darwin" {
-			actions = append(actions, uikit.ViewerToolbarAction{Label: "Quick Look", Icon: "reveal", Run: func() {
-				if err := a.quickLook(p.path); err != nil {
-					a.note(err.Error())
-				}
-			}})
-		}
-		actions = append(actions, uikit.ViewerToolbarAction{Label: tr("用默认应用打开"), Icon: "open", Run: func() { a.openFile(p.path) }})
-	}
-	kit.ViewerToolbar(ui.Current(), uikit.ViewerToolbarOptions{
-		Title: p.name(), Actions: actions,
-		Zoom: &uikit.ViewerMagnification{
-			Labels: uikit.ImageZoomLabels{
-				In: tr("放大"), Out: tr("缩小"), Actual: tr("实际大小"), Fit: tr("适合窗口"), FitLabel: tr("适合"),
-			},
-			Scale:  func() float32 { scale, _ := a.preview.imageView.Zoom(); return scale },
-			Fit:    func() bool { _, fit := a.preview.imageView.Zoom(); return fit },
-			Change: a.preview.imageView.SetZoom,
-		},
-	})
-}
-
-func (a *application) drawPreviewHeading(kit uikit.Kit, p filePreview) {
+func (a *application) drawPreviewHeading(kit desktopKit, p filePreview, zoom bool) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 		if len(a.previewHistory) > 0 {
 			buttonIcon(kit, "back", tr("返回上一级预览"), false, false, 28).OnClick(a.previousPreview)
 		}
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-			ui.Text(p.name()).Style(s.FontWeight(650), s.MaxLines(1), s.Ellipsis("…")).Tooltip(p.displayPath())
-			ui.Text(p.detail).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1), s.Ellipsis("…"))
-		})
+		if zoom {
+			kit.ViewerToolbar(ui.Current(), controls.ViewerToolbarOptions{
+				Title: p.name(),
+				Zoom: &controls.ViewerMagnification{
+					Labels: controls.ViewerZoomLabels{
+						In: tr("放大"), Out: tr("缩小"), Actual: tr("实际大小"), Fit: tr("适合窗口"), FitLabel: tr("适合"),
+					},
+					Scale:  func() float32 { scale, _ := a.preview.imageView.Zoom(); return scale },
+					Fit:    func() bool { _, fit := a.preview.imageView.Zoom(); return fit },
+					Change: a.preview.imageView.SetZoom,
+				},
+			}).Style(s.Width(s.Fill), s.Grow(1), s.MinWidth(0))
+		} else {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				ui.Text(p.name()).Style(s.FontWeight(650), s.MaxLines(1), s.Ellipsis("…")).Tooltip(p.displayPath())
+				ui.Text(p.detail).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1), s.Ellipsis("…"))
+			})
+		}
 		if p.entry.member == "" {
 			if runtime.GOOS == "darwin" {
-				a.glyphButton(kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
+				glyphButton(kit, pictureIcon, "Quick Look", false, false, 28).OnClick(func() {
 					if err := a.quickLook(p.path); err != nil {
 						a.note(err.Error())
 					}
 				})
 			}
-			a.glyphButton(kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
+			glyphButton(kit, launchIcon, tr("用默认应用打开"), false, false, 28).OnClick(func() { a.openFile(p.path) })
 		}
 	})
 }
 
-func (a *application) drawPreviewContent(kit uikit.Kit, p filePreview, mode string) {
+func (a *application) drawPreviewContent(kit desktopKit, p filePreview, mode string) {
 	switch mode {
 	case "image":
 		switch {
@@ -508,7 +490,7 @@ func drawPreviewText(p filePreview, mode string) {
 	})
 }
 
-func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
+func (a *application) drawPreviewEntries(kit desktopKit, p filePreview) {
 	c := ui.Current()
 	if p.issue != "" {
 		ui.Text(p.issue).Style(s.Padding(6, 9), s.TextColor(s.Palette.TextMuted))
@@ -524,7 +506,7 @@ func (a *application) drawPreviewEntries(kit uikit.Kit, p filePreview) {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4), s.Gap(1)).Children(func() {
 			for i, entry := range p.entries {
-				kit.ItemCard(c, uikit.ItemCardOptions{
+				kit.Cards().ItemCard(c, patterns.ContentCardOptions{
 					Summary: entry.name, FlushHorizontal: true, Activate: func() { a.previewChild(entry) },
 					Media: func(float32) {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {

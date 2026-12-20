@@ -8,7 +8,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
 type shelfChord struct {
@@ -75,13 +75,13 @@ func (a *application) setShelfBinding(action shortcutAction, chord shelfChord) {
 	a.save()
 }
 
-func (a *application) drawShelfBindings(kit uikit.Kit) {
+func (a *application) drawShelfBindings(kit desktopKit) {
 	settingsCard(kit, tr("文件架快捷键"), &a.shelfBindingsOpen, func() {
 		ui.Text(tr("点击键帽并按下新的快捷键，Esc 取消。")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		for _, action := range shelfShortcuts {
-			kit.HotkeyRow(ui.Current(), tr(action.label), func() {
+			kit.Shortcuts().Row(ui.Current(), tr(action.label), patterns.ShortcutRowOptions{}, func() {
 				recording := a.recordingShelf == action.id
-				key := kit.HotkeyBinding(ui.Current(), tr("录入：")+tr(action.label), a.state.Preferences.shelfBinding(action).label(), tr("按下组合键"), recording, false).
+				key := kit.shortcutBinding(ui.Current(), tr("录入：")+tr(action.label), a.state.Preferences.shelfBinding(action).label(), tr("按下组合键"), recording, false).
 					OnClick(func() {
 						defer a.invalidateShelf()
 						a.recording = false

@@ -135,6 +135,13 @@ func TestIdleWaitAutomaticallySavesValidSeconds(t *testing.T) {
 	if a.idleSecondsDraft != "3" {
 		t.Fatal("invalid draft was not restored", a.idleSecondsDraft)
 	}
+	set("0")
+	if err := v.Click("仅正式版"); err != nil {
+		t.Fatal(err)
+	}
+	if a.idleSecondsDraft != "3" {
+		t.Fatal("invalid draft remained after focus left the field", a.idleSecondsDraft)
+	}
 }
 
 func TestTransferOptionsHaveRoomAtDefaultWidth(t *testing.T) {

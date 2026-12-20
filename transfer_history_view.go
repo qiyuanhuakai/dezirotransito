@@ -9,10 +9,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/uikit"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/patterns"
 )
 
-func (a *application) drawHistory(kit uikit.Kit) {
+func (a *application) drawHistory(kit desktopKit) {
 	for index, r := range a.state.History {
 		title := tr("复制")
 		if r.Move {
@@ -34,14 +34,14 @@ func (a *application) drawHistory(kit uikit.Kit) {
 				label = tr("收起")
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
-				kit.CompactSettingsAction(ui.Current(), label, false).OnClick(func() {
+				kit.Form().CompactAction(ui.Current(), label, false).OnClick(func() {
 					a.historyOpen = index
 					if expanded {
 						a.historyOpen = -1
 					}
 					a.invalidateShelf()
 				})
-				kit.CompactSettingsAction(ui.Current(), tr("打开目标位置"), false).OnClick(func() {
+				kit.Form().CompactAction(ui.Current(), tr("打开目标位置"), false).OnClick(func() {
 					go func() {
 						dir, err := canonicalDirectory(r.Destination)
 						mygo.RunOnMain(func() {
@@ -59,7 +59,7 @@ func (a *application) drawHistory(kit uikit.Kit) {
 			}
 			if r.Failed > 0 {
 				paths := r.failures()
-				kit.CompactSettingsAction(ui.Current(), fmt.Sprintf(tr("复制失败项列表 (%d/%d)"), len(paths), r.Failed), len(paths) == 0).OnClick(func() {
+				kit.Form().CompactAction(ui.Current(), fmt.Sprintf(tr("复制失败项列表 (%d/%d)"), len(paths), r.Failed), len(paths) == 0).OnClick(func() {
 					if err := mygo.Clipboard.Write(transfer.TextData(strings.Join(paths, "\n"))); err != nil {
 						a.note(err.Error())
 						return
@@ -77,7 +77,7 @@ func (a *application) drawHistory(kit uikit.Kit) {
 					if recordPriority(it.Status) <= 2 {
 						color = s.Palette.Warning
 					}
-					kit.ItemCardStatus(ui.Current(), label, transferStatusTone(it.Status))
+					kit.Cards().ItemCardStatus(ui.Current(), label, transferStatusTone(it.Status))
 					ui.Text(it.Source).Style(s.Width(s.Fill), s.FontSize(12)).Selectable()
 					if it.Destination != "" {
 						ui.Text("→ "+it.Destination).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(s.Palette.TextMuted)).Selectable()
@@ -91,14 +91,14 @@ func (a *application) drawHistory(kit uikit.Kit) {
 	}
 }
 
-func transferStatusTone(status string) uikit.ItemStatusTone {
+func transferStatusTone(status string) patterns.ItemStatusTone {
 	switch status {
 	case "failed", "retained", "interrupted":
-		return uikit.ItemStatusNegative
+		return patterns.ItemStatusNegative
 	case "copying":
-		return uikit.ItemStatusPending
+		return patterns.ItemStatusPending
 	default:
-		return uikit.ItemStatusNeutral
+		return patterns.ItemStatusNeutral
 	}
 }
 

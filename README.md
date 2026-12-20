@@ -106,7 +106,7 @@ Arch 用户也可解开 `-aur.src.tar.gz`，进入含 `PKGBUILD` 的目录后运
 | --- | --- |
 | <img src="docs/screenshots/flatwhite-dark-shelf.png" alt="平白深色文件架" width="300"> | <img src="docs/screenshots/liquid-glass-light-shelf.png" alt="液态玻璃浅色文件架" width="300"> |
 
-可在设置中调整贴边浮球位置、登录启动、摇晃灵敏度和后台内存。Linux 需要 GTK 3 与图形会话。Wayland 的快捷键取决于桌面 Portal，贴边接收需要 layer-shell；也可在桌面设置中绑定 `dezirotransito` 命令。
+可在设置中调整贴边浮球位置、登录启动、摇晃灵敏度和后台内存。Linux 需要 GTK 4.14 或更高版本与图形会话。Wayland 的快捷键取决于桌面 Portal，贴边接收需要 layer-shell，也可在桌面设置中绑定 `dezirotransito` 命令。
 
 ## 从源码运行
 
@@ -119,4 +119,10 @@ go run .
 
 Windows 版本已包含编译好的 C 对象。生成简体中文和英文双语安装包可执行 `go run ./.github/packaging build-windows -platform windows/amd64,windows/arm64`。
 
-其他平台的打包命令见[构建工作流](.github/workflows/build.yml)。项目采用 [GPL-3.0-or-later](LICENSE)。
+其他平台的打包命令见[构建工作流](.github/workflows/build.yml)。
+
+## 许可
+
+dezirotransito 自有代码及资源采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。该许可证对 Anthropic 及相关方设有限制，详见第 2 条。已发布的旧版本沿用各自随附的许可。
+
+界面采用 MIT 许可的 [Deziro UI MyGo Native v0.8.0](https://github.com/qiyuanhuakai/deziro-ui/tree/v0.8.0/packages/ui-native)，包括平白和液态玻璃主题。第三方组件保留各自的许可，见[第三方许可声明](THIRD-PARTY-LICENSES.txt)。

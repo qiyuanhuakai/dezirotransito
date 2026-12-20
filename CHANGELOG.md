@@ -1,3 +1,9 @@
+## 0.4.6
+
+- 界面迁移至 MIT 许可的 Deziro UI MyGo Native v0.8.0，移除 `ui-presets` 依赖。保留平白和液态玻璃主题，工具栏与自定义图标按钮使用相同的主题样式。
+- 调整窄窗口下的图片预览工具栏，保留缩放和打开原文件的操作。半环底色保持不透明，空闲等待时间输入框在失去焦点时会恢复上次有效值。
+- 自 v0.4.6 起，应用自有代码及资源采用 [MIT + NO CLAUDE（MITNC-1.0）](https://github.com/qiyuanhuakai/dezirotransito/blob/v0.4.6/LICENSE)。该许可对 Anthropic 及相关方设有限制。第三方组件和已发布的旧版本沿用各自的许可。
+
 ## 0.4.5
 
 - Linux 官方 DEB、RPM 和 Arch 的 `dezirotransito-bin` 现在支持在「设置 → 系统」中检查和自动安装更新。应用会验证安装包签名，经系统授权后交给原包管理器升级。取消授权后可重试。

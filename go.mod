@@ -12,8 +12,7 @@ require (
 	github.com/mholt/archives v0.1.5
 	github.com/mikelolasagasti/xz v1.0.1
 	github.com/nwaples/rardecode/v2 v2.2.0
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.6.2
-	github.com/qiyuanhuakai/deziro-ui/packages/ui-presets v0.6.2
+	github.com/qiyuanhuakai/deziro-ui/packages/ui-native v0.8.0
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/ulikunitz/xz v0.5.15
 	golang.org/x/image v0.46.0
@@ -39,6 +38,5 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.22 // indirect
 	github.com/sorairolake/lzip-go v0.3.8 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
-	github.com/tdewolff/parse/v2 v2.25.0 // indirect
 	go4.org v0.0.0-20230225012048-214862532bf5 // indirect
 )
