@@ -125,4 +125,4 @@ Windows 版本已包含编译好的 C 对象。生成简体中文和英文双语
 
 dezirotransito 自有代码及资源采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。该许可证对 Anthropic 及相关方设有限制，详见第 2 条。已发布的旧版本沿用各自随附的许可。
 
-界面采用 MIT 许可的 [Deziro UI MyGo Native v0.8.0](https://github.com/qiyuanhuakai/deziro-ui/tree/v0.8.0/packages/ui-native)，包括平白和液态玻璃主题。第三方组件保留各自的许可，见[第三方许可声明](THIRD-PARTY-LICENSES.txt)。
+界面采用 [Deziro UI MyGo Native v0.8.1](https://github.com/qiyuanhuakai/deziro-ui/tree/v0.8.1/packages/ui-native)，包括平白和液态玻璃主题。本项目在该模块的双许可中选用 MITNC-1.0。第三方组件保留各自的许可，见[第三方许可声明](THIRD-PARTY-LICENSES.txt)。

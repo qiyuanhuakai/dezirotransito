@@ -9,6 +9,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/desktop"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/theme"
 )
 
 func TestThemedDirectoryFieldsAtMinimumWidth(t *testing.T) {
@@ -235,6 +237,38 @@ func TestTagAddAndSaveShareTrailingColumn(t *testing.T) {
 	}
 }
 
+func TestNativeWindowRecipeAndGlassFallback(t *testing.T) {
+	for _, material := range []string{"macos", "liquid-glass"} {
+		for _, mode := range []string{"light", "dark"} {
+			t.Run(material+"/"+mode, func(t *testing.T) {
+				a := testApp(t)
+				p := &a.state.Preferences
+				p.Material, p.Mode, p.SurfaceOpacity = material, mode, 38
+				kit := a.themeControls()
+				if id, selected := kit.DesktopPreset(); id != material || selected != mode {
+					t.Fatalf("unexpected Native design %q/%q", id, selected)
+				}
+				glass := material == "liquid-glass"
+				window := kit.DesktopWindow(true)
+				if (window.BackdropBlur > 0) != glass {
+					t.Fatalf("unexpected backdrop blur %v", window.BackdropBlur)
+				}
+				view := newUITester(a.draw, shelfWidth, shelfHeight)
+				background := view.Image().RGBAAt(1, 1)
+				if (background.A < 255) != glass {
+					t.Fatalf("unexpected background %v", background)
+				}
+				view.SetPreferences(ui.Preferences{ReduceTransparency: true})
+				view.Frame()
+				fallback := view.Image().RGBAAt(1, 1)
+				if fallback.A != 255 {
+					t.Fatalf("reduced transparency should use an opaque window, got %v", fallback)
+				}
+			})
+		}
+	}
+}
+
 func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 	for _, preset := range []string{"macos", "liquid-glass"} {
 		t.Run(preset, func(t *testing.T) {
@@ -261,7 +295,10 @@ func TestShelfHeaderUsesThemeIconButtons(t *testing.T) {
 					t.Fatal("missing header action", action.label)
 				}
 				reference := newUITester(func() {
-					kit, background := a.appearance()
+					_, background := a.appearance()
+					// Compare with the shipped recipe, independently of the app's desktop adapter.
+					native := a.themeControls()
+					kit := desktop.FromRecipe(native.Kit, theme.Select(native.mode), desktop.Options{}, nil)
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background)).Children(func() {
 						kit.Toolbar().IconButton(ui.Current(), shelfGlyphs[action.icon], action.label, action.active, false).
 							Style(s.Position(s.Absolute), s.Left(bounds.X), s.Top(bounds.Y), s.Width(bounds.W), s.Height(bounds.H),

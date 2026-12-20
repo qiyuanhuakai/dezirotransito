@@ -1,8 +1,15 @@
+## 0.4.7
+
+- 升级至 Deziro UI MyGo Native v0.8.1，修复平白和液态玻璃主题未完整应用到工具栏、设置控件、卡片和右键菜单的问题。
+- 恢复液态玻璃控件的模糊和透明效果，保留「玻璃底色不透明度」和「磨砂背景」设置。开启系统「减少透明度」时，窗口背景会切换为不透明。
+- Deziro UI MyGo Native v0.8.1 提供双许可，本应用选用 MITNC-1.0。应用自身的许可保持不变。
+- 本版替代已撤下的 v0.4.6。已安装 v0.4.6 的用户可直接在「设置 → 系统」中检查更新。
+
 ## 0.4.6
 
 - 界面迁移至 MIT 许可的 Deziro UI MyGo Native v0.8.0，移除 `ui-presets` 依赖。保留平白和液态玻璃主题，工具栏与自定义图标按钮使用相同的主题样式。
 - 调整窄窗口下的图片预览工具栏，保留缩放和打开原文件的操作。半环底色保持不透明，空闲等待时间输入框在失去焦点时会恢复上次有效值。
-- 自 v0.4.6 起，应用自有代码及资源采用 [MIT + NO CLAUDE（MITNC-1.0）](https://github.com/qiyuanhuakai/dezirotransito/blob/v0.4.6/LICENSE)。该许可对 Anthropic 及相关方设有限制。第三方组件和已发布的旧版本沿用各自的许可。
+- 自 v0.4.6 起，应用自有代码及资源采用 [MIT + NO CLAUDE（MITNC-1.0）](https://github.com/qiyuanhuakai/dezirotransito/blob/d37296fab123aef05fafa244df515d9993ece142/LICENSE)。该许可对 Anthropic 及相关方设有限制。第三方组件和已发布的旧版本沿用各自的许可。
 
 ## 0.4.5
 

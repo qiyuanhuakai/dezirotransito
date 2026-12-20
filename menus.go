@@ -150,7 +150,7 @@ func transparentFlyout(content func()) {
 }
 
 func attachMenu(kit desktopKit, target ui.Element, actions func() []controls.ContextAction) {
-	kit.AttachContextMenu(ui.Current(), target, ui.NewSignal(false), actions)
+	kit.styles.AttachContextMenu(ui.Current(), target, ui.NewSignal(false), actions)
 }
 
 func attachDropdown(target ui.Element, draw func(*ui.Signal[bool]) ui.Element) {

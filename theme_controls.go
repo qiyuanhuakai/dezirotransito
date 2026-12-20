@@ -30,19 +30,17 @@ type menuRecipe struct {
 
 type builtinControls struct {
 	controls.CompiledTheme
-	skin  desktop.Skin
 	Modes map[string]menuRecipe
 }
 
 type themedControls struct {
 	controls.Kit
-	skin desktop.Skin
 	mode string
 	menu menuRecipe
 }
 
-// Load each bundled MIT recipe once, including the paint used by scrollable menus.
-func controlTheme(name, skinSpec string) func() builtinControls {
+// Keep the original recipe intact so Native can select its desktop design.
+func controlTheme(name string) func() builtinControls {
 	return sync.OnceValue(func() builtinControls {
 		data, err := themes.Read(name)
 		if err != nil {
@@ -52,11 +50,7 @@ func controlTheme(name, skinSpec string) func() builtinControls {
 		if err != nil {
 			panic(err)
 		}
-		skin, err := desktop.CompileSkin(theme, []byte(skinSpec), nil)
-		if err != nil {
-			panic(err)
-		}
-		result := builtinControls{CompiledTheme: theme, skin: skin}
+		result := builtinControls{CompiledTheme: theme}
 		if err := json.Unmarshal(data, &result); err != nil {
 			panic(err)
 		}
@@ -64,8 +58,8 @@ func controlTheme(name, skinSpec string) func() builtinControls {
 	})
 }
 
-var plainControls = controlTheme("macos", `{"material":"opaque","density":"compact"}`)
-var glassControls = controlTheme("liquid-glass", `{"material":"liquid-glass","density":"compact"}`)
+var plainControls = controlTheme("macos")
+var glassControls = controlTheme("liquid-glass")
 
 func (a *application) themeControls() themedControls {
 	p := &a.state.Preferences
@@ -85,13 +79,14 @@ func (a *application) themeControls() themedControls {
 	if p.Material == "liquid-glass" {
 		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
 	}
-	return themedControls{Kit: kit.WithInterfaceFont(p.InterfaceFont), skin: preset.skin, mode: mode, menu: preset.Modes[mode]}
+	return themedControls{Kit: kit.WithInterfaceFont(p.InterfaceFont), mode: mode, menu: preset.Modes[mode]}
 }
 
 // Keep the Native patterns local to this window. Each group is built at most
 // once per view, even when a list draws many rows and toolbar buttons.
 type desktopKit struct {
 	controls.Kit
+	styles  desktop.Styles
 	Form    func() *patterns.Form
 	Inputs  func() *patterns.Inputs
 	Cards   func() *patterns.Cards
@@ -105,19 +100,21 @@ func (a *application) appearance() (desktopKit, s.Color) {
 	kit := a.themeControls()
 	palette := kit.Theme(c)
 	c.SetTheme(palette)
-	background := palette.Background
-	host := desktop.Options{InterfaceFont: p.InterfaceFont}
-	if p.Material == "liquid-glass" {
-		opacity := int(p.SurfaceOpacity)
-		host.Opacity = &opacity
-		background = background.Alpha(float32(opacity) / 100)
+	prefs := c.Preferences()
+	glass := p.Material == "liquid-glass" && !prefs.ReduceTransparency && !prefs.HighContrast
+	// Native supplies the window tint and control blur. The host owns the
+	// desktop blur switch and the user's independent window opacity.
+	fill := kit.DesktopWindow(glass).Fill
+	background := s.RGB(fill[0], fill[1], fill[2])
+	if glass {
+		background = background.Alpha(float32(p.SurfaceOpacity) / 100)
+	} else if prefs.HighContrast {
+		background = palette.Background
 	}
-	styles, err := desktop.FromSkin(kit.skin, kit.mode, theme.Select(kit.mode), host, nil)
-	if err != nil {
-		panic(err)
-	}
+	styles := desktop.FromRecipe(kit.Kit, theme.Select(kit.mode), desktop.Options{InterfaceFont: p.InterfaceFont}, nil)
 	return desktopKit{
 		Kit:     kit.Kit,
+		styles:  styles,
 		Form:    sync.OnceValue(styles.Form),
 		Inputs:  sync.OnceValue(styles.Inputs),
 		Cards:   sync.OnceValue(styles.Cards),
