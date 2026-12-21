@@ -26,6 +26,7 @@ type preferences struct {
 	FrostedGlass            bool                  `json:"frostedGlass,omitempty"`
 	ShakeGesture            shakeGesture          `json:"shakeGesture"`
 	SurfaceOpacity          float64               `json:"surfaceOpacity"`
+	CoveOpacity             float64               `json:"coveOpacity"`
 	EdgeOffset              float64               `json:"edgeOffset"`
 	CollectCopies           bool                  `json:"collectCopies"`
 	KeepOnAdd               bool                  `json:"keepOnAdd,omitempty"`
@@ -101,7 +102,8 @@ type undoEntry struct {
 
 func defaultPreferences() preferences {
 	return preferences{
-		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, AutoCheck: true, IdleSeconds: defaultIdleSeconds, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
+		ShakeGesture: defaultShakeGesture(), EdgeOffset: 50, SurfaceOpacity: 38, CoveOpacity: 100,
+		AutoCheck: true, IdleSeconds: defaultIdleSeconds, Material: "macos", Mode: "system", Shortcut: "CmdOrCtrl+Shift+Space",
 		Edge: "right", Shake: true, HideAfterDrag: true, Engine: "parallel", WindowMode: "64", Conflict: "rename",
 	}
 }
@@ -126,6 +128,7 @@ func loadShelf(path string) (shelfState, error) {
 	loaded.Preferences.ShakeGesture = loaded.Preferences.ShakeGesture.normalized()
 	loaded.Preferences.EdgeOffset = min(100, max(0, loaded.Preferences.EdgeOffset))
 	loaded.Preferences.SurfaceOpacity = min(100, max(0, loaded.Preferences.SurfaceOpacity))
+	loaded.Preferences.CoveOpacity = min(100, max(0, loaded.Preferences.CoveOpacity))
 	if loaded.Preferences.IdleSeconds == 0 && loaded.Preferences.IdleMinutes >= 1 && loaded.Preferences.IdleMinutes <= 60 {
 		loaded.Preferences.IdleSeconds = 60 * loaded.Preferences.IdleMinutes
 	}

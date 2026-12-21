@@ -1,12 +1,56 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestCoveOpacityPreviewAndFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"preferences":{"material":"cove","surfaceOpacity":27}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadShelf(path)
+	if err != nil || state.Preferences.CoveOpacity != 100 {
+		t.Fatalf("old settings should preserve the original Cove tint: %+v, %v", state.Preferences, err)
+	}
+	a := testApp(t)
+	a.state, a.view, a.settingsTab = state, "settings", "look"
+	v := newUITester(a.draw, detailMinWidth, 540)
+	v.SetVibrancy(true)
+	v.Advance(time.Second)
+	alpha := func() uint8 { return v.Image().RGBAAt(1, 1).A }
+	base := alpha()
+	b, ok := v.Find("背景不透明度")
+	if !ok || base == 255 || base == 0 {
+		t.Fatal(b, base, v.Texts())
+	}
+	mid := ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	v.Press(mid, 0)
+	v.Frame()
+	if preview := alpha(); preview < base/2-3 || preview > base/2+3 || a.state.Preferences.CoveOpacity != 100 {
+		t.Fatalf("preview should scale the theme tint before saving: %d of %d, saved %v", preview, base, a.state.Preferences.CoveOpacity)
+	}
+	v.Release(mid)
+	v.Advance(time.Second)
+	saved := alpha()
+	if after, _ := v.Find("背景不透明度"); after != b || saved < base/2-3 || saved > base/2+3 || a.state.Preferences.SurfaceOpacity != 27 {
+		t.Fatal("unexpected slider position or tint after release", after, b, saved)
+	}
+	v.SetVibrancy(false)
+	if alpha() != 255 {
+		t.Fatal("missing opaque fallback")
+	}
+	v.SetVibrancy(true)
+	if alpha() != saved {
+		t.Fatal("Cove opacity was lost when system blur returned")
+	}
+}
 
 func TestSettingsSliderPosition(t *testing.T) {
 	for _, tc := range []struct{ tab, label string }{

@@ -100,13 +100,15 @@ Arch 用户也可解开 `-aur.src.tar.gz`，进入含 `PKGBUILD` 的目录后运
 
 ## 外观与桌面集成
 
-文件架支持列表、图标和批次堆叠，拖窄窗口可进入迷你模式。在「设置 → 外观 → 界面材质」中可选择平白、液态玻璃、Cove 或 Folio，四套主题都支持浅色、深色和跟随系统。
+文件架支持列表、图标和批次堆叠，拖窄窗口可进入迷你模式。在「设置 → 外观 → 界面材质」中可选择平白、液态玻璃、澄湾或折页，四套主题都支持浅色、深色和跟随系统。
+
+澄湾和液态玻璃分别记住各自的不透明度。澄湾的「背景不透明度」为 100% 时保留主题原有的半透明效果。系统模糊不可用或开启「减少透明度」时，澄湾使用不透明背景。
 
 | 平白 · 深色 | 液态玻璃 · 浅色 |
 | --- | --- |
 | <img src="docs/screenshots/flatwhite-dark-shelf.png" alt="平白深色文件架" width="300"> | <img src="docs/screenshots/liquid-glass-light-shelf.png" alt="液态玻璃浅色文件架" width="300"> |
-| **Cove · 深色** | **Folio · 浅色** |
-| <img src="docs/screenshots/cove-dark-shelf.png" alt="Cove 深色文件架" width="300"> | <img src="docs/screenshots/folio-light-shelf.png" alt="Folio 浅色文件架" width="300"> |
+| **澄湾（Cove）· 深色** | **折页（Folio）· 浅色** |
+| <img src="docs/screenshots/cove-dark-shelf.png" alt="澄湾深色文件架" width="300"> | <img src="docs/screenshots/folio-light-shelf.png" alt="折页浅色文件架" width="300"> |
 
 可在设置中调整贴边浮球位置、登录启动、摇晃灵敏度和后台内存。Linux 需要 GTK 4.14 或更高版本与图形会话。Wayland 的快捷键取决于桌面 Portal，贴边接收需要 layer-shell，也可在桌面设置中绑定 `dezirotransito` 命令。
 

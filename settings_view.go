@@ -70,8 +70,16 @@ func (a *application) drawSettings(kit desktopKit) {
 							a.save()
 						})
 					})
-					if p.Material == "liquid-glass" {
-						settingsGroup(func() { rangePercent(kit, tr("玻璃底色不透明度"), &p.SurfaceOpacity, a.save) })
+					switch p.Material {
+					case "cove":
+						settingsGroup(func() {
+							percentSlider(kit, tr("背景不透明度"), kit.coveOpacity, &p.CoveOpacity, a.save)
+							if kit.coveOpacity == nil {
+								ui.Text(tr("当前使用不透明背景。系统允许模糊效果时，此设置生效。")).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							}
+						})
+					case "liquid-glass":
+						settingsGroup(func() { percentSlider(kit, tr("玻璃底色不透明度"), nil, &p.SurfaceOpacity, a.save) })
 						if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 							settingToggle(kit, &p.FrostedGlass, tr("磨砂背景"), "", tr("启用系统模糊效果。关闭后可透过玻璃看到桌面细节。"), false, func() {
 								a.applyMaterial()
@@ -147,7 +155,7 @@ func (a *application) drawSettings(kit desktopKit) {
 						if p.Edge == "left" || p.Edge == "right" {
 							label = tr("沿边垂直位置")
 						}
-						rangePercent(kit, label, &p.EdgeOffset, func() { a.placeEdge(); a.save() })
+						percentSlider(kit, label, nil, &p.EdgeOffset, func() { a.placeEdge(); a.save() })
 					}
 				})
 
@@ -365,8 +373,10 @@ func shortcutChord(e ui.KeyEvent) string {
 	return strings.Join(append(parts, name), "+")
 }
 
-func rangePercent(kit desktopKit, label string, value *float64, changed func()) {
-	level := ui.NewSignal(*value)
+func percentSlider(kit desktopKit, label string, level *ui.Signal[float64], value *float64, changed func()) {
+	if level == nil {
+		level = ui.NewSignal(*value)
+	}
 	ui.Text(func() string { return fmt.Sprintf("%s · %.0f%%", label, level.Get()) })
 	settingsSlider(kit, level, label, 0, 100, 1, func(next float64) { *value = next; changed() })
 }

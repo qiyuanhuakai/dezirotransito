@@ -94,6 +94,10 @@ func (a *application) drawShelfWindow(compact, miniProgress func() float32) {
 	}
 	// Menus inherit the content palette, independently of the compositor clear.
 	surface := ui.Themed(ui.NewSignal(&palette)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background))
+	if opacity := kit.coveOpacity; opacity != nil {
+		// Scale the recipe's own tint during a drag without rebuilding the controls.
+		surface.Style(s.Background(func() s.Color { return background.Alpha(float32(opacity.Get()) / 100) }))
+	}
 	surface.Children(func() {
 		viewport := c.Size().Get()
 		w, h := viewport.Width, viewport.Height

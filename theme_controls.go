@@ -74,8 +74,8 @@ func nativeTheme(id, label string) shelfTheme {
 var shelfThemes = []shelfTheme{
 	nativeTheme("macos", "平白"),
 	nativeTheme("liquid-glass", "液态玻璃"),
-	nativeTheme("cove", "Cove"),
-	nativeTheme("folio", "Folio"),
+	nativeTheme("cove", "澄湾"),
+	nativeTheme("folio", "折页"),
 }
 
 func themeByID(id string) shelfTheme {
@@ -108,12 +108,13 @@ func (a *application) themeControls() themedControls {
 // once per view, even when a list draws many rows and toolbar buttons.
 type desktopKit struct {
 	controls.Kit
-	styles  desktop.Styles
-	Form    func() *patterns.Form
-	Inputs  func() *patterns.Inputs
-	Cards   func() *patterns.Cards
-	Dialogs func() *patterns.Dialogs
-	Toolbar func() *patterns.Toolbar
+	coveOpacity *ui.Signal[float64]
+	styles      desktop.Styles
+	Form        func() *patterns.Form
+	Inputs      func() *patterns.Inputs
+	Cards       func() *patterns.Cards
+	Dialogs     func() *patterns.Dialogs
+	Toolbar     func() *patterns.Toolbar
 }
 
 func (a *application) appearance() (desktopKit, s.Color) {
@@ -129,6 +130,10 @@ func (a *application) appearance() (desktopKit, s.Color) {
 		(p.Material == "liquid-glass" || p.Material == "cove" && c.Vibrancy().Get())
 	fill := kit.DesktopWindow(composited).Fill
 	opacity := float32(fill[3]) / 255
+	var coveOpacity *ui.Signal[float64]
+	if composited && p.Material == "cove" {
+		coveOpacity = ui.NewSignal(p.CoveOpacity)
+	}
 	if composited && p.Material == "liquid-glass" {
 		opacity = float32(p.SurfaceOpacity) / 100
 	}
@@ -138,13 +143,14 @@ func (a *application) appearance() (desktopKit, s.Color) {
 	}
 	styles := desktop.FromRecipe(kit.Kit, theme.Select(kit.mode), desktop.Options{InterfaceFont: p.InterfaceFont}, nil)
 	return desktopKit{
-		Kit:     kit.Kit,
-		styles:  styles,
-		Form:    sync.OnceValue(styles.Form),
-		Inputs:  sync.OnceValue(styles.Inputs),
-		Cards:   sync.OnceValue(styles.Cards),
-		Dialogs: sync.OnceValue(styles.Dialogs),
-		Toolbar: sync.OnceValue(styles.Toolbar),
+		Kit:         kit.Kit,
+		coveOpacity: coveOpacity,
+		styles:      styles,
+		Form:        sync.OnceValue(styles.Form),
+		Inputs:      sync.OnceValue(styles.Inputs),
+		Cards:       sync.OnceValue(styles.Cards),
+		Dialogs:     sync.OnceValue(styles.Dialogs),
+		Toolbar:     sync.OnceValue(styles.Toolbar),
 	}, background
 }
 
