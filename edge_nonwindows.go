@@ -8,7 +8,7 @@ func createEdgeWindow(_ *application, options mygo.WindowOptions) edgeWindow {
 	return mygo.NewWindow(options)
 }
 
-func fitNativeEdge(_ edgeWindow, _ mygo.Rectangle, _ string, _ float64) {}
+func fitNativeEdge(_ edgeWindow, _ mygo.Rectangle, _ string, _ float64) bool { return true }
 
 func setBackdropDark(_ *mygo.Window, _ bool) {}
 

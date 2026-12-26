@@ -223,6 +223,8 @@ type edgeWindow interface {
 	ShowInactive()
 	Hide()
 	IsVisible() bool
+	IsDestroyed() bool
+	IsMinimized() bool
 	Invalidate()
 	Destroy()
 }
@@ -367,7 +369,11 @@ func (a *application) checkOrbLeave() {
 		delay = 1800 * time.Millisecond
 	}
 	a.afterOrb(delay, func() {
-		if !a.orbExpanded || a.edge == nil || !a.edge.IsVisible() {
+		if !a.orbExpanded {
+			return
+		}
+		if !a.edgeReady() {
+			a.requestEdgeRepair()
 			return
 		}
 		if a.dragging || a.orbDrag.pressed {

@@ -217,16 +217,7 @@ func (a *application) scheduleCleanup(afterRing bool) {
 		a.metadata = nil
 		a.thumbnails = thumbnailCache{}
 		a.state.tagLabels = nil
-		for kind, w := range a.edgeWindows {
-			if w != a.edge || !w.IsVisible() {
-				delete(a.edgeWindows, kind)
-				if w == a.edge {
-					a.edge = nil
-				}
-				w.Destroy()
-				released = true
-			}
-		}
+		released = a.releaseInactiveEdges() || released
 		if release && time.Until(deadline) <= time.Millisecond {
 			destroyShelf()
 			return

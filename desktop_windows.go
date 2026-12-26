@@ -93,29 +93,29 @@ func setExplorer(enabled bool) error {
 }
 
 var (
-	monitorForWindow = user32.NewProc("MonitorFromWindow")
-	getMonitorInfo   = user32.NewProc("GetMonitorInfoW")
-	dpiForWindow     = user32.NewProc("GetDpiForWindow")
-	positionWindow   = user32.NewProc("SetWindowPos")
-	setWindowRegion  = user32.NewProc("SetWindowRgn")
-	gdi              = syscall.NewLazyDLL("gdi32.dll")
-	roundRegion      = gdi.NewProc("CreateRoundRectRgn")
-	ellipseRegion    = gdi.NewProc("CreateEllipticRgn")
-	rectRegion       = gdi.NewProc("CreateRectRgn")
-	combineRegions   = gdi.NewProc("CombineRgn")
-	deleteGDI        = gdi.NewProc("DeleteObject")
+	monitorForRect  = user32.NewProc("MonitorFromRect")
+	getMonitorInfo  = user32.NewProc("GetMonitorInfoW")
+	dpiForWindow    = user32.NewProc("GetDpiForWindow")
+	positionWindow  = user32.NewProc("SetWindowPos")
+	setWindowRegion = user32.NewProc("SetWindowRgn")
+	gdi             = syscall.NewLazyDLL("gdi32.dll")
+	roundRegion     = gdi.NewProc("CreateRoundRectRgn")
+	ellipseRegion   = gdi.NewProc("CreateEllipticRgn")
+	rectRegion      = gdi.NewProc("CreateRectRgn")
+	combineRegions  = gdi.NewProc("CombineRgn")
+	deleteGDI       = gdi.NewProc("DeleteObject")
 )
 
 // Windows can clamp a mapped top-level HWND to its system tracking size,
 // even when the frameless surface requested a six-DIP input area.
-func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset float64) {
+func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset float64) bool {
 	hwnd := window.NativeHandle()
 	if hwnd == 0 {
-		return
+		return false
 	}
 	if b.Width == orbRadius || b.Height == orbRadius {
 		fitOrbRegion(hwnd, side)
-		return
+		return true
 	}
 	type rect struct{ left, top, right, bottom int32 }
 	var info struct {
@@ -124,10 +124,13 @@ func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset floa
 		flags         uint32
 	}
 	info.size = uint32(unsafe.Sizeof(info))
-	monitor, _, _ := monitorForWindow.Call(hwnd, 2)
+	// The primary display always contains (0,0). The old HWND may still be
+	// on a secondary monitor after docking or a primary-display change.
+	origin := rect{right: 1, bottom: 1}
+	monitor, _, _ := monitorForRect.Call(uintptr(unsafe.Pointer(&origin)), 1)
 	ok, _, _ := getMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&info)))
-	if ok == 0 {
-		return
+	if ok == 0 || info.work.right <= info.work.left || info.work.bottom <= info.work.top {
+		return false
 	}
 	dpi, _, _ := dpiForWindow.Call(hwnd)
 	if dpi == 0 {
@@ -136,13 +139,16 @@ func fitNativeEdge(window edgeWindow, b mygo.Rectangle, side string, offset floa
 	pixels := func(dip int) int { return (dip*int(dpi) + 48) / 96 }
 	work := mygo.Rectangle{X: int(info.work.left), Y: int(info.work.top), Width: int(info.work.right - info.work.left), Height: int(info.work.bottom - info.work.top)}
 	frame := dockRect(work, side, pixels(b.Width), pixels(b.Height), offset)
-	const noZOrder = 0x0004
+	const topmost = ^uintptr(0) // HWND_TOPMOST
 	const noActivate = 0x0010
 	const noSendChanging = 0x0400
-	positionWindow.Call(hwnd, 0, uintptr(frame.X), uintptr(frame.Y), uintptr(frame.Width), uintptr(frame.Height), noZOrder|noActivate|noSendChanging)
+	if ok, _, _ := positionWindow.Call(hwnd, topmost, uintptr(frame.X), uintptr(frame.Y), uintptr(frame.Width), uintptr(frame.Height), noActivate|noSendChanging); ok == 0 {
+		return false
+	}
 	diameter := uintptr(min(frame.Width, frame.Height))
 	region, _, _ := roundRegion.Call(0, 0, uintptr(frame.Width+1), uintptr(frame.Height+1), diameter, diameter)
 	applyEdgeRegion(hwnd, region)
+	return true
 }
 
 // Clip the HWND to the visible half-circle. This also removes the invisible

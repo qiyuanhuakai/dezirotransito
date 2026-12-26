@@ -24,7 +24,7 @@ import (
 //go:embed assets/icon.png
 var iconPNG []byte
 
-var version = "0.4.9"
+var version = "0.4.10"
 
 const (
 	appName                 = "dezirotransito"
@@ -66,6 +66,8 @@ type application struct {
 
 	edgeWindows                           map[string]edgeWindow
 	edgeKind                              string
+	edgeRepair                            *time.Timer
+	edgeRepairEpoch                       uint64
 	expandedShelf                         mygo.Rectangle
 	statusTimer                           *time.Timer
 	statusUntil                           time.Time
@@ -265,6 +267,7 @@ func main() {
 	mygo.App.OnQuitCanceled(func() { a.closingApp = false })
 	mygo.App.OnQuit(func() {
 		a.storage.leave()
+		a.cancelEdgeRepair()
 		a.stopIdle()
 		if a.updateState.timer != nil {
 			a.updateState.timer.Stop()
@@ -380,10 +383,6 @@ func (a *application) start(args []string) {
 			return image.Point{}, false
 		}
 		a.syncShake()
-		if runtime.GOOS == "windows" {
-			mygo.Power.OnLockScreen(func() { a.sessionLocked = true; a.pauseShake(true) })
-			mygo.Power.OnUnlockScreen(func() { a.sessionLocked = false; a.pauseShake(a.shelfVisible()) })
-		}
 		go a.watchPointer(a.pointerRead, func() { mu.Lock(); read = nil; release(); mu.Unlock() })
 	} else {
 		release()
@@ -414,9 +413,22 @@ func (a *application) start(args []string) {
 		a.status = tr("当前桌面未显示托盘入口")
 	}
 	a.bindShortcut(a.state.Preferences.Shortcut)
+	if runtime.GOOS == "windows" {
+		mygo.Power.OnLockScreen(func() { a.sessionLocked = true; a.pauseShake(true) })
+	}
+	mygo.Power.OnUnlockScreen(func() {
+		if runtime.GOOS == "windows" {
+			a.sessionLocked = false
+			a.pauseShake(a.shelfVisible())
+		}
+		a.requestEdgeRepair()
+	})
+	mygo.Power.OnResume(a.requestEdgeRepair)
+	mygo.Screen.OnDisplaysChanged(a.requestEdgeRepair)
 	a.placeEdge()
-	mygo.Screen.OnDisplaysChanged(a.placeEdge)
-	canReopen := a.shortcut != "" || a.edge != nil || a.canShake && a.state.Preferences.Shake
+	// The shell can publish a temporary work area before the taskbar maps.
+	a.requestEdgeRepair()
+	canReopen := a.shortcut != "" || a.edgeReady() || a.canShake && a.state.Preferences.Shake
 	if showShelfAtLaunch(a.state.Preferences, mygo.App.WasOpenedAtLogin(), a.tray != nil, canReopen) {
 		a.show("")
 	}
@@ -738,6 +750,9 @@ func (a *application) watchPointer(read func() (image.Point, bool), release func
 }
 
 func (a *application) show(why string) {
+	if !a.edgeReady() {
+		a.requestEdgeRepair()
+	}
 	a.stopIdle()
 	a.hiddenSince = time.Time{}
 	a.syncShelfExpiry(time.Now())
@@ -808,10 +823,11 @@ func (a *application) position(x, y int, work mygo.Rectangle) {
 }
 
 func (a *application) placeEdge() {
-	if a.shutdown == nil {
+	if a.shutdown == nil || a.closingApp {
 		return
 	}
 	if !a.canEdge || a.state.Preferences.Edge == "off" {
+		a.cancelEdgeRepair()
 		wasRing := a.edgeKind == "orb"
 		a.edgeKind = ""
 		a.orbPointed, a.orbExpanded, a.edgeHover = false, false, false
@@ -827,9 +843,14 @@ func (a *application) placeEdge() {
 		}
 		return
 	}
-	work := mygo.Screen.PrimaryDisplay().WorkArea
+	if !a.placeEdgeIn(mygo.Screen.PrimaryDisplay().WorkArea) {
+		a.requestEdgeRepair()
+	}
+}
+
+func (a *application) placeEdgeIn(work mygo.Rectangle) bool {
 	if work.Width < orbSize || work.Height < orbSize {
-		return
+		return false
 	}
 	p := a.state.Preferences
 	b, ring := edgePlacement(work, p, a.orbExpanded)
@@ -858,6 +879,14 @@ func (a *application) placeEdge() {
 	}
 	a.edgeKind = kind
 	next := a.edgeWindows[kind]
+	if next != nil && (next.IsDestroyed() || next.IsMinimized()) {
+		delete(a.edgeWindows, kind)
+		if previous == next {
+			a.edge, previous = nil, nil
+		}
+		next.Destroy()
+		next = nil
+	}
 	if next == nil {
 		title := appName + tr(" · 边缘入口")
 		if kind == "orb" {
@@ -865,7 +894,7 @@ func (a *application) placeEdge() {
 		}
 		opts := mygo.WindowOptions{
 			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
-			Frameless: true, DisableResize: true, DisableMaximize: true, AlwaysOnTop: true, SkipTaskbar: true,
+			Frameless: true, DisableResize: true, DisableMaximize: true, DisableMinimize: true, AlwaysOnTop: true, SkipTaskbar: true,
 			Transparent: true, BackgroundColor: "#00000000", Panel: runtime.GOOS == "darwin",
 			Content: ui.View(func() { a.drawEdge(kind) }),
 		}
@@ -881,14 +910,24 @@ func (a *application) placeEdge() {
 		} else {
 			next = createEdgeWindow(a, opts)
 		}
+		if w, ok := next.(*mygo.Window); ok {
+			lost := func() {
+				if a.edge == w {
+					a.requestEdgeRepair()
+				}
+			}
+			w.OnHide(lost)
+			w.OnClosed(lost)
+			w.OnMinimize(lost)
+		}
 		a.edgeWindows[kind] = next
 	}
 	a.edge = next
 	next.SetBounds(b)
-	fitNativeEdge(next, b, a.state.Preferences.Edge, a.state.Preferences.EdgeOffset)
+	fitted := fitNativeEdge(next, b, p.Edge, p.EdgeOffset)
 	if !next.IsVisible() {
 		next.ShowInactive()
-		fitNativeEdge(next, b, a.state.Preferences.Edge, a.state.Preferences.EdgeOffset)
+		fitted = fitNativeEdge(next, b, p.Edge, p.EdgeOffset)
 	}
 	if previous != nil && previous != next {
 		previous.Hide()
@@ -900,6 +939,7 @@ func (a *application) placeEdge() {
 	}
 	next.Invalidate()
 	notifyModel(a.edgeRevision)
+	return fitted && a.edgeReady()
 }
 
 func (a *application) armPassive() {
@@ -953,7 +993,7 @@ func (a *application) togglePin() {
 }
 
 func (a *application) hide() {
-	if a.window != nil && a.tray == nil && a.shortcut == "" && a.edge == nil &&
+	if a.window != nil && a.tray == nil && a.shortcut == "" && !a.edgeReady() &&
 		!(a.canShake && a.state.Preferences.Shake) && runtime.GOOS != "darwin" {
 		a.note(tr("请先启用快捷键或边缘入口"))
 		return

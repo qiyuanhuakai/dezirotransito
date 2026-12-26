@@ -19,6 +19,8 @@ var (
 	edgeDefWindowProc   = user32.NewProc("DefWindowProcW")
 	edgeShowWindow      = user32.NewProc("ShowWindow")
 	edgeIsWindowVisible = user32.NewProc("IsWindowVisible")
+	edgeIsIconic        = user32.NewProc("IsIconic")
+	edgeWindowStyle     = user32.NewProc("GetWindowLongW")
 	edgeDestroyWindow   = user32.NewProc("DestroyWindow")
 	edgeInvalidateRect  = user32.NewProc("InvalidateRect")
 	edgeSetOpacity      = user32.NewProc("SetLayeredWindowAttributes")
@@ -35,9 +37,10 @@ var (
 	edgeDestroyIcon     = user32.NewProc("DestroyIcon")
 
 	// Window state and OLE callbacks belong to the MyGo UI thread.
-	nativeEdges       = map[uintptr]*windowsEdge{}
-	edgeClassOnce     sync.Once
-	edgeClassInstance uintptr
+	nativeEdges        = map[uintptr]*windowsEdge{}
+	edgeClassOnce      sync.Once
+	edgeClassInstance  uintptr
+	edgeTaskbarCreated uintptr
 )
 
 type edgeRect struct{ left, top, right, bottom int32 }
@@ -52,6 +55,7 @@ type windowsEdge struct {
 }
 
 func registerWindowsEdgeClass() uintptr {
+	edgeTaskbarCreated, _, _ = user32.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("TaskbarCreated"))))
 	module, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := edgeLoadCursor.Call(0, 32649) // IDC_HAND
 	class := struct {
@@ -115,11 +119,19 @@ func (e *windowsEdge) Bounds() mygo.Rectangle     { return e.bounds }
 func (e *windowsEdge) SetBounds(b mygo.Rectangle) { e.bounds = b }
 func (e *windowsEdge) ShowInactive()              { edgeShowWindow.Call(e.hwnd, 4) }
 func (e *windowsEdge) Hide()                      { edgeShowWindow.Call(e.hwnd, 0) }
+func (e *windowsEdge) IsDestroyed() bool          { return e.hwnd == 0 }
+func (e *windowsEdge) IsMinimized() bool {
+	iconic, _, _ := edgeIsIconic.Call(e.hwnd)
+	return iconic != 0
+}
 func (e *windowsEdge) IsVisible() bool {
 	visible, _, _ := edgeIsWindowVisible.Call(e.hwnd)
 	return visible != 0
 }
 func (e *windowsEdge) Invalidate() {
+	if e.hwnd == 0 {
+		return // InvalidateRect(NULL, ...) would invalidate every desktop window.
+	}
 	tokens := e.app.themeControls().DesktopTokens(theme.Select(e.app.appearanceMode()))
 	e.fill, e.border = s.Hex(tokens.Accent).Alpha(.5), s.Transparent
 	switch {
@@ -133,21 +145,49 @@ func (e *windowsEdge) Invalidate() {
 }
 
 func (e *windowsEdge) Destroy() {
-	if e.hwnd == 0 {
-		return
+	if hwnd := e.hwnd; hwnd != 0 {
+		e.detach()
+		edgeDestroyWindow.Call(hwnd)
 	}
-	e.drop.revoke(e.hwnd)
+}
+
+func (e *windowsEdge) detach() {
 	delete(nativeEdges, e.hwnd)
-	edgeDestroyWindow.Call(e.hwnd)
+	e.drop.revoke(e.hwnd)
+	e.drop = nil
 	if e.icon != 0 {
 		edgeDestroyIcon.Call(e.icon)
+		e.icon = 0
 	}
 	e.hwnd = 0
 }
 
 func windowsEdgeProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	if e := nativeEdges[hwnd]; e != nil {
+		// Never move a window from inside a shell notification. Explorer can
+		// still be laying out the taskbar and updating the monitor work area.
+		if msg == edgeTaskbarCreated && msg != 0 {
+			e.app.requestEdgeRepair()
+		}
 		switch msg {
+		case 0x0002: // WM_DESTROY from outside the normal Destroy path
+			e.detach()
+			if e.app.edge == e {
+				e.app.requestEdgeRepair()
+			}
+		case 0x001a: // WM_SETTINGCHANGE
+			if wparam == 0x002f { // SPI_SETWORKAREA
+				e.app.requestEdgeRepair()
+			}
+		case 0x02e0, 0x031e: // WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED
+			e.app.requestEdgeRepair()
+		case 0x0047: // WM_WINDOWPOSCHANGED
+			if e.app.edge == e {
+				style, _, _ := edgeWindowStyle.Call(hwnd, ^uintptr(19)) // GWL_EXSTYLE
+				if style&0x8 == 0 || e.IsMinimized() || !e.IsVisible() {
+					e.app.requestEdgeRepair()
+				}
+			}
 		case 0x000f: // WM_PAINT
 			e.paint()
 			return 0
