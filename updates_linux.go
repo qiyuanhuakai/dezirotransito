@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/qiyuanhuakai/dezirotransito/internal/app"
 	"github.com/qiyuanhuakai/dezirotransito/internal/linuxpkg"
 	"golang.org/x/mod/semver"
 )
@@ -45,7 +46,7 @@ func newerLinuxVersion(candidate, current string) bool {
 }
 
 func checkAppUpdate(ctx context.Context, client *http.Client, channel string) (*mygo.Update, packageInstallFunc, error) {
-	path, err := executablePath()
+	path, err := app.ExecutablePath()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,7 +58,7 @@ func checkAppUpdate(ctx context.Context, client *http.Client, channel string) (*
 	if err != nil {
 		return nil, nil, err
 	}
-	current := version
+	current := app.Version
 	if newerLinuxVersion(installed.Version, current) {
 		current = installed.Version
 	}

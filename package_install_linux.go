@@ -16,7 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qiyuanhuakai/dezirotransito/internal/app"
 	"github.com/qiyuanhuakai/dezirotransito/internal/linuxpkg"
+	"github.com/qiyuanhuakai/dezirotransito/locales"
 	"golang.org/x/mod/semver"
 )
 
@@ -27,7 +29,7 @@ type linuxInstallation struct{ Format, Version string }
 const pkexecPath = "/usr/bin/pkexec"
 
 func missingLinuxAuthorization() error {
-	return errors.New(tr("需要 pkexec 和桌面授权服务，请检查 polkit 或从发布页下载安装包。"))
+	return errors.New(locales.Translate("需要 pkexec 和桌面授权服务，请检查 polkit 或从发布页下载安装包。"))
 }
 
 func managerCommand(ctx context.Context, tool string, args ...string) *exec.Cmd {
@@ -66,7 +68,7 @@ func queryLinuxPackage(query func(string, ...string) string) (linuxInstallation,
 		}
 	}
 	if !semver.IsValid("v" + pkg.Version) {
-		return linuxInstallation{}, errors.New(tr("无法确认安装包归属或版本，请通过系统包管理器更新。"))
+		return linuxInstallation{}, errors.New(locales.Translate("无法确认安装包归属或版本，请通过系统包管理器更新。"))
 	}
 	return pkg, nil
 }
@@ -100,7 +102,7 @@ func runLinuxAuthorization(cmd *exec.Cmd, p linuxpkg.Package, f io.Reader) error
 }
 
 func installLinuxUpdate() error {
-	path, err := executablePath()
+	path, err := app.ExecutablePath()
 	if err != nil || path != linuxpkg.Executable || os.Geteuid() != 0 {
 		return errors.New("system package authorization required")
 	}
