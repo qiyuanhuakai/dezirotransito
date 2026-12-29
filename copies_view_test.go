@@ -35,6 +35,14 @@ func TestCopyIconLayout(t *testing.T) {
 				if (material == "liquid-glass") != (alpha < 255) {
 					t.Fatalf("%s card has unexpected opacity %d", material, alpha)
 				}
+				if material == "liquid-glass" {
+					a.state.Preferences.SurfaceOpacity = 0
+					a.invalidateShelf()
+					v.Frame()
+					if got := v.Image().RGBAAt(int(open.X)-4, int(open.Y+open.H/2)); got.A != 0 {
+						t.Fatalf("zero-opacity glass retained a card tint: %v", got)
+					}
+				}
 				if err := v.Click("加入文件架"); err != nil || a.view != "" || len(a.state.Entries) != 1 {
 					t.Fatal(err, a.view, a.state.Entries)
 				}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
@@ -114,7 +115,7 @@ func (a *application) scheduleUpdates() {
 // leave the updater's connection pool running between checks twelve hours apart.
 func updateClient() *http.Client {
 	client := &http.Client{Transport: releaseTransport{netproxy.Transport().Clone()}}
-	mygo.Updater.SetHTTPClient(client)
+	updater.SetHTTPClient(client)
 	return client
 }
 

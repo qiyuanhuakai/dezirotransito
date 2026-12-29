@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/controls"
+	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/desktop"
 )
 
 func (a *application) appearanceMode() string {
@@ -304,8 +305,9 @@ func (a *application) drawShelf(kit desktopKit, condensed bool) {
 	surface := ui.Column().Key("files").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Radius(c.Theme().Radius), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip))
 	over := a.receiveShelf(surface)
 	fill := s.Palette.Surface
-	if a.state.Preferences.Material == "liquid-glass" {
-		fill = fill.Alpha(float32(a.state.Preferences.SurfaceOpacity) / 450)
+	if p := &a.state.Preferences; p.Material == "liquid-glass" && !c.Preferences().HighContrast && !c.Preferences().ReduceTransparency {
+		fill = fill.Alpha(float32(p.SurfaceOpacity) / 450)
+		surface.Style(desktop.GlassRim(c, surface, c.Theme().Dark, func() int { return int(p.SurfaceOpacity) }))
 	}
 	surface.Style(s.Background(func() s.Color {
 		if over.Get() {
@@ -425,7 +427,8 @@ func (a *application) drawFile(kit desktopKit, entries []shelfEntry, i int, size
 	}
 	selection := a.shelfSelection()
 	row.Key(key).Label(filepath.Base(entry.Path)).Tooltip(a.recordTip(entry.Path)).Style(s.Radius(8), s.Cursor(s.CursorPointer))
-	styleFileSelection(row, func() bool { return selection.Has(key) })
+	selected := func() bool { return selection.Has(key) }
+	styleFileSelection(row.AccessSelected(selected), selected)
 	var mods ui.Modifiers
 	row.OnPointer(func(ev ui.PointerEvent) {
 		mods = ev.Mods
@@ -715,7 +718,7 @@ func fileAction(kit desktopKit, icon, label string, disabled bool) ui.Element {
 func styleFileSelection(row ui.Element, selected func() bool) {
 	c := ui.Current()
 	active := c.WindowActive()
-	row.AccessSelected(selected).Style(s.Dynamic(func() s.Attr {
+	row.Style(s.Dynamic(func() s.Attr {
 		if !selected() {
 			return s.Hover(ui.GradientFill(nil), s.Background(s.Palette.SurfaceHover))
 		}
@@ -725,7 +728,6 @@ func styleFileSelection(row ui.Element, selected func() bool) {
 			strength = .20
 		}
 		fill := palette.Resolve(palette.Surface).Alpha(1).Mix(palette.Resolve(palette.Accent), strength)
-		// A card's authored gradient would otherwise cover the selection tint.
 		return s.Of(ui.GradientFill(nil), s.Background(fill))
 	}))
 }

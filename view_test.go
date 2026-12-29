@@ -13,7 +13,7 @@ import (
 	"github.com/qiyuanhuakai/deziro-ui/packages/ui-native/theme"
 )
 
-var testMaterials = []string{"macos", "liquid-glass", "cove", "folio"}
+var testMaterials = []string{"macos", "liquid-glass", "cove", "folio", "scifi"}
 
 func TestThemedDirectoryFieldsAtMinimumWidth(t *testing.T) {
 	t.Cleanup(func() { setLanguage("zh-Hans") })
@@ -293,10 +293,10 @@ func TestNativeWindowRecipeAndGlassFallback(t *testing.T) {
 
 func TestSwitchAndRestoreNativeThemes(t *testing.T) {
 	t.Cleanup(func() { setLanguage("zh-Hans") })
-	for _, locale := range []struct{ lang, cove, folio, opacity string }{
-		{"zh-Hans", "澄湾", "折页", "背景不透明度"},
-		{"en", "Cove", "Folio", "Background opacity"},
-		{"eo", "Golfeto", "Faldfolio", "Fona opakeco"},
+	for _, locale := range []struct{ lang, cove, folio, scifi, opacity string }{
+		{"zh-Hans", "澄湾", "折页", "科幻", "背景不透明度"},
+		{"en", "Cove", "Folio", "Sci-Fi", "Background opacity"},
+		{"eo", "Golfeto", "Faldfolio", "Sciencfikcio", "Fona opakeco"},
 	} {
 		setLanguage(locale.lang)
 		a := testApp(t)
@@ -306,7 +306,8 @@ func TestSwitchAndRestoreNativeThemes(t *testing.T) {
 		v := newUITester(a.draw, detailMinWidth, 580)
 		path := filepath.Join(t.TempDir(), "state.json")
 		for _, choice := range []struct{ id, label string }{
-			{"cove", locale.cove}, {"folio", locale.folio}, {"liquid-glass", tr("液态玻璃")}, {"macos", tr("平白")},
+			{"cove", locale.cove}, {"folio", locale.folio}, {"scifi", locale.scifi},
+			{"liquid-glass", tr("液态玻璃")}, {"macos", tr("平白")},
 		} {
 			if err := v.Click(tr("界面材质")); err != nil {
 				t.Fatal(err)

@@ -40,7 +40,7 @@ jobs:
           go-version-file: go.mod
       - run: go test ./... ./.github/packaging
       - run: go vet ./... ./.github/packaging
-      - run: go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.6
+      - run: go install github.com/egoist/mygo/cmd/mygo@"$(go list -m -f '{{.Version}}' github.com/egoist/mygo)"
         if: matrix.target != 'windows'
       - name: Build localized Windows installers
         if: matrix.target == 'windows'

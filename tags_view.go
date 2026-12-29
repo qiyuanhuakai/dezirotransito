@@ -313,10 +313,15 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit desktopKit, name st
 	key := pathKey(path)
 	metadata := a.metadataFor(path)
 	basename := filepath.Base(path)
+	selected := func() bool { return a.tagSelection().Has(key) }
 	row := kit.Cards().ItemCard(c, patterns.ContentCardOptions{
 		Summary: basename, ReadOnly: true, FlushHorizontal: true,
 		Media: func(float32) {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
+			// Native materials paint over the card background. Put selection
+			// inside the frame so it stays visible on glass and chamfered cards.
+			content := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(7), s.Align(s.Center), s.Radius(c.Theme().Radius), s.Padding(3, 4))
+			styleFileSelection(content, selected)
+			content.Children(func() {
 				fileIcon(shelfEntry{Path: path}, metadata, 24)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0)).PassThrough(true).Children(func() {
 					ui.Text(basename).Style(s.SingleLine(true), s.Ellipsis("…")).PassThrough(true)
@@ -331,7 +336,7 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit desktopKit, name st
 				})
 			})
 		},
-	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(4, 5), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
+	}).Style(s.Width(s.Fill), s.Height(40), s.Margin(0), s.Padding(1), s.Cursor(s.CursorPointer)).Tooltip(a.recordTip(path))
 	attachMenu(kit, row, func() []controls.ContextAction {
 		selected := []string{path}
 		if a.tagSelection().Has(key) {
@@ -346,8 +351,7 @@ func (a *application) drawTaggedFile(listRow ui.ListRow, kit desktopKit, name st
 		items = append(items, a.relocationActions(shelfEntry{Path: path}, metadata)...)
 		return items
 	})
-	row.Focusable().FocusRing(true)
-	styleFileSelection(row, func() bool { return a.tagSelection().Has(key) })
+	row.Focusable().FocusRing(true).AccessSelected(selected)
 	var mods ui.Modifiers
 	row.OnPointer(func(e ui.PointerEvent) { mods = e.Mods }).OnClick(func() {
 		a.selectTagPath(paths, i, mods)

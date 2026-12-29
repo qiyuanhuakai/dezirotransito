@@ -76,6 +76,7 @@ var shelfThemes = []shelfTheme{
 	nativeTheme("liquid-glass", "液态玻璃"),
 	nativeTheme("cove", "澄湾"),
 	nativeTheme("folio", "折页"),
+	nativeTheme("scifi", "科幻"),
 }
 
 func themeByID(id string) shelfTheme {
@@ -141,7 +142,11 @@ func (a *application) appearance() (desktopKit, s.Color) {
 	if prefs.HighContrast {
 		background = palette.Background
 	}
-	styles := desktop.FromRecipe(kit.Kit, theme.Select(kit.mode), desktop.Options{InterfaceFont: p.InterfaceFont}, nil)
+	styles := desktop.FromRecipe(kit.Kit, theme.Select(kit.mode), desktop.Options{
+		InterfaceFont: p.InterfaceFont,
+		// The OS supplies the pixels behind our glass, even with blur off.
+		TransparentCanvas: func() bool { return composited },
+	}, nil)
 	return desktopKit{
 		Kit:         kit.Kit,
 		coveOpacity: coveOpacity,
