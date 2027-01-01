@@ -305,7 +305,7 @@ func (a *application) drawShelf(kit desktopKit, condensed bool) {
 	surface := ui.Column().Key("files").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Radius(c.Theme().Radius), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip))
 	over := a.receiveShelf(surface)
 	fill := s.Palette.Surface
-	if p := &a.state.Preferences; p.Material == "liquid-glass" && !c.Preferences().HighContrast && !c.Preferences().ReduceTransparency {
+	if p := &a.state.Preferences; !a.lowMemoryRenderer && p.Material == "liquid-glass" && !c.Preferences().HighContrast && !c.Preferences().ReduceTransparency {
 		fill = fill.Alpha(float32(p.SurfaceOpacity) / 450)
 		surface.Style(desktop.GlassRim(c, surface, c.Theme().Dark, func() int { return int(p.SurfaceOpacity) }))
 	}
@@ -616,9 +616,12 @@ func (a *application) drawEdgeContent(kind string) {
 	if a.edgeKind != kind {
 		return
 	}
-	_, _ = a.appearance()
+	_, background := a.appearance()
 	palette := *c.Theme()
 	palette.Background = s.Color{}
+	if a.lowMemoryRenderer {
+		palette.Background = background
+	}
 	c.SetTheme(&palette)
 	if kind == "orb" {
 		a.drawOrb()

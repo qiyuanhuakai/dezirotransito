@@ -94,7 +94,11 @@ func newWindowsEdge(a *application, options mygo.WindowOptions) *windowsEdge {
 	const exTopmost, exToolWindow, exLayered, exNoActivate = 0x8, 0x80, 0x80000, 0x8000000
 	const popup = 0x80000000
 	title := windows.StringToUTF16Ptr(options.Title)
-	hwnd, _, _ := edgeCreateWindow.Call(exTopmost|exToolWindow|exLayered|exNoActivate,
+	ex := uintptr(exTopmost | exToolWindow | exNoActivate)
+	if !a.lowMemoryRenderer {
+		ex |= exLayered
+	}
+	hwnd, _, _ := edgeCreateWindow.Call(ex,
 		uintptr(unsafe.Pointer(edgeClassName)), uintptr(unsafe.Pointer(title)), popup,
 		0, 0, 1, 1, 0, 0, module, 0)
 	if hwnd == 0 {
@@ -140,7 +144,9 @@ func (e *windowsEdge) Invalidate() {
 	case e.app.edgeHover:
 		e.fill, e.border = s.Hex(tokens.Selected), s.Hex(tokens.Accent)
 	}
-	edgeSetOpacity.Call(e.hwnd, 0, uintptr(e.fill.A), 2) // LWA_ALPHA
+	if !e.app.lowMemoryRenderer {
+		edgeSetOpacity.Call(e.hwnd, 0, uintptr(e.fill.A), 2) // LWA_ALPHA
+	}
 	edgeInvalidateRect.Call(e.hwnd, 0, 0)
 }
 

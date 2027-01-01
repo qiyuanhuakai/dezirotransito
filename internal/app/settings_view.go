@@ -70,15 +70,17 @@ func (a *application) drawSettings(kit desktopKit) {
 							a.save()
 						})
 					})
-					switch p.Material {
-					case "cove":
+					switch {
+					case a.lowMemoryRenderer && (p.Material == "cove" || p.Material == "liquid-glass"):
+						ui.Text(tr("低内存软件渲染已关闭窗口透明和磨砂效果。")).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+					case p.Material == "cove":
 						settingsGroup(func() {
 							percentSlider(kit, tr("背景不透明度"), kit.coveOpacity, &p.CoveOpacity, a.save)
 							if kit.coveOpacity == nil {
 								ui.Text(tr("当前使用不透明背景。系统允许模糊效果时，此设置生效。")).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 							}
 						})
-					case "liquid-glass":
+					case p.Material == "liquid-glass":
 						settingsGroup(func() { percentSlider(kit, tr("玻璃底色不透明度"), nil, &p.SurfaceOpacity, a.save) })
 						if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 							settingToggle(kit, &p.FrostedGlass, tr("磨砂背景"), "", tr("启用系统模糊效果。关闭后可透过玻璃看到桌面细节。"), false, func() {

@@ -23,7 +23,7 @@ import (
 
 var iconPNG = assets.IconPNG
 
-const Version = "0.4.11"
+const Version = "0.4.12"
 
 const (
 	appName                 = "dezirotransito"
@@ -74,6 +74,7 @@ type application struct {
 	statusGeneration                      uint64
 	state                                 shelfState
 	statePath                             string
+	lowMemoryRenderer                     bool // Fixed at startup, including after an idle window rebuild.
 	window                                *mygo.Window
 	edge                                  edgeWindow
 	tray                                  *mygo.Tray
@@ -212,7 +213,8 @@ func Run(updates Updates) {
 			a.statePath = ""
 		}
 	}
-	if runtime.GOOS == "windows" && a.state.Preferences.WindowsSoftwareRenderer {
+	a.lowMemoryRenderer = runtime.GOOS == "windows" && a.state.Preferences.WindowsSoftwareRenderer
+	if a.lowMemoryRenderer {
 		_ = os.Setenv("MYGO_GPU", "0")
 	}
 	a.writer = newStateWriter(a.statePath, func(err error) {
@@ -280,6 +282,14 @@ func Run(updates Updates) {
 	}
 }
 
+func (a *application) windowBackground() string {
+	if !a.lowMemoryRenderer {
+		return "#00000000"
+	}
+	fill := a.themeControls().DesktopWindow(false).Fill
+	return fmt.Sprintf("#%02x%02x%02x", fill[0], fill[1], fill[2])
+}
+
 func (a *application) createShelfWindow() {
 	if a.window != nil {
 		return
@@ -290,8 +300,8 @@ func (a *application) createShelfWindow() {
 	}
 	a.window = mygo.NewWindow(mygo.WindowOptions{
 		Title: appName, Width: w, Height: h, Hidden: true,
-		Frameless: true, Transparent: true, DisableMaximize: true, MinWidth: miniWidth, MinHeight: miniHeight, AlwaysOnTop: true, SkipTaskbar: a.tray != nil,
-		CornerRadius: 17, BackgroundColor: "#00000000",
+		Frameless: true, Transparent: !a.lowMemoryRenderer, DisableMaximize: true, MinWidth: miniWidth, MinHeight: miniHeight, AlwaysOnTop: true, SkipTaskbar: a.tray != nil,
+		CornerRadius: 17, BackgroundColor: a.windowBackground(),
 		Panel:   keyboardPanel(),
 		Content: ui.View(a.draw),
 	})
@@ -315,6 +325,10 @@ func (a *application) createShelfWindow() {
 
 func (a *application) applyMaterial() {
 	if a.window == nil {
+		return
+	}
+	if a.lowMemoryRenderer {
+		a.syncAppearanceMode()
 		return
 	}
 	material := mygo.VibrancyNone
@@ -891,7 +905,7 @@ func (a *application) placeEdgeIn(work mygo.Rectangle) bool {
 		opts := mygo.WindowOptions{
 			Title: title, Width: b.Width, Height: b.Height, X: b.X, Y: b.Y, Hidden: true,
 			Frameless: true, DisableResize: true, DisableMaximize: true, DisableMinimize: true, AlwaysOnTop: true, SkipTaskbar: true,
-			Transparent: true, BackgroundColor: "#00000000", Panel: runtime.GOOS == "darwin",
+			Transparent: !a.lowMemoryRenderer, BackgroundColor: a.windowBackground(), Panel: runtime.GOOS == "darwin",
 			Content: ui.View(func() { a.drawEdge(kind) }),
 		}
 		if fixed {

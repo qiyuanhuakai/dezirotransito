@@ -99,7 +99,9 @@ func (a *application) themeControls() themedControls {
 	if err != nil {
 		panic(err)
 	}
-	if p.Material == "liquid-glass" {
+	if a.lowMemoryRenderer {
+		kit = kit.WithOpaqueOverlays()
+	} else if p.Material == "liquid-glass" {
 		kit = kit.WithSurfaceOpacity(int(p.SurfaceOpacity))
 	}
 	return themedControls{Kit: kit.WithInterfaceFont(p.InterfaceFont), mode: mode, menu: preset.Modes[mode]}
@@ -127,7 +129,7 @@ func (a *application) appearance() (desktopKit, s.Color) {
 	prefs := c.Preferences()
 	// Cove uses its authored tint only over a working system material.
 	// Liquid Glass also supports a clear desktop with system blur off.
-	composited := !prefs.ReduceTransparency && !prefs.HighContrast &&
+	composited := !a.lowMemoryRenderer && !prefs.ReduceTransparency && !prefs.HighContrast &&
 		(p.Material == "liquid-glass" || p.Material == "cove" && c.Vibrancy().Get())
 	fill := kit.DesktopWindow(composited).Fill
 	opacity := float32(fill[3]) / 255

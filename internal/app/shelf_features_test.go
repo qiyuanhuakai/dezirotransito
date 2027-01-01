@@ -356,7 +356,7 @@ func TestIdleRendererToggleDoesNotAnimateNeighboringSwitches(t *testing.T) {
 				copy(pixels.Pix, first.Pix)
 				v.Advance(time.Second)
 				settled := v.Image()
-				for _, label := range []string{"隐藏后裁切工作集", "使用软件渲染"} {
+				for _, label := range []string{"隐藏后裁切工作集", "低内存软件渲染"} {
 					row, ok := v.Find(label)
 					if !ok {
 						t.Fatalf("missing switch %q", label)

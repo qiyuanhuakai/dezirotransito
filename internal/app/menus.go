@@ -33,13 +33,17 @@ func (a *application) showTrayMenu() {
 	if a.tray == nil {
 		return
 	}
-	showMenuFlyout(&a.trayWindow, mygo.FlyoutOptions{
+	height := trayMenuHeight
+	if a.lowMemoryRenderer {
+		height = shelfMenuHeight(len(a.trayActions()))
+	}
+	a.showMenuFlyout(&a.trayWindow, mygo.FlyoutOptions{
 		Tray: a.tray, Placement: mygo.PlacementBottomStart, Gap: 4,
-		Width: trayMenuWidth, Height: trayMenuHeight,
+		Width: trayMenuWidth, Height: height,
 	}, a.drawTrayMenu, a.trayActions, nil)
 }
 
-func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
+func (a *application) showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
 	draw func(*ui.Signal[bool], func() []controls.ContextAction), actions func() []controls.ContextAction, onClose func(),
 ) {
 	if *slot != nil {
@@ -82,7 +86,10 @@ func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
 			}
 		})
 	})
-	window = mygo.NewFlyout(options)
+	window = a.newPopup(options)
+	if a.lowMemoryRenderer {
+		window.OnBlur(func() { closeWith(nil) })
+	}
 	*slot = window
 	window.OnClosed(func() {
 		if *slot == window {
@@ -96,6 +103,10 @@ func showMenuFlyout(slot **mygo.Window, options mygo.FlyoutOptions,
 }
 
 func (a *application) drawTrayMenu(open *ui.Signal[bool], actions func() []controls.ContextAction) {
+	if a.lowMemoryRenderer {
+		a.drawShelfMenu(open, actions)
+		return
+	}
 	c := ui.Current()
 	anchor := ui.Point{Y: c.Size().Peek().Height}
 	if a.tray != nil && a.trayWindow != nil {
@@ -286,7 +297,7 @@ func (a *application) toolbarActions() []controls.ContextAction {
 
 func (a *application) showShelfMenu(anchor mygo.Rectangle, placement mygo.Placement, actions func() []controls.ContextAction) {
 	a.closeMiniTooltip()
-	showMenuFlyout(&a.shelfMenuWindow, mygo.FlyoutOptions{
+	a.showMenuFlyout(&a.shelfMenuWindow, mygo.FlyoutOptions{
 		Parent: a.window, Anchor: anchor, Placement: placement, Gap: 3,
 		Width: shelfMenuWidth, Height: shelfMenuHeight(len(actions())),
 	}, a.drawShelfMenu, actions, func() {
@@ -301,10 +312,15 @@ func shelfMenuHeight(rows int) int {
 }
 
 func (a *application) drawShelfMenu(open *ui.Signal[bool], actions func() []controls.ContextAction) {
-	a.appearance()
-	transparentFlyout(func() {
+	_, background := a.appearance()
+	content := func() {
 		a.menuWithActions(open, actions, true).Style(s.Left(0), s.Top(0))
-	})
+	}
+	if a.lowMemoryRenderer {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(background)).Children(content)
+		return
+	}
+	transparentFlyout(content)
 }
 
 func (a *application) shelfActionsMenu() []controls.ContextAction {

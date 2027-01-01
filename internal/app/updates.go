@@ -325,7 +325,7 @@ func (a *application) drawSystemSettings(kit desktopKit) {
 			settingToggle(kit, &p.TrimWindowsWorkingSet, tr("隐藏后裁切工作集"), "", tr("空闲清理完成后裁切一次。再次访问被裁切的页时会产生缺页。"), false, func() {
 				a.save()
 			})
-			settingToggle(kit, &p.WindowsSoftwareRenderer, tr("使用软件渲染"), "", tr("减少 GPU 渲染相关内存。重新启动应用后生效。"), false, func() {
+			settingToggle(kit, &p.WindowsSoftwareRenderer, tr("低内存软件渲染"), "", tr("使用 CPU 绘制，关闭窗口透明和磨砂效果。关闭此选项时优先使用硬件加速。重启后生效。"), false, func() {
 				a.save()
 			})
 		}
